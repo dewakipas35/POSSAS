@@ -1,0 +1,506 @@
+import React, { useEffect, useState, useRef } from 'react';
+import { Loader2, QrCode, CheckCircle, AlertCircle, X, ShieldCheck } from 'lucide-react';
+import toast from 'react-hot-toast';
+import api from '../api';
+
+const MidtransPayModal = ({
+  isOpen,
+  onClose,
+  snapData,
+  sale,
+  cart,
+  finalTotal,
+  onPaymentSuccess
+}) => {
+  const [status, setStatus] = useState('waiting'); // 'waiting' | 'paid' | 'expired' | 'error'
+  const [timeLeft, setTimeLeft] = useState(300); // 5 minutes
+  const [isChecking, setIsChecking] = useState(false);
+  const pollIntervalRef = useRef(null);
+  const countdownTimerRef = useRef(null);
+  const isResolvedRef = useRef(false);
+
+  const isDemoMode = snapData?.is_demo || snapData?.token?.startsWith('DEMO-');
+
+  // 1. Initialize timer, polling, and Snap popup
+  useEffect(() => {
+    if (!isOpen) {
+      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      return;
+    }
+
+    isResolvedRef.current = false;
+    setStatus('waiting');
+    setTimeLeft(300);
+
+    // Countdown timer (berjalan di mode demo maupun live)
+    countdownTimerRef.current = setInterval(() => {
+      setTimeLeft(prev => {
+        if (isResolvedRef.current) return prev;
+        if (prev <= 1) {
+          if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+          isResolvedRef.current = true;
+          setStatus('expired');
+          const saleId = sale?.id || snapData?.order_id?.split('-')[1];
+          if (saleId) {
+            api.post(`/sales/${saleId}/cancel`).catch(() => {});
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    // Realtime Polling untuk status pembayaran
+    const saleId = sale?.id || snapData?.order_id?.split('-')[1];
+    if (saleId) {
+      pollIntervalRef.current = setInterval(async () => {
+        if (isResolvedRef.current) {
+          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+          return;
+        }
+        try {
+          const res = await api.get(`/sales/${saleId}/status`);
+          if (isResolvedRef.current) return;
+
+          if (res.data?.status === 'paid') {
+            handlePaid(res.data?.sale || sale);
+          } else if (res.data?.status === 'expired' || res.data?.status === 'cancelled') {
+            if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+            isResolvedRef.current = true;
+            setStatus('expired');
+          }
+        } catch (e) {
+          // ignore transient polling errors
+        }
+      }, 3000);
+    }
+
+    // Hanya panggil window.snap jika BUKAN mode demo dan ada token snap asli
+    if (!isDemoMode && snapData?.token) {
+      const scriptId = 'midtrans-snap-script';
+      let script = document.getElementById(scriptId);
+
+      const initSnap = () => {
+        if (window.snap && snapData.token && !isResolvedRef.current) {
+          window.snap.pay(snapData.token, {
+            onSuccess: function (result) {
+              handlePaid();
+            },
+            onPending: function (result) {
+              // Still pending, continue polling
+            },
+            onError: function (result) {
+              toast.error('Pembayaran gagal atau dibatalkan.');
+            },
+            onClose: function () {
+              // User closed snap modal, keep background polling active
+            }
+          });
+        }
+      };
+
+      if (!script) {
+        script = document.createElement('script');
+        script.id = scriptId;
+        script.src = snapData.snap_js_url || 'https://app.sandbox.midtrans.com/snap/snap.js';
+        script.setAttribute('data-client-key', snapData.client_key || '');
+        script.async = true;
+        script.onload = () => {
+          initSnap();
+        };
+        document.body.appendChild(script);
+      } else {
+        initSnap();
+      }
+    }
+
+    return () => {
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+    };
+  }, [isOpen, snapData, isDemoMode, sale?.id]);
+
+  const handlePaid = (saleData = null) => {
+    if (isResolvedRef.current) return;
+    isResolvedRef.current = true;
+
+    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+
+    setStatus('paid');
+    toast.dismiss();
+    toast.success('🎉 Pembayaran QRIS / Midtrans Berhasil!');
+    setTimeout(() => {
+      onPaymentSuccess(saleData || sale);
+    }, 1000);
+  };
+
+  const manualCheckStatus = async () => {
+    if (isResolvedRef.current || isChecking) return;
+    const saleId = sale?.id || snapData?.order_id?.split('-')[1];
+    if (!saleId) return;
+
+    setIsChecking(true);
+    try {
+      const res = await api.get(`/sales/${saleId}/status`);
+      if (isResolvedRef.current) return;
+
+      if (res.data?.status === 'paid') {
+        handlePaid(res.data?.sale || sale);
+      } else if (res.data?.status === 'expired' || res.data?.status === 'cancelled') {
+        if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+        isResolvedRef.current = true;
+        setStatus('expired');
+      } else {
+        toast('Status: Masih menunggu pembayaran dari pelanggan...', { icon: '⏳' });
+      }
+    } catch (e) {
+      toast.error('Gagal mengecek status pembayaran.');
+    } finally {
+      setIsChecking(false);
+    }
+  };
+
+  const handleSimulatePayment = async () => {
+    if (isResolvedRef.current || isChecking) return;
+    const saleId = sale?.id || snapData?.order_id?.split('-')[1];
+    if (!saleId) return;
+
+    setIsChecking(true);
+    try {
+      const res = await api.post(`/sales/${saleId}/simulate-mock-pay`);
+      if (res.data?.status === 'paid' && !isResolvedRef.current) {
+        handlePaid(res.data?.sale || sale);
+      }
+    } catch (e) {
+      if (e.response?.data?.message) {
+        toast.error(e.response.data.message);
+      } else {
+        toast.error('Gagal simulasi pembayaran.');
+      }
+    } finally {
+      setIsChecking(false);
+    }
+  };
+
+  const handleCloseOrCancel = async () => {
+    if (status === 'waiting' && !isResolvedRef.current) {
+      isResolvedRef.current = true;
+      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      const saleId = sale?.id || snapData?.order_id?.split('-')[1];
+      if (saleId) {
+        try {
+          await api.post(`/sales/${saleId}/cancel`);
+        } catch (e) {
+          // ignore
+        }
+      }
+    }
+    onClose();
+  };
+
+  const reopenSnap = () => {
+    if (!isDemoMode && window.snap && snapData?.token && !isResolvedRef.current) {
+      window.snap.pay(snapData.token, {
+        onSuccess: () => handlePaid(),
+        onError: () => toast.error('Pembayaran gagal.'),
+      });
+    }
+  };
+
+  if (!isOpen) return null;
+
+  const minutes = Math.floor(timeLeft / 60);
+  const seconds = timeLeft % 60;
+  const formattedTime = `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+
+  return (
+    <div style={{
+      position: 'fixed',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: 'rgba(0, 0, 0, 0.75)',
+      display: 'flex',
+      alignItems: 'flex-start',
+      justifyContent: 'center',
+      paddingTop: 'clamp(2rem, 5vh, 4rem)',
+      overflowY: 'auto',
+      zIndex: 9999,
+      backdropFilter: 'blur(4px)',
+      padding: '1rem'
+    }}>
+      <div style={{
+        background: 'var(--bg-card, #ffffff)',
+        color: 'var(--text-main, #1e293b)',
+        borderRadius: '20px',
+        width: '100%',
+        maxWidth: '440px',
+        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+        overflow: 'hidden',
+        border: '1px solid var(--border, #e2e8f0)',
+        animation: 'scaleUp 0.2s ease-out'
+      }}>
+        {/* Header */}
+        <div style={{
+          padding: '1.25rem 1.5rem',
+          borderBottom: '1px solid var(--border, #e2e8f0)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          background: 'var(--bg-hover, #f8fafc)'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            <div style={{
+              background: '#0284c7',
+              color: 'white',
+              borderRadius: '8px',
+              padding: '6px',
+              display: 'flex'
+            }}>
+              <QrCode size={20} />
+            </div>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: '700' }}>Pembayaran QRIS / Midtrans</h3>
+              <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>Order: {snapData?.order_id || 'POS-ORDER'}</p>
+            </div>
+          </div>
+          <button
+            onClick={handleCloseOrCancel}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--text-muted, #64748b)',
+              padding: '4px',
+              borderRadius: '6px'
+            }}
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div style={{ padding: '1.5rem', textAlign: 'center' }}>
+          {status === 'waiting' && (
+            <>
+              {/* Total Tagihan */}
+              <div style={{
+                background: 'var(--bg-hover, #f1f5f9)',
+                borderRadius: '12px',
+                padding: '0.9rem',
+                marginBottom: '1rem'
+              }}>
+                <div style={{ fontSize: '0.85rem', color: 'var(--text-muted, #64748b)', marginBottom: '0.2rem' }}>
+                  Total Pembayaran:
+                </div>
+                <div style={{ fontSize: '1.75rem', fontWeight: '800', color: 'var(--accent, #0284c7)' }}>
+                  Rp {(finalTotal || 0).toLocaleString('id-ID')}
+                </div>
+              </div>
+
+              {/* QR Code Demo Box */}
+              {isDemoMode && (
+                <div style={{
+                  background: '#ffffff',
+                  border: '2px dashed #0284c7',
+                  borderRadius: '16px',
+                  padding: '1rem',
+                  marginBottom: '1rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '0.5rem'
+                }}>
+                  <div style={{ fontSize: '0.8rem', fontWeight: '800', letterSpacing: '2px', color: '#dc2626' }}>
+                    QRIS • STANDAR PEMBAYARAN NASIONAL
+                  </div>
+                  <img 
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=QRIS-TEST-${finalTotal}-${sale?.id || 1}`} 
+                    alt="QRIS Code" 
+                    style={{ width: '160px', height: '160px', borderRadius: '8px', margin: '4px 0' }}
+                  />
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600' }}>
+                    Scan dengan BCA, GoPay, OVO, ShopeePay, Dana
+                  </div>
+                </div>
+              )}
+
+              {/* Status Menunggu */}
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', marginBottom: '1.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#0284c7', fontWeight: '600', fontSize: '0.95rem' }}>
+                  <Loader2 size={20} className="animate-spin" style={{ animation: 'spin 1.5s linear infinite' }} />
+                  <span>Menunggu Pembayaran Pelanggan...</span>
+                </div>
+                <div style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  padding: '3px 10px',
+                  borderRadius: '20px',
+                  background: '#fef3c7',
+                  color: '#b45309',
+                  fontSize: '0.8rem',
+                  fontWeight: '600'
+                }}>
+                  ⏱️ Waktu Tersisa: {formattedTime}
+                </div>
+              </div>
+
+              {/* Tombol Aksi */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                {!isDemoMode && (
+                  <button
+                    onClick={reopenSnap}
+                    style={{
+                      background: 'var(--accent, #0284c7)',
+                      color: 'white',
+                      border: 'none',
+                      padding: '0.75rem',
+                      borderRadius: '10px',
+                      fontWeight: '600',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.5rem'
+                    }}
+                  >
+                    <QrCode size={18} />
+                    Buka Ulang Jendela Midtrans
+                  </button>
+                )}
+                
+                {isDemoMode && (
+                  <button
+                    onClick={handleSimulatePayment}
+                    disabled={isChecking}
+                    style={{
+                      background: '#10b981',
+                      color: 'white',
+                      border: 'none',
+                      padding: '0.75rem',
+                      borderRadius: '10px',
+                      fontWeight: '700',
+                      fontSize: '0.95rem',
+                      cursor: isChecking ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.5rem',
+                      boxShadow: '0 4px 6px -1px rgba(16, 185, 129, 0.25)'
+                    }}
+                  >
+                    ⚡ Simulasi Pelanggan Scan & Bayar QRIS (Demo / Test)
+                  </button>
+                )}
+
+                {!isDemoMode && (
+                  <button
+                    onClick={manualCheckStatus}
+                    disabled={isChecking}
+                    className="btn-outline"
+                    style={{
+                      padding: '0.6rem',
+                      borderRadius: '10px',
+                      fontWeight: '600',
+                      cursor: isChecking ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.5rem'
+                    }}
+                  >
+                    {isChecking ? <Loader2 size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
+                    {isChecking ? 'Mengecek...' : 'Cek Status Pembayaran'}
+                  </button>
+                )}
+
+                <button
+                  onClick={handleCloseOrCancel}
+                  className="btn-outline"
+                  style={{
+                    padding: '0.6rem',
+                    borderRadius: '10px',
+                    fontWeight: '600',
+                    cursor: 'pointer',
+                    background: 'transparent',
+                    border: '1px solid var(--border)',
+                    color: 'var(--text-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.5rem'
+                  }}
+                >
+                  <X size={16} /> Batal / Ganti Metode Bayar
+                </button>
+              </div>
+            </>
+          )}
+
+          {status === 'paid' && (
+            <div style={{ padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
+              <div style={{
+                width: '64px',
+                height: '64px',
+                borderRadius: '50%',
+                background: '#dcfce7',
+                color: '#16a34a',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <CheckCircle size={40} />
+              </div>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: '800', color: '#16a34a' }}>Pembayaran Berhasil!</h2>
+                <p style={{ margin: '0.5rem 0 0 0', color: 'var(--text-muted, #64748b)', fontSize: '0.9rem' }}>
+                  Dana masuk ke Akun Bank Toko. Menyiapkan struk...
+                </p>
+              </div>
+            </div>
+          )}
+
+          {status === 'expired' && (
+            <div style={{ padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
+              <div style={{
+                width: '64px',
+                height: '64px',
+                borderRadius: '50%',
+                background: '#fee2e2',
+                color: '#dc2626',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <AlertCircle size={40} />
+              </div>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.3rem', fontWeight: '800', color: '#dc2626' }}>Waktu Pembayaran Habis</h2>
+                <p style={{ margin: '0.5rem 0 0 0', color: 'var(--text-muted, #64748b)', fontSize: '0.85rem' }}>
+                  Pelanggan belum menyelesaikan pembayaran. Silakan buat transaksi baru.
+                </p>
+              </div>
+              <button
+                onClick={onClose}
+                className="btn-outline"
+                style={{ marginTop: '0.5rem', padding: '0.6rem 1.25rem', borderRadius: '8px' }}
+              >
+                Tutup & Kembali
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default MidtransPayModal;

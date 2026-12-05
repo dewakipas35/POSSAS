@@ -1,0 +1,797 @@
+import React, { useState, useEffect } from 'react';
+import Pagination from '../../components/Pagination';
+import CustomSelect from '../../components/CustomSelect';
+import api from '../../api';
+import toast from 'react-hot-toast';
+import { Factory, Plus, CheckCircle, X, Trash2, Search, Calendar, Package, Layers, Calculator, AlertCircle, Info, Loader2 } from 'lucide-react';
+import useAutoRefresh from '../../hooks/useAutoRefresh';
+import DatePicker from 'react-datepicker';
+import "react-datepicker/dist/react-datepicker.css";
+import { id } from 'date-fns/locale';
+import DateShortcutButtons from '../../components/DateShortcutButtons';
+import ConfirmModal from '../../components/ConfirmModal';
+
+const ProductionPlannings = () => {
+    const [productions, setProductions] = useState([]);
+    const [products, setProducts] = useState([]);
+    const [materials, setMaterials] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [showModal, setShowModal] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [confirmConfig, setConfirmConfig] = useState({
+        isOpen: false,
+        title: '',
+        message: '',
+        confirmText: '',
+        cancelText: 'Batal',
+        confirmVariant: 'danger',
+        onConfirm: () => {},
+        loading: false,
+    });
+    const [searchQuery, setSearchQuery] = useState('');
+    const [startDate, setStartDate] = useState('');
+    const [endDate, setEndDate] = useState('');
+    
+    // Form state
+    const [productId, setProductId] = useState('');
+    const [quantityTarget, setQuantityTarget] = useState('');
+    const [selectedMaterials, setSelectedMaterials] = useState([]);
+
+    const fetchData = async (silent = false) => {
+        if (!silent) setLoading(true);
+        try {
+            const params = {};
+            if (startDate) params.start_date = startDate;
+            if (endDate) params.end_date = endDate;
+
+            const [prodRes, productsRes, materialsRes] = await Promise.all([
+                api.get('/production-plannings', { params }),
+                api.get('/products'),
+                api.get('/materials')
+            ]);
+            
+            setProductions(prodRes.data?.data || prodRes.data || []);
+            setProducts(productsRes.data?.data || productsRes.data || []);
+            setMaterials(materialsRes.data?.data || materialsRes.data || []);
+        } catch (error) {
+            toast.error('Failed to load data');
+            console.error(error);
+        } finally {
+            if (!silent) setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        fetchData();
+    }, [startDate, endDate]);
+
+    useAutoRefresh(fetchData, 15000);
+
+    const handleOpenModal = () => {
+        setIsSubmitting(false);
+        setProductId('');
+        setQuantityTarget('');
+        setSelectedMaterials([{ material_id: '', quantity_used: '' }]);
+        setShowModal(true);
+    };
+
+    const handleComplete = (id) => {
+        const prod = productions.find(p => p.id === id);
+        const prodName = prod?.product?.name || `Produksi #${id}`;
+        setConfirmConfig({
+            isOpen: true,
+            title: 'Selesaikan Produksi',
+            message: (
+                <span>
+                    Apakah Anda yakin ingin menyelesaikan proses produksi <strong>{prodName}</strong>?
+                    <br /><br />
+                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                        Bahan baku akan dipotong dari stok dan produk jadi akan ditambahkan ke persediaan.
+                    </span>
+                </span>
+            ),
+            confirmText: 'Ya, Selesaikan Produksi',
+            cancelText: 'Batal',
+            confirmVariant: 'success',
+            onConfirm: async () => {
+                setConfirmConfig(prev => ({ ...prev, loading: true }));
+                try {
+                    await api.post(`/production-plannings/${id}/complete`);
+                    toast.success('Produksi berhasil diselesaikan');
+                    setConfirmConfig(prev => ({ ...prev, isOpen: false, loading: false }));
+                    fetchData();
+                } catch (error) {
+                    const errorMsg = error.response?.data?.message || 'Gagal menyelesaikan produksi';
+                    toast.error(errorMsg);
+                    console.error(error);
+                    setConfirmConfig(prev => ({ ...prev, loading: false }));
+                }
+            }
+        });
+    };
+
+    const handleDelete = (id) => {
+        const prod = productions.find(p => p.id === id);
+        const prodName = prod?.product?.name || `Produksi #${id}`;
+        setConfirmConfig({
+            isOpen: true,
+            title: 'Batalkan Rencana Produksi',
+            message: (
+                <span>
+                    Apakah Anda yakin ingin membatalkan rencana produksi <strong>{prodName}</strong>?
+                    <br /><br />
+                    <span style={{ fontSize: '0.85rem', color: 'var(--danger)' }}>
+                        Data rencana ini akan dihapus permanen dari sistem.
+                    </span>
+                </span>
+            ),
+            confirmText: 'Ya, Batalkan Rencana',
+            cancelText: 'Kembali',
+            confirmVariant: 'danger',
+            onConfirm: async () => {
+                setConfirmConfig(prev => ({ ...prev, loading: true }));
+                try {
+                    await api.delete(`/production-plannings/${id}`);
+                    toast.success('Rencana produksi berhasil dibatalkan');
+                    setConfirmConfig(prev => ({ ...prev, isOpen: false, loading: false }));
+                    fetchData();
+                } catch (error) {
+                    const errorMsg = error.response?.data?.message || 'Gagal membatalkan rencana produksi';
+                    toast.error(errorMsg);
+                    console.error(error);
+                    setConfirmConfig(prev => ({ ...prev, loading: false }));
+                }
+            }
+        });
+    };
+
+    const handleAddMaterialRow = () => {
+        setSelectedMaterials([...selectedMaterials, { material_id: '', quantity_used: '' }]);
+    };
+
+    const handleMaterialChange = (index, field, value) => {
+        const updated = [...selectedMaterials];
+        updated[index][field] = value;
+        setSelectedMaterials(updated);
+    };
+
+    const handleRemoveMaterialRow = (index) => {
+        if (selectedMaterials.length <= 1) return;
+        const updated = [...selectedMaterials];
+        updated.splice(index, 1);
+        setSelectedMaterials(updated);
+    };
+
+    const calculateSummary = () => {
+        let totalCost = 0;
+        let hasError = false;
+
+        selectedMaterials.forEach((item) => {
+            if (item.material_id && item.quantity_used) {
+                const mat = materials.find(m => m.id == item.material_id);
+                if (mat) {
+                    const qty = Number(item.quantity_used);
+                    const cost = Number(mat.cost || 0);
+                    totalCost += qty * cost;
+
+                    if (qty > Number(mat.stock)) {
+                        hasError = true;
+                    }
+                }
+            }
+        });
+
+        const targetQty = Number(quantityTarget) || 0;
+        const costPerUnit = targetQty > 0 ? totalCost / targetQty : 0;
+
+        return { totalCost, costPerUnit, hasError };
+    };
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        
+        if (isSubmitting) return;
+
+        if (!productId || !quantityTarget || selectedMaterials.length === 0) {
+            toast.error('Harap isi semua kolom dan tambahkan minimal satu bahan baku');
+            return;
+        }
+
+        // Validate material stock
+        for (const m of selectedMaterials) {
+            if (!m.material_id || !m.quantity_used) {
+                toast.error('Harap lengkapi semua bahan baku dan jumlahnya');
+                return;
+            }
+            const mat = materials.find(x => x.id == m.material_id);
+            if (mat && Number(m.quantity_used) > Number(mat.stock)) {
+                toast.error(`Jumlah bahan ${mat.name} melebihi stok tersedia (${Number(mat.stock).toLocaleString('id-ID')} ${mat.unit || ''})`);
+                return;
+            }
+        }
+
+        setIsSubmitting(true);
+        try {
+            const payload = {
+                product_id: productId,
+                quantity_target: Number(quantityTarget),
+                materials: selectedMaterials.map(m => ({
+                    material_id: m.material_id,
+                    quantity_used: Number(m.quantity_used)
+                }))
+            };
+            await api.post('/production-plannings', payload);
+            toast.success('Rencana produksi berhasil dibuat');
+            setShowModal(false);
+            resetForm();
+            fetchData();
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Gagal membuat rencana produksi');
+            console.error(error);
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    const resetForm = () => {
+        setProductId('');
+        setQuantityTarget('');
+        setSelectedMaterials([]);
+    };
+
+    const formatCurrency = (amount) => {
+        return new Intl.NumberFormat('id-ID', {
+            style: 'currency',
+            currency: 'IDR'
+        }).format(amount || 0);
+    };
+
+    const formatDate = (dateString) => {
+        if (!dateString) return '-';
+        return new Date(dateString).toLocaleDateString('id-ID', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+    };
+
+    const filteredProductions = productions.filter(prod => {
+        const q = searchQuery.toLowerCase();
+        const matchesSearch = (prod.product?.name || prod.target_product?.name || '')?.toLowerCase().includes(q) ||
+            String(prod.id).includes(q) ||
+            prod.status?.toLowerCase().includes(q);
+        if (!matchesSearch) return false;
+
+        if (startDate && endDate) {
+            const prodDate = prod.created_at ? prod.created_at.split('T')[0] : '';
+            if (prodDate < startDate || prodDate > endDate) return false;
+        } else if (startDate) {
+            const prodDate = prod.created_at ? prod.created_at.split('T')[0] : '';
+            if (prodDate < startDate) return false;
+        } else if (endDate) {
+            const prodDate = prod.created_at ? prod.created_at.split('T')[0] : '';
+            if (prodDate > endDate) return false;
+        }
+        return true;
+    });
+
+    const [currentPage, setCurrentPage] = useState(1);
+    const [itemsPerPage, setItemsPerPage] = useState(10);
+    const paginatedData = filteredProductions.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+    useEffect(() => { setCurrentPage(1); }, [searchQuery, startDate, endDate]);
+
+    const summary = calculateSummary();
+
+    return (
+        <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+                <div>
+                    <h1 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <Factory size={28} style={{ color: 'var(--accent)' }} /> Rencana Produksi
+                    </h1>
+                    <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0' }}>Kelola daftar produksi barang internal.</p>
+                </div>
+                <button 
+                    onClick={handleOpenModal}
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--accent)', color: 'white', border: 'none', padding: '0.75rem 1.25rem', borderRadius: '12px', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)' }}
+                    className="hover-scale"
+                >
+                    <Plus size={20} />
+                    Buat Produksi Baru
+                </button>
+            </div>
+
+            {/* Date Filter & Search Card */}
+            <div className="glass" style={{
+                padding: '1.5rem',
+                borderRadius: '16px',
+                border: '1px solid var(--border-color)',
+                marginBottom: '1.5rem',
+                backgroundColor: 'var(--bg-panel)',
+                boxShadow: 'var(--shadow-sm)',
+                position: 'relative',
+                zIndex: 50
+            }}>
+                <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                    <div style={{ flex: '1', minWidth: '180px' }}>
+                        <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontSize: '14px', fontWeight: '500' }}>Tanggal Mulai</label>
+                        <div style={{ position: 'relative', display: 'flex' }}>
+                            <Calendar size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                            <DatePicker
+                                selected={startDate ? new Date(startDate) : null}
+                                onChange={(date) => {
+                                    if (date) {
+                                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                                        setStartDate(localDate);
+                                    } else {
+                                        setStartDate('');
+                                    }
+                                }}
+                                dateFormat="dd/MM/yyyy"
+                                locale={id}
+                                isClearable
+                                placeholderText="Pilih tanggal mulai..."
+                                className="premium-input"
+                                wrapperClassName="w-full"
+                                popperPlacement="bottom-start"
+                                style={{ paddingLeft: '40px', width: '100%', height: '42px' }}
+                            />
+                        </div>
+                    </div>
+
+                    <div style={{ flex: '1', minWidth: '180px' }}>
+                        <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontSize: '14px', fontWeight: '500' }}>Tanggal Akhir</label>
+                        <div style={{ position: 'relative', display: 'flex' }}>
+                            <Calendar size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                            <DatePicker
+                                selected={endDate ? new Date(endDate) : null}
+                                onChange={(date) => {
+                                    if (date) {
+                                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                                        setEndDate(localDate);
+                                    } else {
+                                        setEndDate('');
+                                    }
+                                }}
+                                dateFormat="dd/MM/yyyy"
+                                locale={id}
+                                isClearable
+                                placeholderText="Pilih tanggal akhir..."
+                                className="premium-input"
+                                wrapperClassName="w-full"
+                                popperPlacement="bottom-start"
+                                style={{ paddingLeft: '40px', width: '100%', height: '42px' }}
+                            />
+                        </div>
+                    </div>
+
+                    <div style={{ flex: '1.5', minWidth: '240px' }}>
+                        <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontSize: '14px', fontWeight: '500' }}>Cari Produksi</label>
+                        <div style={{ position: 'relative', display: 'flex' }}>
+                            <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                            <input
+                                type="text"
+                                placeholder="Cari produk target, ID, status..."
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                className="premium-input"
+                                style={{ width: '100%', paddingLeft: '40px', height: '42px' }}
+                            />
+                        </div>
+                    </div>
+                </div>
+
+                <DateShortcutButtons 
+                    startDate={startDate} 
+                    endDate={endDate} 
+                    onSelectRange={(start, end) => {
+                        setStartDate(start);
+                        setEndDate(end);
+                    }} 
+                />
+            </div>
+
+            <div className="glass" style={{ padding: '1.5rem', borderRadius: '16px', border: '1px solid var(--border-color)', marginBottom: '2rem' }}>
+                {loading ? (
+                    <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>Memuat data...</div>
+                ) : (
+                    <div className="table-responsive">
+                        <Pagination 
+                            position="top"
+                            currentPage={currentPage} 
+                            totalItems={filteredProductions.length} 
+                            itemsPerPage={itemsPerPage} 
+                            onPageChange={setCurrentPage} 
+                            onItemsPerPageChange={setItemsPerPage}
+                            label="rencana produksi"
+                        />
+                        <table className="modern-table">
+                            <thead>
+                                <tr>
+                                    <th>No / Tanggal</th>
+                                    <th>Produk Target</th>
+                                    <th>Jumlah Target</th>
+                                    <th>Total Biaya</th>
+                                    <th>Status</th>
+                                    <th style={{ width: '120px', textAlign: 'center' }}>Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {paginatedData.map((prod, index) => {
+                                    const rowNumber = (currentPage - 1) * itemsPerPage + index + 1;
+                                    return (
+                                        <tr key={prod.id}>
+                                            <td>
+                                                <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>No. {rowNumber}</div>
+                                                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>{formatDate(prod.created_at)}</div>
+                                            </td>
+                                        <td style={{ fontWeight: '500', color: 'var(--text-main)' }}>{prod.product?.name || prod.target_product?.name || '-'}</td>
+                                        <td style={{ fontWeight: '600' }}>{Number(prod.quantity_target).toLocaleString('id-ID')} unit</td>
+                                        <td style={{ fontWeight: '700', color: 'var(--text-main)' }}>{formatCurrency(prod.total_cost)}</td>
+                                        <td>
+                                            <span className={`badge ${prod.status?.toLowerCase() === 'completed' ? 'badge-success' : prod.status?.toLowerCase() === 'draft' ? 'badge-warning' : 'badge-neutral'}`} style={{ textTransform: 'capitalize' }}>
+                                                {prod.status}
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'center', width: '100%' }}>
+                                                {prod.status?.toLowerCase() === 'draft' && (
+                                                    <>
+                                                        <button 
+                                                            onClick={() => handleComplete(prod.id)}
+                                                            title="Selesaikan Produksi"
+                                                            className="badge badge-success"
+                                                            style={{ border: 'none', padding: '6px 12px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontWeight: 'bold', width: '100%', borderRadius: '8px' }}
+                                                        >
+                                                            <CheckCircle size={14} /> Selesai
+                                                        </button>
+                                                        <button 
+                                                            onClick={() => handleDelete(prod.id)}
+                                                            title="Batal / Hapus Produksi"
+                                                            style={{ background: 'rgba(239, 68, 68, 0.08)', color: 'var(--danger)', border: '1px solid rgba(239, 68, 68, 0.2)', padding: '4px 10px', borderRadius: '8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontWeight: '600', fontSize: '11.5px', width: '100%', transition: 'all 0.2s' }}
+                                                            className="hover-scale"
+                                                        >
+                                                            <X size={13} /> Batal Plan
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                                {paginatedData.length === 0 && (
+                                    <tr>
+                                        <td colSpan="6" style={{ padding: '3rem 0', textAlign: 'center', color: 'var(--text-muted)' }}>
+                                            {searchQuery ? 'Tidak ada data produksi yang cocok dengan pencarian.' : 'Tidak ada data produksi.'}
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                    </table>
+                    <Pagination 
+                        position="bottom"
+                        currentPage={currentPage} 
+                        totalItems={filteredProductions.length} 
+                        itemsPerPage={itemsPerPage} 
+                        onPageChange={setCurrentPage} 
+                    />
+                </div>
+                )}
+            </div>
+
+            {/* Modal */}
+            {showModal && (
+                <div className="modal-overlay" onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
+                    <div className="modal-content glass animate-slide-up custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '820px', maxHeight: '90vh', overflowY: 'auto', padding: '2rem', borderRadius: '24px', position: 'relative' }}>
+                        
+                        {/* Header */}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '1.25rem', marginBottom: '1.5rem', borderBottom: '1px solid var(--border-color)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: 'rgba(59, 130, 246, 0.12)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                    <Factory size={24} />
+                                </div>
+                                <div>
+                                    <h2 style={{ margin: 0, fontSize: '1.35rem', fontWeight: '800', color: 'var(--text-main)' }}>Buat Rencana Produksi</h2>
+                                    <p style={{ margin: '2px 0 0 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>Tentukan produk target dan estimasi kebutuhan bahan baku.</p>
+                                </div>
+                            </div>
+                            <button 
+                                type="button"
+                                disabled={isSubmitting}
+                                onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }}
+                                style={{ background: 'var(--bg-hover)', border: 'none', color: 'var(--text-muted)', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.5 : 1, width: '36px', height: '36px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s' }}
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                            {/* Section 1: Target Produk */}
+                            <div style={{ background: 'var(--bg-panel)', padding: '1.25rem', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '1rem' }}>
+                                    <Package size={18} style={{ color: 'var(--accent)' }} />
+                                    <span style={{ fontWeight: '700', fontSize: '0.95rem', color: 'var(--text-main)' }}>1. Informasi Hasil Produksi</span>
+                                </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '1.25rem' }}>
+                                    <div>
+                                        <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.875rem', fontWeight: '600', color: 'var(--text-secondary)' }}>
+                                            Target Produk <span style={{ color: 'var(--danger)' }}>*</span>
+                                        </label>
+                                        <CustomSelect 
+                                            value={productId}
+                                            onChange={(e) => setProductId(e.target.value)}
+                                            options={products.map(p => ({ value: p.id, label: p.name }))}
+                                            placeholder="Pilih Produk Target..."
+                                            required
+                                        />
+                                    </div>
+                                    <div>
+                                        <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.875rem', fontWeight: '600', color: 'var(--text-secondary)' }}>
+                                            Jumlah Target (Unit) <span style={{ color: 'var(--danger)' }}>*</span>
+                                        </label>
+                                        <input 
+                                            type="number"
+                                            className="premium-input"
+                                            value={quantityTarget}
+                                            onChange={(e) => setQuantityTarget(e.target.value)}
+                                            required
+                                            min="1"
+                                            placeholder="Contoh: 100"
+                                            style={{ width: '100%', height: '42px' }}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Section 2: Bahan Baku */}
+                            <div style={{ background: 'var(--bg-panel)', padding: '1.25rem', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <Layers size={18} style={{ color: 'var(--accent)' }} />
+                                        <span style={{ fontWeight: '700', fontSize: '0.95rem', color: 'var(--text-main)' }}>2. Bahan Baku Digunakan</span>
+                                        <span style={{ background: 'rgba(59, 130, 246, 0.1)', color: 'var(--accent)', fontSize: '0.75rem', fontWeight: '700', padding: '2px 8px', borderRadius: '12px' }}>
+                                            {selectedMaterials.length} Bahan
+                                        </span>
+                                    </div>
+                                    <button 
+                                        type="button"
+                                        disabled={isSubmitting}
+                                        onClick={handleAddMaterialRow}
+                                        style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.85rem', borderRadius: '10px', background: 'rgba(59, 130, 246, 0.1)', color: 'var(--accent)', border: '1px solid rgba(59, 130, 246, 0.2)', fontWeight: '700', fontSize: '0.85rem', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.6 : 1, transition: 'all 0.2s' }}
+                                    >
+                                        <Plus size={16} /> Tambah Bahan
+                                    </button>
+                                </div>
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                                    {selectedMaterials.map((item, index) => {
+                                        const selectedMat = materials.find(m => m.id == item.material_id);
+                                        const qtyUsed = Number(item.quantity_used) || 0;
+                                        const stock = selectedMat ? Number(selectedMat.stock) : 0;
+                                        const isStockExceeded = selectedMat && qtyUsed > stock;
+                                        const subtotalCost = selectedMat ? qtyUsed * Number(selectedMat.cost || 0) : 0;
+
+                                        return (
+                                            <div key={index} style={{
+                                                padding: '0.85rem 1rem',
+                                                borderRadius: '14px',
+                                                background: isStockExceeded ? 'rgba(239, 68, 68, 0.05)' : 'var(--bg-main)',
+                                                border: isStockExceeded ? '1.5px solid rgba(239, 68, 68, 0.35)' : '1px solid var(--border-color)',
+                                                transition: 'all 0.2s'
+                                            }}>
+                                                <div style={{ display: 'flex', gap: '0.85rem', alignItems: 'flex-start' }}>
+                                                    <div style={{ flex: 2 }}>
+                                                        <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: '700', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                                                            NAMA BAHAN BAKU #{index + 1}
+                                                        </label>
+                                                        <CustomSelect 
+                                                            value={item.material_id}
+                                                            onChange={(e) => handleMaterialChange(index, 'material_id', e.target.value)}
+                                                            options={materials.map(m => ({ 
+                                                                value: m.id, 
+                                                                label: m.name,
+                                                                sublabel: `Stok: ${Number(m.stock).toLocaleString('id-ID')} ${m.unit || ''} • Rp ${Number(m.cost || 0).toLocaleString('id-ID')}/${m.unit || 'unit'}`
+                                                            }))}
+                                                            placeholder="Pilih Bahan Baku..."
+                                                            required
+                                                        />
+                                                    </div>
+
+                                                    <div style={{ flex: 1.2 }}>
+                                                        <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: '700', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                                                            JUMLAH (QTY)
+                                                        </label>
+                                                        <div style={{ display: 'flex', alignItems: 'center', position: 'relative' }}>
+                                                            <input 
+                                                                type="number"
+                                                                className="premium-input"
+                                                                placeholder="0.00"
+                                                                value={item.quantity_used}
+                                                                onChange={(e) => handleMaterialChange(index, 'quantity_used', e.target.value)}
+                                                                required
+                                                                min="0.01"
+                                                                step="0.01"
+                                                                style={{ width: '100%', height: '42px', paddingRight: selectedMat?.unit ? '60px' : '12px' }}
+                                                            />
+                                                            {selectedMat?.unit && (
+                                                                <span style={{ position: 'absolute', right: '8px', fontSize: '0.78rem', fontWeight: '700', color: 'var(--text-muted)', background: 'var(--bg-panel)', padding: '2px 8px', borderRadius: '6px', border: '1px solid var(--border-color)', pointerEvents: 'none' }}>
+                                                                    {selectedMat.unit}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+
+                                                    <div style={{ marginTop: '21px' }}>
+                                                        <button 
+                                                            type="button"
+                                                            onClick={() => handleRemoveMaterialRow(index)}
+                                                            disabled={isSubmitting || (selectedMaterials.length === 1 && index === 0)}
+                                                            title={selectedMaterials.length === 1 ? "Minimal 1 bahan baku" : "Hapus bahan"}
+                                                            style={{ 
+                                                                height: '42px', 
+                                                                width: '42px', 
+                                                                display: 'flex', 
+                                                                alignItems: 'center', 
+                                                                justifyContent: 'center', 
+                                                                background: (isSubmitting || (selectedMaterials.length === 1 && index === 0)) ? 'var(--bg-hover)' : 'rgba(239, 68, 68, 0.1)', 
+                                                                color: (isSubmitting || (selectedMaterials.length === 1 && index === 0)) ? 'var(--text-muted)' : 'var(--danger)', 
+                                                                border: 'none', 
+                                                                borderRadius: '10px', 
+                                                                cursor: (isSubmitting || (selectedMaterials.length === 1 && index === 0)) ? 'not-allowed' : 'pointer',
+                                                                opacity: (isSubmitting || (selectedMaterials.length === 1 && index === 0)) ? 0.5 : 1
+                                                            }}
+                                                        >
+                                                            <Trash2 size={18} />
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                {/* Stock & Cost Information Footer */}
+                                                {selectedMat && (
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', paddingTop: '6px', borderTop: '1px dashed var(--border-color)', fontSize: '0.78rem' }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                            <span style={{ color: 'var(--text-muted)' }}>Stok Tersedia:</span>
+                                                            <span style={{ 
+                                                                fontWeight: '700', 
+                                                                color: isStockExceeded ? 'var(--danger)' : stock > 0 ? 'var(--success, #10b981)' : 'var(--warning, #f59e0b)' 
+                                                            }}>
+                                                                {stock.toLocaleString('id-ID')} {selectedMat.unit || ''}
+                                                            </span>
+                                                            {isStockExceeded && (
+                                                                <span style={{ color: 'var(--danger)', fontWeight: '700', display: 'inline-flex', alignItems: 'center', gap: '3px', marginLeft: '6px' }}>
+                                                                    <AlertCircle size={13} /> Stok Kurang!
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div>
+                                                            <span style={{ color: 'var(--text-muted)' }}>Subtotal Biaya: </span>
+                                                            <span style={{ fontWeight: '700', color: 'var(--text-main)' }}>
+                                                                {formatCurrency(subtotalCost)}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            {/* Section 3: Live Financial Summary */}
+                            {selectedMaterials.some(m => m.material_id && m.quantity_used) && (
+                                <div style={{
+                                    background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.08) 0%, rgba(99, 102, 241, 0.08) 100%)',
+                                    borderRadius: '16px',
+                                    padding: '1.25rem',
+                                    border: '1px solid rgba(59, 130, 246, 0.2)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    flexWrap: 'wrap',
+                                    gap: '1rem'
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                        <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'var(--accent)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                            <Calculator size={20} />
+                                        </div>
+                                        <div>
+                                            <div style={{ fontSize: '0.75rem', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                                                Estimasi Total Biaya Produksi
+                                            </div>
+                                            <div style={{ fontSize: '1.35rem', fontWeight: '800', color: 'var(--accent)' }}>
+                                                {formatCurrency(summary.totalCost)}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {Number(quantityTarget) > 0 && (
+                                        <div style={{ textAlign: 'right', paddingLeft: '1rem', borderLeft: '1px solid rgba(59, 130, 246, 0.2)' }}>
+                                            <div style={{ fontSize: '0.75rem', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                                                Estimasi HPP per Unit ({Number(quantityTarget).toLocaleString('id-ID')} unit)
+                                            </div>
+                                            <div style={{ fontSize: '1.1rem', fontWeight: '700', color: 'var(--text-main)' }}>
+                                                {formatCurrency(summary.costPerUnit)} <span style={{ fontSize: '0.8rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>/ unit</span>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Action Buttons */}
+                            <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
+                                <button 
+                                    type="button"
+                                    disabled={isSubmitting}
+                                    onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }}
+                                    className="btn-outline"
+                                    style={{ 
+                                        flex: 1, 
+                                        padding: '0.85rem', 
+                                        borderRadius: '12px', 
+                                        fontWeight: '700', 
+                                        fontSize: '0.95rem',
+                                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                        opacity: isSubmitting ? 0.6 : 1
+                                    }}
+                                >
+                                    Batal
+                                </button>
+                                <button 
+                                    type="submit"
+                                    disabled={isSubmitting || summary.hasError}
+                                    style={{ 
+                                        flex: 2, 
+                                        background: (isSubmitting || summary.hasError) ? 'var(--text-muted)' : 'var(--accent)', 
+                                        color: 'white', 
+                                        border: 'none', 
+                                        padding: '0.85rem', 
+                                        borderRadius: '12px', 
+                                        fontWeight: '700', 
+                                        fontSize: '0.95rem',
+                                        cursor: (isSubmitting || summary.hasError) ? 'not-allowed' : 'pointer', 
+                                        transition: 'all 0.2s', 
+                                        boxShadow: (isSubmitting || summary.hasError) ? 'none' : '0 4px 14px rgba(59, 130, 246, 0.35)',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        gap: '8px',
+                                        opacity: isSubmitting ? 0.8 : 1
+                                    }}
+                                >
+                                    {isSubmitting ? (
+                                        <>
+                                            <Loader2 size={18} className="animate-spin" />
+                                            <span>Menyimpan Rencana...</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <CheckCircle size={18} />
+                                            <span>Simpan Rencana Produksi</span>
+                                        </>
+                                    )}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            <ConfirmModal
+                isOpen={confirmConfig.isOpen}
+                title={confirmConfig.title}
+                message={confirmConfig.message}
+                confirmText={confirmConfig.confirmText}
+                cancelText={confirmConfig.cancelText}
+                confirmVariant={confirmConfig.confirmVariant}
+                onConfirm={confirmConfig.onConfirm}
+                onCancel={() => setConfirmConfig(prev => ({ ...prev, isOpen: false }))}
+                loading={confirmConfig.loading}
+            />
+        </div>
+    );
+};
+
+export default ProductionPlannings;
