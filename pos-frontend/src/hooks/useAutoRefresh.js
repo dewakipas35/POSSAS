@@ -22,6 +22,7 @@ const useAutoRefresh = (fetchFn, intervalMs = 15000, enabledOrOptions = true) =>
 
   const enabled = options.enabled !== undefined ? Boolean(options.enabled) : true;
   const resource = options.resource || 'all';
+  const resourceKey = Array.isArray(resource) ? resource.join('|') : String(resource);
 
   const savedFetchFn = useRef(fetchFn);
   const inFlightRef = useRef(false);
@@ -36,15 +37,13 @@ const useAutoRefresh = (fetchFn, intervalMs = 15000, enabledOrOptions = true) =>
 
     let timerId = null;
     let isDisposed = false;
+    const resourceList = resourceKey.split('|');
 
     const matchesResource = (incomingResource) => {
-      if (!incomingResource || incomingResource === 'all' || resource === 'all') {
+      if (!incomingResource || incomingResource === 'all' || resourceList.includes('all')) {
         return true;
       }
-      if (Array.isArray(resource)) {
-        return resource.includes(incomingResource);
-      }
-      return resource === incomingResource;
+      return resourceList.includes(incomingResource);
     };
 
     const runSilentFetch = async () => {
@@ -137,7 +136,7 @@ const useAutoRefresh = (fetchFn, intervalMs = 15000, enabledOrOptions = true) =>
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnline);
     };
-  }, [intervalMs, enabled, resource]);
+  }, [intervalMs, enabled, resourceKey]);
 };
 
 export default useAutoRefresh;

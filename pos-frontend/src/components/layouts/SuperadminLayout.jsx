@@ -182,7 +182,7 @@ const SuperadminLayout = ({ children }) => {
       for (const item of grp.items) {
         if (
           item.path === location.pathname ||
-          (item.path !== '/cashier' && location.pathname.startsWith(item.path))
+          location.pathname.startsWith(item.path)
         ) {
           return { group: grp.label, name: item.name };
         }
@@ -348,8 +348,6 @@ const SuperadminLayout = ({ children }) => {
                 {group.items.map((item) => {
                   const isActive = isDeveloper
                     ? location.pathname === item.path
-                    : item.path === '/cashier'
-                    ? location.pathname === '/cashier'
                     : location.pathname.startsWith(item.path);
 
                   return (
