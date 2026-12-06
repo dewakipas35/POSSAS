@@ -289,7 +289,7 @@ const CashierDashboard = () => {
 
   const isTunaiSelected = useMemo(() => {
     if (!selectedPMObj) return false;
-    const lower = selectedPMObj.name.toLowerCase();
+    const lower = (selectedPMObj?.name || '').toLowerCase();
     return lower.includes('tunai') || lower.includes('cas');
   }, [selectedPMObj]);
 

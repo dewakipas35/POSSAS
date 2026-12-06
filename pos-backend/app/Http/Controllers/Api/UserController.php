@@ -104,8 +104,28 @@ class UserController extends Controller
      *     )
      * )
      */
+    private function authorizeTargetUser(User $targetUser): void
+    {
+        $currentUser = Auth::user();
+        if (!$currentUser) {
+            abort(401, 'Unauthorized');
+        }
+
+        if (!$currentUser->hasRole('Developer')) {
+            if (
+                $targetUser->hasRole('Developer') ||
+                empty($currentUser->store_id) ||
+                (int) $targetUser->store_id !== (int) $currentUser->store_id
+            ) {
+                abort(403, 'Anda tidak memiliki izin mengakses akun ini.');
+            }
+        }
+    }
+
     public function show(User $user)
     {
+        $this->authorizeTargetUser($user);
+
         // Diperbarui: Memastikan relasi roles selalu dimuat
         return new UserResource($user->load('roles'));
     }
@@ -120,7 +140,7 @@ class UserController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $otp = (string) rand(100000, 999999);
+        $otp = (string) random_int(100000, 999999);
         \Illuminate\Support\Facades\Cache::put("update_contact_otp_{$user->id}", $otp, 600);
 
         $contact = $user->phone ?: $user->email;
@@ -158,6 +178,8 @@ class UserController extends Controller
      */
     public function update(UpdateUserRequest $request, User $user)
     {
+        $this->authorizeTargetUser($user);
+
         $validated = $request->validated();
         $currentUser = Auth::user();
 
@@ -253,6 +275,8 @@ class UserController extends Controller
      */
     public function destroy(User $user)
     {
+        $this->authorizeTargetUser($user);
+
         // Dipertahankan: Logika keamanan Anda untuk mencegah hapus diri sendiri sudah sangat bagus
         if (Auth::id() === $user->id) {
             return response()->json(['message' => 'Anda tidak bisa menghapus akun Anda sendiri.'], 403);

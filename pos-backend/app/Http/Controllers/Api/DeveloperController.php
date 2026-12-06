@@ -18,19 +18,22 @@ class DeveloperController extends Controller
      */
     public function getSettings()
     {
-        $settings = Setting::whereIn('key', [
-            'app_name',
-            'app_logo',
-            'midtrans_server_key',
-            'midtrans_client_key',
-            'midtrans_is_production',
-            'midtrans_merchant_id',
-            'platform_fee_percent',
-            'midtrans_mdr_percent',
-            'platform_fee_fixed',
-            'platform_min_payout',
-            'platform_payout_fee',
-        ])->pluck('value', 'key');
+        $settings = Setting::withoutGlobalScopes()
+            ->whereNull('store_id')
+            ->whereIn('key', [
+                'app_name',
+                'app_logo',
+                'midtrans_server_key',
+                'midtrans_client_key',
+                'midtrans_is_production',
+                'midtrans_merchant_id',
+                'platform_fee_percent',
+                'midtrans_mdr_percent',
+                'platform_fee_fixed',
+                'platform_min_payout',
+                'platform_payout_fee',
+            ])
+            ->pluck('value', 'key');
 
         return response()->json([
             'app_name' => $settings['app_name'] ?? 'POS Kasir Pintar',
@@ -68,8 +71,8 @@ class DeveloperController extends Controller
 
         foreach ($validated as $key => $value) {
             if ($value !== null) {
-                Setting::updateOrCreate(
-                    ['key' => $key],
+                Setting::withoutGlobalScopes()->updateOrCreate(
+                    ['store_id' => null, 'key' => $key],
                     ['value' => is_bool($value) ? ($value ? 'true' : 'false') : (string) $value]
                 );
             }
@@ -102,7 +105,7 @@ class DeveloperController extends Controller
         $totalQrisVolume = (float) ((clone $qrisSalesQuery)->sum('final_amount') ?? 0);
 
         // Hitung estimasi pendapatan platform dari fee komisi QRIS + Biaya Admin Penarikan
-        $feePercent = (float) (Setting::where('key', 'platform_fee_percent')->value('value') ?? 0.3);
+        $feePercent = (float) (Setting::withoutGlobalScopes()->whereNull('store_id')->where('key', 'platform_fee_percent')->value('value') ?? 0.3);
         $totalQrisCommission = ($totalQrisVolume * $feePercent) / 100;
         
         $totalPayoutAdminFees = (float) \App\Models\PayoutRequest::withoutGlobalScopes()

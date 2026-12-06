@@ -112,7 +112,7 @@ const Materials = () => {
     ), { duration: Infinity, id: 'delete-material' });
   };
 
-  const filteredMaterials = materials.filter(m => m.name.toLowerCase().includes(search.toLowerCase()));
+  const filteredMaterials = materials.filter(m => (m.name || '').toLowerCase().includes(search.toLowerCase()));
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const paginatedData = filteredMaterials.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);

@@ -33,17 +33,30 @@ class SettingController extends Controller
         $store = $user?->store;
 
         if ($store) {
-            // Ambil setting khusus toko aktif
+            $storeAllowlist = [
+                'store_code',
+                'store_name',
+                'store_address',
+                'store_logo',
+                'tax_rate_percent',
+                'ppn_percentage',
+                'receipt_footer',
+                'payout_bank_name',
+                'payout_account_number',
+                'payout_account_holder',
+            ];
+
+            // Ambil setting khusus toko aktif sesuai allowlist aman
             $storeSettings = Setting::withoutGlobalScopes()
                 ->where('store_id', $store->id)
+                ->whereIn('key', $storeAllowlist)
                 ->pluck('value', 'key')
                 ->toArray();
 
-            // Default / global settings
+            // Ambil branding global (store_id IS NULL) sesuai allowlist aman
             $globalSettings = Setting::withoutGlobalScopes()
-                ->where(function($q) {
-                    $q->whereNull('store_id')->orWhere('store_id', 1);
-                })
+                ->whereNull('store_id')
+                ->whereIn('key', ['app_name', 'app_logo'])
                 ->pluck('value', 'key')
                 ->toArray();
 
@@ -68,7 +81,13 @@ class SettingController extends Controller
                 $settings['ppn_percentage'] = (string) $store->tax_rate_percent;
             }
         } else {
-            $settings = Setting::pluck('value', 'key')->toArray();
+            // Guest / belum login: HANYA kembalikan branding publik dari global setting (store_id IS NULL)
+            $settings = Setting::withoutGlobalScopes()
+                ->whereNull('store_id')
+                ->whereIn('key', ['app_name', 'app_logo', 'store_name'])
+                ->pluck('value', 'key')
+                ->toArray();
+
             if (empty($settings['store_name']) || $settings['store_name'] === 'RUMAH') {
                 $settings['store_name'] = $settings['app_name'] ?? 'POS Kasir Pintar';
             }

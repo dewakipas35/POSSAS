@@ -18,6 +18,32 @@ use Illuminate\Support\Facades\DB;
 class PayoutController extends Controller
 {
     /**
+     * Helper terpusat membaca pengaturan platform global (store_id IS NULL) tanpa terkena StoreScope.
+     */
+    private function getPlatformSettings(): array
+    {
+        $keys = [
+            'platform_fee_percent',
+            'platform_min_payout',
+            'platform_payout_fee',
+            'midtrans_mdr_percent',
+        ];
+
+        $settings = Setting::withoutGlobalScopes()
+            ->whereNull('store_id')
+            ->whereIn('key', $keys)
+            ->pluck('value', 'key')
+            ->toArray();
+
+        return [
+            'platform_fee_percent' => (float) ($settings['platform_fee_percent'] ?? 0.3),
+            'midtrans_mdr_percent' => (float) ($settings['midtrans_mdr_percent'] ?? 0.7),
+            'platform_min_payout' => (float) ($settings['platform_min_payout'] ?? 50000),
+            'platform_payout_fee' => (float) ($settings['platform_payout_fee'] ?? 2500),
+        ];
+    }
+
+    /**
      * Ringkasan Saldo QRIS & Status Rekening Toko
      */
     public function getSummary(Request $request)
@@ -29,12 +55,12 @@ class PayoutController extends Controller
             return response()->json(['message' => 'Toko tidak ditemukan.'], Response::HTTP_NOT_FOUND);
         }
 
-        // Ambil pengaturan platform
-        $settings = Setting::whereIn('key', ['platform_fee_percent', 'platform_min_payout', 'platform_payout_fee', 'midtrans_mdr_percent'])->pluck('value', 'key');
-        $platformFeePercent = (float) ($settings['platform_fee_percent'] ?? 0.3);
-        $mdrFeePercent = (float) ($settings['midtrans_mdr_percent'] ?? 0.7);
-        $minPayout = (float) ($settings['platform_min_payout'] ?? 50000);
-        $payoutAdminFee = (float) ($settings['platform_payout_fee'] ?? 2500);
+        // Ambil pengaturan platform global (tanpa StoreScope)
+        $platformSettings = $this->getPlatformSettings();
+        $platformFeePercent = $platformSettings['platform_fee_percent'];
+        $mdrFeePercent = $platformSettings['midtrans_mdr_percent'];
+        $minPayout = $platformSettings['platform_min_payout'];
+        $payoutAdminFee = $platformSettings['platform_payout_fee'];
 
         // 1. Hitung Penjualan QRIS via PLATFORM DEVELOPER GATEWAY
         $platformSalesGross = Sale::where('store_id', $store->id)
@@ -168,12 +194,12 @@ class PayoutController extends Controller
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        // Ambil summary saldo saat ini
-        $settings = Setting::whereIn('key', ['platform_fee_percent', 'platform_min_payout', 'platform_payout_fee', 'midtrans_mdr_percent'])->pluck('value', 'key');
-        $platformFeePercent = (float) ($settings['platform_fee_percent'] ?? 0.3);
-        $mdrFeePercent = (float) ($settings['midtrans_mdr_percent'] ?? 0.7);
-        $minPayout = (float) ($settings['platform_min_payout'] ?? 50000);
-        $payoutAdminFee = (float) ($settings['platform_payout_fee'] ?? 2500);
+        // Ambil pengaturan platform global (tanpa StoreScope)
+        $platformSettings = $this->getPlatformSettings();
+        $platformFeePercent = $platformSettings['platform_fee_percent'];
+        $mdrFeePercent = $platformSettings['midtrans_mdr_percent'];
+        $minPayout = $platformSettings['platform_min_payout'];
+        $payoutAdminFee = $platformSettings['platform_payout_fee'];
 
         $validated = $request->validate([
             'amount' => 'required|numeric|min:' . $minPayout,
@@ -185,74 +211,80 @@ class PayoutController extends Controller
 
         $requestedAmount = (float) $validated['amount'];
 
-        // 1. Cek saldo tersedia HANYA dari Platform Developer Gateway
-        $platformSalesGross = Sale::where('store_id', $store->id)
-            ->whereIn('payment_status', ['completed', 'paid'])
-            ->where(function ($q) {
-                $q->whereNull('gateway_type')
-                  ->orWhere('gateway_type', 'platform_developer');
-            })
-            ->where(function ($q) {
-                $q->whereNotNull('midtrans_transaction_id')
-                  ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-            })
-            ->sum('final_amount');
+        return DB::transaction(function () use ($store, $user, $requestedAmount, $platformFeePercent, $mdrFeePercent, $payoutAdminFee) {
+            // Kunci baris store agar 2 request penarikan paralel tidak dapat double-withdraw
+            $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
 
-        $platformReturns = \App\Models\SaleReturn::withoutGlobalScopes()
-            ->whereHas('sale', fn($q) => $q->withoutGlobalScopes()->where('store_id', $store->id)
-                ->where(function ($g) {
-                    $g->whereNull('gateway_type')->orWhere('gateway_type', 'platform_developer');
+            // 1. Cek saldo tersedia HANYA dari Platform Developer Gateway
+            $platformSalesGross = Sale::withoutGlobalScopes()
+                ->where('store_id', $lockedStore->id)
+                ->whereIn('payment_status', ['completed', 'paid'])
+                ->where(function ($q) {
+                    $q->whereNull('gateway_type')
+                      ->orWhere('gateway_type', 'platform_developer');
                 })
-                ->where(function ($sq) {
-                    $sq->whereNotNull('midtrans_transaction_id')
+                ->where(function ($q) {
+                    $q->whereNotNull('midtrans_transaction_id')
                       ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-                }))
-            ->sum('total_refund_amount');
+                })
+                ->sum('final_amount');
 
-        $platformNetGross = (float) max(0, $platformSalesGross - $platformReturns);
-        $mdrTotal = round(($platformNetGross * $mdrFeePercent) / 100);
-        $feeTotal = round(($platformNetGross * $platformFeePercent) / 100);
-        $platformNetEarned = (float) floor(max(0, $platformNetGross - $mdrTotal - $feeTotal));
+            $platformReturns = \App\Models\SaleReturn::withoutGlobalScopes()
+                ->whereHas('sale', fn($q) => $q->withoutGlobalScopes()->where('store_id', $lockedStore->id)
+                    ->where(function ($g) {
+                        $g->whereNull('gateway_type')->orWhere('gateway_type', 'platform_developer');
+                    })
+                    ->where(function ($sq) {
+                        $sq->whereNotNull('midtrans_transaction_id')
+                          ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
+                    }))
+                ->sum('total_refund_amount');
 
-        $allocatedPayout = (float) PayoutRequest::withoutGlobalScopes()
-            ->where('store_id', $store->id)
-            ->whereIn('status', ['pending', 'completed'])
-            ->sum('amount');
+            $platformNetGross = (float) max(0, $platformSalesGross - $platformReturns);
+            $mdrTotal = round(($platformNetGross * $mdrFeePercent) / 100);
+            $feeTotal = round(($platformNetGross * $platformFeePercent) / 100);
+            $platformNetEarned = (float) floor(max(0, $platformNetGross - $mdrTotal - $feeTotal));
 
-        $availableBalance = (float) floor(max(0, $platformNetEarned - $allocatedPayout));
+            $allocatedPayout = (float) PayoutRequest::withoutGlobalScopes()
+                ->where('store_id', $lockedStore->id)
+                ->whereIn('status', ['pending', 'completed'])
+                ->sum('amount');
 
-        if ($requestedAmount > $availableBalance) {
+            $availableBalance = (float) floor(max(0, $platformNetEarned - $allocatedPayout));
+
+            if ($requestedAmount > $availableBalance) {
+                return response()->json([
+                    'message' => 'Nominal penarikan melebihi Saldo QRIS Platform Developer yang tersedia (Rp ' . number_format($availableBalance, 0, ',', '.') . '). Saldo Midtrans Mandiri toko Anda ditarik langsung via akun Midtrans toko Anda.'
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            $netAmountToTransfer = (float) max(0, $requestedAmount - $payoutAdminFee);
+
+            $payout = PayoutRequest::create([
+                'store_id' => $lockedStore->id,
+                'user_id' => $user->id,
+                'amount' => $requestedAmount,
+                'fee_amount' => $payoutAdminFee,
+                'net_amount' => $netAmountToTransfer,
+                'bank_name' => $lockedStore->payout_bank_name,
+                'account_number' => $lockedStore->payout_account_number,
+                'account_holder' => $lockedStore->payout_account_holder,
+                'status' => 'pending',
+            ]);
+
+            StoreBroadcaster::dispatch(
+                $lockedStore->id,
+                StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                'payouts',
+                'requested',
+                $payout->id
+            );
+
             return response()->json([
-                'message' => 'Nominal penarikan melebihi Saldo QRIS Platform Developer yang tersedia (Rp ' . number_format($availableBalance, 0, ',', '.') . '). Saldo Midtrans Mandiri toko Anda ditarik langsung via akun Midtrans toko Anda.'
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
-        $netAmountToTransfer = (float) max(0, $requestedAmount - $payoutAdminFee);
-
-        $payout = PayoutRequest::create([
-            'store_id' => $store->id,
-            'user_id' => $user->id,
-            'amount' => $requestedAmount,
-            'fee_amount' => $payoutAdminFee,
-            'net_amount' => $netAmountToTransfer,
-            'bank_name' => $store->payout_bank_name,
-            'account_number' => $store->payout_account_number,
-            'account_holder' => $store->payout_account_holder,
-            'status' => 'pending',
-        ]);
-
-        StoreBroadcaster::dispatch(
-            $store->id,
-            StoreBroadcaster::EVENT_FINANCE_UPDATED,
-            'payouts',
-            'requested',
-            $payout->id
-        );
-
-        return response()->json([
-            'message' => 'Permintaan penarikan dana sebesar Rp ' . number_format($requestedAmount, 0, ',', '.') . ' (Diterima: Rp ' . number_format($netAmountToTransfer, 0, ',', '.') . ') berhasil diajukan!',
-            'data' => $payout
-        ], Response::HTTP_CREATED);
+                'message' => 'Permintaan penarikan dana sebesar Rp ' . number_format($requestedAmount, 0, ',', '.') . ' (Diterima: Rp ' . number_format($netAmountToTransfer, 0, ',', '.') . ') berhasil diajukan!',
+                'data' => $payout
+            ], Response::HTTP_CREATED);
+        });
     }
 
     /**
@@ -482,52 +514,56 @@ class PayoutController extends Controller
 
         $requestedAmount = (float) $validated['amount'];
 
-        // Hitung Saldo Midtrans Mandiri Toko yang Tersedia
-        $storeCustomSalesGross = Sale::where('store_id', $store->id)
-            ->whereIn('payment_status', ['completed', 'paid'])
-            ->where('gateway_type', 'store_custom')
-            ->where(function ($q) {
-                $q->whereNotNull('midtrans_transaction_id')
-                  ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-            })
-            ->sum('final_amount');
-
-        $storeCustomReturns = \App\Models\SaleReturn::withoutGlobalScopes()
-            ->whereHas('sale', fn($q) => $q->withoutGlobalScopes()->where('store_id', $store->id)
-                ->where('gateway_type', 'store_custom')
-                ->where(function ($sq) {
-                    $sq->whereNotNull('midtrans_transaction_id')
-                      ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-                }))
-            ->sum('total_refund_amount');
-
-        $alreadyCustomPayout = (float) PayoutRequest::withoutGlobalScopes()
-            ->where('store_id', $store->id)
-            ->where('reference_note', 'LIKE', '%Pencairan Mandiri%')
-            ->where('status', 'completed')
-            ->sum('amount');
-
-        $availableCustomBalance = (float) floor(max(0, $storeCustomSalesGross - $storeCustomReturns - $alreadyCustomPayout));
-
-        if ($requestedAmount > $availableCustomBalance) {
-            return response()->json([
-                'message' => 'Nominal pencairan melebihi Saldo Midtrans Mandiri toko yang tersedia (Rp ' . number_format($availableCustomBalance, 0, ',', '.') . ')'
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
         return DB::transaction(function () use ($store, $user, $requestedAmount) {
-            $referenceNo = 'IRIS-STORE-' . time() . '-' . rand(100, 999);
+            // Kunci baris store agar 2 request pencairan mandiri paralel tidak double-withdraw
+            $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
+
+            // Hitung Saldo Midtrans Mandiri Toko yang Tersedia
+            $storeCustomSalesGross = Sale::withoutGlobalScopes()
+                ->where('store_id', $lockedStore->id)
+                ->whereIn('payment_status', ['completed', 'paid'])
+                ->where('gateway_type', 'store_custom')
+                ->where(function ($q) {
+                    $q->whereNotNull('midtrans_transaction_id')
+                      ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
+                })
+                ->sum('final_amount');
+
+            $storeCustomReturns = \App\Models\SaleReturn::withoutGlobalScopes()
+                ->whereHas('sale', fn($q) => $q->withoutGlobalScopes()->where('store_id', $lockedStore->id)
+                    ->where('gateway_type', 'store_custom')
+                    ->where(function ($sq) {
+                        $sq->whereNotNull('midtrans_transaction_id')
+                          ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
+                    }))
+                ->sum('total_refund_amount');
+
+            $alreadyCustomPayout = (float) PayoutRequest::withoutGlobalScopes()
+                ->where('store_id', $lockedStore->id)
+                ->where('reference_note', 'LIKE', '%Pencairan Mandiri%')
+                ->where('status', 'completed')
+                ->sum('amount');
+
+            $availableCustomBalance = (float) floor(max(0, $storeCustomSalesGross - $storeCustomReturns - $alreadyCustomPayout));
+
+            if ($requestedAmount > $availableCustomBalance) {
+                return response()->json([
+                    'message' => 'Nominal pencairan melebihi Saldo Midtrans Mandiri toko yang tersedia (Rp ' . number_format($availableCustomBalance, 0, ',', '.') . ')'
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            $referenceNo = 'IRIS-STORE-' . time() . '-' . random_int(100, 999);
 
             // Buat PayoutRequest bertipe 'completed' (pencairan mandiri langsung cair)
             $payout = PayoutRequest::create([
-                'store_id' => $store->id,
+                'store_id' => $lockedStore->id,
                 'user_id' => $user->id,
                 'amount' => $requestedAmount,
                 'fee_amount' => 0,
                 'net_amount' => $requestedAmount,
-                'bank_name' => $store->payout_bank_name,
-                'account_number' => $store->payout_account_number,
-                'account_holder' => $store->payout_account_holder,
+                'bank_name' => $lockedStore->payout_bank_name,
+                'account_number' => $lockedStore->payout_account_number,
+                'account_holder' => $lockedStore->payout_account_holder,
                 'status' => 'completed',
                 'reference_note' => "Pencairan Mandiri via Midtrans Toko (Ref: {$referenceNo})",
                 'processed_by' => $user->id,

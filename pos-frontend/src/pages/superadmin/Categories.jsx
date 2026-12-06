@@ -96,7 +96,7 @@ const Categories = () => {
     ), { duration: Infinity, id: 'delete-category' });
   };
 
-  const filteredCategories = categories.filter(c => c.name.toLowerCase().includes(search.toLowerCase()));
+  const filteredCategories = categories.filter(c => (c.name || '').toLowerCase().includes(search.toLowerCase()));
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const paginatedData = filteredCategories.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);

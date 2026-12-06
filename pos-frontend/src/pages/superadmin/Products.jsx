@@ -210,7 +210,14 @@ const Products = () => {
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
-      if (q && !p.name.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !(p.name || '').toLowerCase().includes(q) &&
+        !(p.sku || '').toLowerCase().includes(q) &&
+        !(p.barcode || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       if (categoryFilter && String(p.category_id) !== String(categoryFilter)) return false;
       if (stockFilter === 'in_stock' && p.stock <= 10) return false;
       if (stockFilter === 'low' && (p.stock <= 0 || p.stock > 10)) return false;

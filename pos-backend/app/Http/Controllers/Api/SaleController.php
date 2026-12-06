@@ -106,7 +106,9 @@ class SaleController extends Controller
                     abort(422, 'Voucher sudah kedaluwarsa.');
                 }
                 if ($voucher->max_uses !== null) {
-                    $usedCount = \App\Models\Sale::where('voucher_code', $voucherCode)->count();
+                    $usedCount = \App\Models\Sale::where('voucher_code', $voucherCode)
+                        ->whereNotIn('payment_status', ['expired', 'cancelled'])
+                        ->count();
                     if ($usedCount >= $voucher->max_uses) {
                         abort(422, 'Voucher sudah mencapai batas maksimal penggunaan.');
                     }
@@ -166,6 +168,7 @@ class SaleController extends Controller
                     'product_id' => $product->id,
                     'quantity' => $detail['quantity'],
                     'price_per_unit' => $product->price,
+                    'cost_per_unit' => $product->cost ?? 0,
                     'subtotal' => $product->price * $detail['quantity']
                 ];
             }

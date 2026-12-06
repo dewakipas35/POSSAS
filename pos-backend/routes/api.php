@@ -36,12 +36,12 @@ use App\Http\Controllers\Api\PurchaseReturnController;
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
 Route::post('/register-store', [StoreRegistrationController::class, 'register']);
 Route::post('/register-store/check-availability', [StoreRegistrationController::class, 'checkAvailability']);
-Route::post('/register-store/request-otp', [StoreRegistrationController::class, 'requestOtp']);
-Route::post('/register-store/resend-otp', [StoreRegistrationController::class, 'resendOtp']);
-Route::post('/register-store/verify-otp', [StoreRegistrationController::class, 'verifyAndRegister']);
-Route::post('/auth/forgot-password', [AuthController::class, 'sendResetOtp']);
-Route::post('/auth/verify-reset-otp', [AuthController::class, 'verifyResetOtp']);
-Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
+Route::post('/register-store/request-otp', [StoreRegistrationController::class, 'requestOtp'])->middleware('throttle:5,1');
+Route::post('/register-store/resend-otp', [StoreRegistrationController::class, 'resendOtp'])->middleware('throttle:5,1');
+Route::post('/register-store/verify-otp', [StoreRegistrationController::class, 'verifyAndRegister'])->middleware('throttle:5,1');
+Route::post('/auth/forgot-password', [AuthController::class, 'sendResetOtp'])->middleware('throttle:5,1');
+Route::post('/auth/verify-reset-otp', [AuthController::class, 'verifyResetOtp'])->middleware('throttle:5,1');
+Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:5,1');
 Route::get('/settings', [SettingController::class, 'index']);
 Route::post('/midtrans/callback', [MidtransController::class, 'handleCallback']);
 
@@ -50,7 +50,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/profile', [AuthController::class, 'profile']);
     Route::post('/chatbot', [ChatbotController::class, 'ask']);
-    Route::post('/users/request-contact-otp', [UserController::class, 'requestContactOtp']);
+    Route::post('/users/request-contact-otp', [UserController::class, 'requestContactOtp'])->middleware('throttle:5,1');
 
     // --- RUTE KHUSUS DEVELOPER (PLATFORM OWNER) ---
     Route::middleware('role:Developer')->group(function () {

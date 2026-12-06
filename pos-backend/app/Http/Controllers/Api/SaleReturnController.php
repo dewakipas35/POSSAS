@@ -87,8 +87,11 @@ class SaleReturnController extends Controller
                 $totalGrossReturnAmount += $grossSubtotal;
                 $totalProratedDiscount += $proratedDiscount;
                 
-                // Cost bisa menggunakan current cost atau idealnya cost historis (jika disimpan)
-                $totalReturnCost += $product->cost * $item['quantity'];
+                // Prioritaskan HPP historis (cost_per_unit) saat penjualan agar akuntansi retur akurat meski harga beli produk berubah
+                $unitCost = ($saleDetail && $saleDetail->cost_per_unit !== null && (float) $saleDetail->cost_per_unit > 0)
+                    ? (float) $saleDetail->cost_per_unit
+                    : (float) ($product->cost ?? 0);
+                $totalReturnCost += $unitCost * $item['quantity'];
 
                 // Buat detail retur dengan data lengkap
                 $return->details()->create([

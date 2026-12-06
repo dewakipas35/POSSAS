@@ -107,7 +107,7 @@ const PaymentMethods = () => {
   };
 
   const filteredMethods = paymentMethods.filter(method => 
-    method.name.toLowerCase().includes(searchQuery.toLowerCase())
+    (method.name || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);

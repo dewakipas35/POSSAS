@@ -111,7 +111,7 @@ const Suppliers = () => {
     ), { duration: Infinity, id: 'delete-supplier' });
   };
 
-  const filteredSuppliers = suppliers.filter(s => s.name.toLowerCase().includes(search.toLowerCase()));
+  const filteredSuppliers = suppliers.filter(s => (s.name || '').toLowerCase().includes(search.toLowerCase()));
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const paginatedData = filteredSuppliers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);

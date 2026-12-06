@@ -8,6 +8,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
   const [step, setStep] = useState(1);
   const [identifier, setIdentifier] = useState(initialIdentifier);
   const [targetDisplay, setTargetDisplay] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [userEmail, setUserEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [debugOtp, setDebugOtp] = useState(null);
@@ -57,7 +58,8 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
       });
 
       const data = res.data;
-      setUserEmail(data.email);
+      setResetToken(data.reset_token || '');
+      setUserEmail(data.email || '');
       setTargetDisplay(data.target || identifier);
       if (data.debug_otp) {
         setDebugOtp(data.debug_otp);
@@ -84,7 +86,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
     setIsLoading(true);
     try {
       await api.post('/auth/verify-reset-otp', {
-        email: userEmail,
+        ...(resetToken ? { reset_token: resetToken } : { email: userEmail }),
         otp: otp.trim()
       });
       setStep(3);
@@ -112,7 +114,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
     setIsLoading(true);
     try {
       await api.post('/auth/reset-password', {
-        email: userEmail,
+        ...(resetToken ? { reset_token: resetToken } : { email: userEmail }),
         otp: otp.trim(),
         password: newPassword,
         password_confirmation: confirmPassword

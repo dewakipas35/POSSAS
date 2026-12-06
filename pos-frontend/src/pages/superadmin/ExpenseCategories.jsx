@@ -162,7 +162,7 @@ const ExpenseCategories = () => {
     };
 
     const filteredCategories = categories.filter(cat => 
-        cat.name.toLowerCase().includes(searchQuery.toLowerCase())
+        (cat.name || '').toLowerCase().includes(searchQuery.toLowerCase())
     );
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
