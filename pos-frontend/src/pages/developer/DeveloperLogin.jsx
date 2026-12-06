@@ -23,10 +23,13 @@ const DeveloperLogin = () => {
 
     setIsLoading(true);
     try {
-      const res = await login({
-        email: email.trim(),
-        password,
-      });
+      const res = await login(
+        {
+          email: email.trim(),
+          password,
+        },
+        { portal: 'developer' }
+      );
 
       if (!res.success) {
         toast.error(res.message || 'Kredensial Developer salah.');

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   Package,
@@ -9,13 +10,20 @@ import {
   Store,
   ArrowRight,
   UserCheck,
-  Monitor,
   RefreshCw,
   Clock,
 } from 'lucide-react';
 import api from '../../api';
 import toast from 'react-hot-toast';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+
+const DEFAULT_DASHBOARD = {
+  revenue_today: 0,
+  gross_profit_today: 0,
+  transaction_today: 0,
+  top_products_today: [],
+  active_cashiers: [],
+};
 
 const KpiCard = ({ title, value, helper, icon, tone = 'accent' }) => {
   const toneColors = {
@@ -71,40 +79,32 @@ const KpiCard = ({ title, value, helper, icon, tone = 'accent' }) => {
 
 const SuperadminDashboard = () => {
   const navigate = useNavigate();
-  const [data, setData] = useState({
-    revenue_today: 0,
-    gross_profit_today: 0,
-    transaction_today: 0,
-    top_products_today: [],
-    active_cashiers: [],
-  });
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const fetchDashboard = async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const response = await api.get('/dashboard');
-      setData(response.data);
-    } catch (error) {
-      console.error(error);
-      toast.error('Gagal mengambil data dashboard');
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  };
+  const { data = DEFAULT_DASHBOARD, isLoading, refetch } = useQuery({
+    queryKey: ['dashboard'],
+    queryFn: async () => {
+      try {
+        const response = await api.get('/dashboard');
+        return response.data || DEFAULT_DASHBOARD;
+      } catch (error) {
+        toast.error('Gagal mengambil data dashboard');
+        throw error;
+      }
+    },
+  });
 
-  useEffect(() => {
-    fetchDashboard();
-  }, []);
+  const silentRefetch = useCallback(() => refetch(), [refetch]);
 
-  useAutoRefresh(fetchDashboard, 15000);
+  useAutoRefresh(silentRefetch, 15000, {
+    resource: ['dashboard', 'sales', 'sessions', 'finance'],
+  });
 
   const handleManualRefresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await fetchDashboard(true);
+      await refetch();
     } finally {
       setRefreshing(false);
     }
@@ -148,7 +148,7 @@ const SuperadminDashboard = () => {
     return { margin, avgBasket, activeCount, totalExpectedCash, maxSoldQty };
   }, [data]);
 
-  if (loading) {
+  if (isLoading) {
     return (
       <div
         style={{
@@ -190,18 +190,10 @@ const SuperadminDashboard = () => {
           <button
             type="button"
             onClick={() => navigate('/superadmin/reports/sales')}
-            className="btn-outline"
-          >
-            <span>Laporan Penjualan</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate('/cashier')}
             className="btn-primary"
           >
-            <Monitor size={15} />
-            <span>Buka Terminal Kasir</span>
+            <span>Laporan Penjualan</span>
+            <ArrowRight size={15} />
           </button>
         </div>
       </div>

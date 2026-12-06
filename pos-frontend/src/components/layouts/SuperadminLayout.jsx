@@ -38,7 +38,6 @@ import {
   Search,
   PanelLeftClose,
   PanelLeftOpen,
-  Monitor,
   Copy,
 } from 'lucide-react';
 import { useAuth } from '../../AuthContext';
@@ -123,7 +122,6 @@ const SuperadminLayout = ({ children }) => {
         label: 'Utama',
         items: [
           { name: 'Dashboard', icon: <LayoutDashboard size={17} />, path: '/superadmin/dashboard', keywords: 'ringkasan omzet kpi' },
-          { name: 'Terminal Kasir', icon: <Monitor size={17} />, path: '/cashier', keywords: 'pos jualan checkout' },
         ],
       },
       {

@@ -10,9 +10,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.5",
     "axios": "^1.18.1",
     "date-fns": "^4.4.0",
+    "laravel-echo": "^2.6.3",
     "lucide-react": "^1.27.0",
+    "pusher-js": "^8.6.0",
     "react": "^19.2.7",
     "react-datepicker": "^9.1.0",
     "react-dom": "^19.2.7",

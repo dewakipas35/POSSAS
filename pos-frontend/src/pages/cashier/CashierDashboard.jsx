@@ -1,5 +1,6 @@
 import toast from 'react-hot-toast';
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../AuthContext';
 import { useNavigate } from 'react-router-dom';
 import api from '../../api';
@@ -24,7 +25,6 @@ import {
   CreditCard,
   QrCode,
   Wallet,
-  LayoutDashboard,
   ChevronRight,
   ChevronDown,
 } from 'lucide-react';
@@ -39,6 +39,7 @@ import AccentPicker from '../../components/AccentPicker';
 import { useTheme } from '../../ThemeContext';
 import { useSettings } from '../../SettingsContext';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import { emitRealtimeSync } from '../../lib/realtime';
 
 const getPaymentMethodIcon = (name = '') => {
   const lower = name.toLowerCase();
@@ -55,14 +56,12 @@ const CashierDashboard = () => {
   const { theme, toggleTheme } = useTheme();
   const { settings } = useSettings();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const searchInputRef = useRef(null);
 
-  const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
   const [activeCategory, setActiveCategory] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [paymentMethods, setPaymentMethods] = useState([]);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('');
   const [cart, setCart] = useState([]);
   const [voucherCode, setVoucherCode] = useState('');
@@ -85,17 +84,48 @@ const CashierDashboard = () => {
   const [isMobileCartOpen, setIsMobileCartOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
 
-  const isBackofficeUser = useMemo(() => {
-    const roles = user?.roles || [];
-    return (
-      user?.role === 'Superadmin' ||
-      user?.role === 'Developer' ||
-      roles.some((r) => {
-        const name = typeof r === 'string' ? r : r.name;
-        return name === 'Superadmin' || name === 'Developer';
-      })
-    );
-  }, [user]);
+  // Parallel TanStack Query data loading with instant cache rehydration
+  const { data: products = [], refetch: refetchProducts } = useQuery({
+    queryKey: ['products'],
+    queryFn: async () => {
+      const res = await api.get('/products');
+      return res.data?.data || res.data || [];
+    },
+  });
+
+  const { data: categories = [], refetch: refetchCategories } = useQuery({
+    queryKey: ['categories'],
+    queryFn: async () => {
+      const res = await api.get('/categories');
+      return res.data?.data || res.data || [];
+    },
+  });
+
+  const { data: paymentMethods = [], refetch: refetchPaymentMethods } = useQuery({
+    queryKey: ['payment-methods'],
+    queryFn: async () => {
+      const res = await api.get('/payment-methods');
+      return res.data?.data || res.data || [];
+    },
+  });
+
+  const effectivePaymentMethod = selectedPaymentMethod || (paymentMethods[0]?.id ?? '');
+
+  // Check active cashier session on mount
+  useEffect(() => {
+    const checkSession = async () => {
+      try {
+        await api.get('/cashier-sessions/current');
+      } catch (sessionError) {
+        if (sessionError.response?.status === 404) {
+          setIsSessionModalOpen(true);
+        } else if (sessionError.response?.status === 401) {
+          navigate('/login');
+        }
+      }
+    };
+    checkSession();
+  }, [navigate]);
 
   // Keyboard shortcut `/` to focus search & `Escape` to close mobile cart
   useEffect(() => {
@@ -116,73 +146,13 @@ const CashierDashboard = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMobileCartOpen]);
 
-  const fetchProducts = useCallback(async () => {
-    try {
-      const prodRes = await api.get('/products');
-      setProducts(prodRes.data?.data || prodRes.data || []);
-    } catch (e) {
-      console.error('Failed to fetch products', e);
-    }
-  }, []);
-
-  const fetchPaymentMethods = useCallback(async () => {
-    try {
-      const payRes = await api.get('/payment-methods');
-      const methods = payRes.data?.data || payRes.data || [];
-      setPaymentMethods(methods);
-    } catch (e) {
-      console.error('Failed to fetch payment methods', e);
-    }
-  }, []);
-
-  const fetchCategories = useCallback(async () => {
-    try {
-      const catRes = await api.get('/categories');
-      setCategories(catRes.data?.data || catRes.data || []);
-    } catch (e) {
-      console.error('Failed to fetch categories', e);
-    }
-  }, []);
-
   const fetchAllCashierData = useCallback(async () => {
-    await Promise.all([fetchProducts(), fetchPaymentMethods(), fetchCategories()]);
-  }, [fetchProducts, fetchPaymentMethods, fetchCategories]);
+    await Promise.all([refetchProducts(), refetchPaymentMethods(), refetchCategories()]);
+  }, [refetchProducts, refetchPaymentMethods, refetchCategories]);
 
-  useEffect(() => {
-    const initCashier = async () => {
-      try {
-        try {
-          await api.get('/cashier-sessions/current');
-        } catch (sessionError) {
-          if (sessionError.response?.status === 404) {
-            setIsSessionModalOpen(true);
-          }
-        }
-
-        const [payRes, catRes] = await Promise.all([
-          api.get('/payment-methods'),
-          api.get('/categories'),
-        ]);
-        await fetchProducts();
-
-        const methods = payRes.data?.data || payRes.data || [];
-        setPaymentMethods(methods);
-        setCategories(catRes.data?.data || catRes.data || []);
-        if (methods.length > 0) {
-          setSelectedPaymentMethod(methods[0].id);
-        }
-      } catch (e) {
-        if (e.response?.status === 401) {
-          navigate('/login');
-        } else {
-          console.error('Failed to fetch dashboard data', e);
-        }
-      }
-    };
-    initCashier();
-  }, [navigate, fetchProducts]);
-
-  useAutoRefresh(fetchAllCashierData, 5000);
+  useAutoRefresh(fetchAllCashierData, 5000, {
+    resource: ['products', 'categories', 'payment-methods', 'sales'],
+  });
 
   const handleManualSync = async () => {
     if (isSyncing) return;
@@ -313,8 +283,8 @@ const CashierDashboard = () => {
   const finalTotal = subTotal - discountAmount;
 
   const selectedPMObj = useMemo(
-    () => paymentMethods.find((p) => p.id === parseInt(selectedPaymentMethod, 10)),
-    [paymentMethods, selectedPaymentMethod]
+    () => paymentMethods.find((p) => p.id === parseInt(effectivePaymentMethod, 10)),
+    [paymentMethods, effectivePaymentMethod]
   );
 
   const isTunaiSelected = useMemo(() => {
@@ -323,17 +293,21 @@ const CashierDashboard = () => {
     return lower.includes('tunai') || lower.includes('cas');
   }, [selectedPMObj]);
 
-  const applyOptimisticStockDeduction = useCallback((soldCart) => {
-    const qtyById = new Map();
-    soldCart.forEach((item) => qtyById.set(item.id, (qtyById.get(item.id) || 0) + item.qty));
-    setProducts((prev) =>
-      prev.map((p) => {
-        const deducted = qtyById.get(p.id);
-        if (!deducted) return p;
-        return { ...p, stock: Math.max(0, Number(p.stock) - deducted) };
-      })
-    );
-  }, []);
+  // Optimistic Stock Deduction directly on TanStack Query ['products'] cache
+  const applyOptimisticStockDeduction = useCallback(
+    (soldCart) => {
+      const qtyById = new Map();
+      soldCart.forEach((item) => qtyById.set(item.id, (qtyById.get(item.id) || 0) + item.qty));
+      queryClient.setQueryData(['products'], (prev = []) =>
+        prev.map((p) => {
+          const deducted = qtyById.get(p.id);
+          if (!deducted) return p;
+          return { ...p, stock: Math.max(0, Number(p.stock) - deducted) };
+        })
+      );
+    },
+    [queryClient]
+  );
 
   const handleApplyVoucher = async () => {
     if (!voucherCode) return;
@@ -366,7 +340,7 @@ const CashierDashboard = () => {
       return;
     }
 
-    if (!selectedPaymentMethod) {
+    if (!effectivePaymentMethod) {
       toast.error('Silakan pilih metode pembayaran terlebih dahulu!');
       return;
     }
@@ -395,7 +369,7 @@ const CashierDashboard = () => {
     try {
       const res = await api.post('/sales', {
         details: soldCartSnapshot.map((c) => ({ product_id: c.id, quantity: c.qty })),
-        payment_method_id: parseInt(selectedPaymentMethod, 10),
+        payment_method_id: parseInt(effectivePaymentMethod, 10),
         voucher_code: voucherCode || undefined,
       });
 
@@ -410,6 +384,8 @@ const CashierDashboard = () => {
 
       // Optimistic stock deduction immediately after sale confirmed
       applyOptimisticStockDeduction(soldCartSnapshot);
+      emitRealtimeSync('sales');
+      emitRealtimeSync('products');
 
       setReceiptData({
         sale: saleData,
@@ -425,7 +401,6 @@ const CashierDashboard = () => {
       setShowVoucherInput(false);
       setCashReceived('');
       setIsMobileCartOpen(false);
-      fetchProducts(); // Sync authoritative stock in background
     } catch (e) {
       toast.error(e.response?.data?.message || 'Checkout gagal! Pastikan Sesi Kasir sudah dibuka.');
       if (e.response?.status === 403 || e.response?.data?.message?.includes('session')) {
@@ -439,6 +414,8 @@ const CashierDashboard = () => {
   const handleMidtransSuccess = async (confirmedSale) => {
     const soldCartSnapshot = [...cart];
     applyOptimisticStockDeduction(soldCartSnapshot);
+    emitRealtimeSync('sales');
+    emitRealtimeSync('products');
 
     setIsMidtransModalOpen(false);
     setReceiptData({
@@ -456,7 +433,6 @@ const CashierDashboard = () => {
     setMidtransSnapData(null);
     setMidtransPendingSale(null);
     setIsMobileCartOpen(false);
-    fetchProducts();
   };
 
   const handleLogoutClick = async () => {
@@ -574,7 +550,7 @@ const CashierDashboard = () => {
           setIsMidtransModalOpen(false);
           setMidtransSnapData(null);
           setMidtransPendingSale(null);
-          await fetchProducts();
+          await refetchProducts();
         }}
         snapData={midtransSnapData}
         sale={midtransPendingSale}
@@ -687,19 +663,6 @@ const CashierDashboard = () => {
 
         {/* Right: Quick Action Controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-          {isBackofficeUser && (
-            <button
-              type="button"
-              onClick={() => navigate('/superadmin/dashboard')}
-              className="btn-outline"
-              style={{ height: '34px', minHeight: '34px', padding: '0 10px', fontSize: '0.78rem' }}
-              title="Kembali ke Backoffice Superadmin"
-            >
-              <LayoutDashboard size={15} />
-              <span className="pos-topbar-action-label">Backoffice</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={handleManualSync}
@@ -1206,7 +1169,7 @@ const CashierDashboard = () => {
               </div>
               <div className="pos-pm-grid">
                 {paymentMethods.map((pm) => {
-                  const isActive = String(selectedPaymentMethod) === String(pm.id);
+                  const isActive = String(effectivePaymentMethod) === String(pm.id);
                   return (
                     <button
                       key={pm.id}
@@ -1234,7 +1197,7 @@ const CashierDashboard = () => {
             </div>
 
             {/* Cash Input & Quick Presets (Only when Tunai or none selected yet) */}
-            {(isTunaiSelected || !selectedPaymentMethod) && (
+            {(isTunaiSelected || !effectivePaymentMethod) && (
               <div>
                 <div style={{ position: 'relative' }}>
                   <span
@@ -1256,7 +1219,7 @@ const CashierDashboard = () => {
                     value={cashReceived ? Number(cashReceived).toLocaleString('id-ID') : ''}
                     onChange={(e) => setCashReceived(e.target.value.replace(/\D/g, ''))}
                     placeholder="Uang diterima pelanggan..."
-                    disabled={isSubmitting || (!isTunaiSelected && Boolean(selectedPaymentMethod))}
+                    disabled={isSubmitting || (!isTunaiSelected && Boolean(effectivePaymentMethod))}
                     onKeyDown={(e) => ['e', 'E', '+', '-'].includes(e.key) && e.preventDefault()}
                     style={{
                       minHeight: '36px',

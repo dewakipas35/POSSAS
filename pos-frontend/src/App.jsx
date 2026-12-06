@@ -165,11 +165,11 @@ const App = () => {
           {/* Redirect root to appropriate dashboard */}
           <Route path="/" element={user ? <Navigate to={defaultLanding} replace /> : <Navigate to="/login" replace />} />
 
-          {/* Cashier Routes */}
+          {/* Cashier Routes (Strict Kasir-only isolation) */}
           <Route
             path="/cashier"
             element={
-              <ProtectedRoute allowedRoles={['Kasir', 'Superadmin', 'Developer']}>
+              <ProtectedRoute allowedRoles={['Kasir']}>
                 <CashierDashboard />
               </ProtectedRoute>
             }
@@ -177,7 +177,7 @@ const App = () => {
           <Route
             path="/cashier/returns"
             element={
-              <ProtectedRoute allowedRoles={['Kasir', 'Superadmin', 'Developer']}>
+              <ProtectedRoute allowedRoles={['Kasir']}>
                 <SaleReturns />
               </ProtectedRoute>
             }

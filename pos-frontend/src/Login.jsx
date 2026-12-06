@@ -70,11 +70,14 @@ const Login = () => {
         localStorage.removeItem('pos_saved_store_code');
       }
 
-      const res = await login({
-        store_code: storeCode.trim().toUpperCase(),
-        username: username.trim(),
-        password: cashierPin,
-      });
+      const res = await login(
+        {
+          store_code: storeCode.trim().toUpperCase(),
+          username: username.trim(),
+          password: cashierPin,
+        },
+        { portal: 'public' }
+      );
       if (!res.success) {
         toast.error(res.message || 'Gagal login kasir.');
       } else {
@@ -96,10 +99,13 @@ const Login = () => {
 
     setIsLoading(true);
     try {
-      const res = await login({
-        email: email.trim(),
-        password,
-      });
+      const res = await login(
+        {
+          email: email.trim(),
+          password,
+        },
+        { portal: 'public' }
+      );
       if (!res.success) {
         toast.error(res.message || 'Gagal login pemilik.');
       } else {

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
 import CustomSelect from '../../components/CustomSelect';
@@ -6,14 +7,14 @@ import { Plus, Edit2, Trash2, Search, X, Package, SlidersHorizontal, Loader2 } f
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import { emitRealtimeSync } from '../../lib/realtime';
 
 const Products = () => {
-  const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [stockFilter, setStockFilter] = useState('all'); // 'all' | 'in_stock' | 'low' | 'out'
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -39,27 +40,32 @@ const Products = () => {
     notes: '',
   });
 
-  const fetchData = async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const [prodRes, catRes] = await Promise.all([
-        api.get('/products'),
-        api.get('/categories'),
-      ]);
-      setProducts(prodRes.data.data || prodRes.data || []);
-      setCategories(catRes.data.data || catRes.data || []);
-    } catch (error) {
-      toast.error('Gagal mengambil data produk atau kategori');
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  };
+  const { data: products = [], isLoading: isLoadingProducts, refetch: refetchProducts } = useQuery({
+    queryKey: ['products'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/products');
+        return res.data.data || res.data || [];
+      } catch (error) {
+        toast.error('Gagal mengambil data produk');
+        throw error;
+      }
+    },
+  });
 
-  useEffect(() => {
-    fetchData();
-  }, []);
+  const { data: categories = [], refetch: refetchCategories } = useQuery({
+    queryKey: ['categories'],
+    queryFn: async () => {
+      const res = await api.get('/categories');
+      return res.data.data || res.data || [];
+    },
+  });
 
-  useAutoRefresh(fetchData, 15000);
+  const refetchAll = useCallback(async () => {
+    await Promise.all([refetchProducts(), refetchCategories()]);
+  }, [refetchProducts, refetchCategories]);
+
+  useAutoRefresh(refetchAll, 15000, { resource: ['products', 'categories'] });
 
   const handleOpenModal = (product = null) => {
     if (product) {
@@ -120,7 +126,7 @@ const Products = () => {
         toast.success('Produk berhasil ditambahkan!');
       }
       handleCloseModal();
-      fetchData();
+      emitRealtimeSync('products');
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal menyimpan produk');
     } finally {
@@ -152,7 +158,7 @@ const Products = () => {
       });
       toast.success('Stok berhasil disesuaikan!');
       setIsAdjustModalOpen(false);
-      fetchData();
+      emitRealtimeSync('products');
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal menyesuaikan stok');
     } finally {
@@ -178,7 +184,7 @@ const Products = () => {
                 try {
                   await api.delete(`/products/${id}`);
                   toast.success('Produk berhasil dihapus');
-                  fetchData();
+                  emitRealtimeSync('products');
                 } catch (error) {
                   toast.error(error.response?.data?.message || 'Gagal menghapus produk');
                 }
@@ -212,16 +218,10 @@ const Products = () => {
     });
   }, [products, search, categoryFilter, stockFilter]);
 
-  const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage, setItemsPerPage] = useState(10);
   const paginatedData = filteredProducts.slice(
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage
   );
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [search, categoryFilter, stockFilter]);
 
   const hasActiveFilters = Boolean(search || categoryFilter || stockFilter !== 'all');
 
@@ -260,7 +260,10 @@ const Products = () => {
               type="text"
               placeholder="Cari nama produk..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setCurrentPage(1);
+              }}
               className="premium-input"
               style={{ paddingLeft: '34px' }}
             />
@@ -268,7 +271,10 @@ const Products = () => {
 
           <CustomSelect
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setCurrentPage(1);
+            }}
             options={[
               { value: '', label: 'Semua Kategori' },
               ...categories.map((c) => ({ value: String(c.id), label: c.name })),
@@ -279,7 +285,10 @@ const Products = () => {
 
           <CustomSelect
             value={stockFilter}
-            onChange={(e) => setStockFilter(e.target.value)}
+            onChange={(e) => {
+              setStockFilter(e.target.value);
+              setCurrentPage(1);
+            }}
             options={[
               { value: 'all', label: 'Semua Status Stok' },
               { value: 'in_stock', label: 'Stok Aman (> 10)' },
@@ -296,6 +305,7 @@ const Products = () => {
                 setSearch('');
                 setCategoryFilter('');
                 setStockFilter('all');
+                setCurrentPage(1);
               }}
               className="btn-ghost"
               style={{ fontSize: '0.82rem' }}
@@ -323,7 +333,7 @@ const Products = () => {
           label="produk"
         />
 
-        {loading ? (
+        {isLoadingProducts ? (
           <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
             Memuat data produk...
           </div>
@@ -507,7 +517,6 @@ const Products = () => {
               boxShadow: 'var(--shadow-xl)',
             }}
           >
-            {/* Header */}
             <div
               style={{
                 padding: '1.1rem 1.35rem',
@@ -530,7 +539,6 @@ const Products = () => {
               </button>
             </div>
 
-            {/* Form Body */}
             <form onSubmit={handleSubmit}>
               <div style={{ padding: '1.25rem 1.35rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <div>
@@ -630,7 +638,6 @@ const Products = () => {
                 </div>
               </div>
 
-              {/* Footer */}
               <div
                 style={{
                   display: 'flex',
