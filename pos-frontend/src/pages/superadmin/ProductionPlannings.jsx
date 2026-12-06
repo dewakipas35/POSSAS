@@ -517,7 +517,7 @@ const ProductionPlannings = () => {
 
             {/* Modal */}
             {showModal && (
-                <div className="modal-overlay" onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
+                <div className="modal-overlay" onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>
                     <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '820px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
                         
                         {/* Header */}

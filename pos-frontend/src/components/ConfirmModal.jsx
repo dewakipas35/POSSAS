@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, HelpCircle, X, Loader2 } from 'lucide-react';
+import ModalPortal from './ui/ModalPortal';
 
 export default function ConfirmModal({
   isOpen,
@@ -55,22 +56,23 @@ export default function ConfirmModal({
   const currentVariant = getVariantStyles();
 
   return (
-    <div
-      className="modal-overlay"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(9, 9, 11, 0.55)',
-        display: 'flex',
-        alignItems: 'flex-start',
-        justifyContent: 'center',
-        zIndex: 99999,
-        padding: '1rem',
-        paddingTop: 'clamp(3rem, 12vh, 6rem)',
-        overflowY: 'auto',
-      }}
-      onClick={() => !loading && onCancel?.()}
-    >
+    <ModalPortal>
+      <div
+        className="modal-overlay"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(9, 9, 11, 0.55)',
+          display: 'flex',
+          alignItems: 'flex-start',
+          justifyContent: 'center',
+          zIndex: 1100,
+          padding: '1rem',
+          paddingTop: 'clamp(3rem, 12vh, 6rem)',
+          overflowY: 'auto',
+        }}
+        onClick={() => !loading && onCancel?.()}
+      >
       <div
         className="animate-slide-up"
         style={{
@@ -208,7 +210,8 @@ export default function ConfirmModal({
             )}
           </button>
         </div>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

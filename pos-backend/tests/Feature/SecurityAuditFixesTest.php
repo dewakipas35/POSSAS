@@ -651,4 +651,41 @@ class SecurityAuditFixesTest extends TestCase
             'value' => '0.5',
         ]);
     }
+
+    #[Test]
+    public function sale_return_with_empty_payload_returns_422_instead_of_500(): void
+    {
+        $this->seedStoreAccounts($this->storeA);
+
+        $pm = PaymentMethod::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'name' => 'Tunai',
+            'type' => 'cash',
+            'is_active' => true,
+        ]);
+        $session = CashierSession::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'user_id' => $this->cashierA->id,
+            'opening_balance' => 100000,
+            'status' => 'open',
+            'opened_at' => now(),
+        ]);
+        $sale = Sale::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'user_id' => $this->cashierA->id,
+            'cashier_session_id' => $session->id,
+            'payment_method_id' => $pm->id,
+            'total_amount' => 25000,
+            'discount_amount' => 0,
+            'tax_amount' => 0,
+            'final_amount' => 25000,
+            'payment_status' => 'paid',
+        ]);
+
+        // Payload kosong {} wajib mengembalikan 422 (ValidationException), bukan 500
+        $this->actingAs($this->cashierA, 'sanctum')
+            ->postJson("/api/v1/sales/{$sale->id}/returns", [])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['details']);
+    }
 }

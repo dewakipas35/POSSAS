@@ -115,7 +115,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
         display: 'flex',
         alignItems: 'flex-start',
         justifyContent: 'center',
-        zIndex: 9999,
+        zIndex: 1050,
         padding: '1rem',
         paddingTop: 'clamp(2.5rem, 8vh, 4.5rem)',
         overflowY: 'auto',

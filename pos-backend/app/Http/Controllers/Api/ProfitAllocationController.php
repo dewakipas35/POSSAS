@@ -19,9 +19,9 @@ class ProfitAllocationController extends Controller
 
         DB::transaction(function () use ($validated, $request) {
             $storeId = $request->user()->store_id;
-            $retainedEarningsAccount = Account::where('code', '3102')->where('store_id', $storeId)->firstOrFail();
-            $kasFisik = Account::where('code', '1101')->where('store_id', $storeId)->firstOrFail();
-            $equityAccount = Account::where('code', '3101')->where('store_id', $storeId)->firstOrFail();
+            $retainedEarningsAccount = Account::where('code', '3102')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
+            $kasFisik = Account::where('code', '1101')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
+            $equityAccount = Account::where('code', '3101')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
 
             // 1. Hitung laba ditahan saat ini secara Net (Pendapatan Net - Biaya Net - Alokasi Sebelumnya)
             $netRevenue = JournalEntry::where('store_id', $storeId)
@@ -91,7 +91,7 @@ class ProfitAllocationController extends Controller
 
                 } elseif ($actionType === 'tarik_bank') {
                     // CAIRKAN UANG DARI BANK TOKO KE REKENING PRIBADI BOS
-                    $bankAccount = Account::where('store_id', $storeId)->findOrFail($validated['account_id']);
+                    $bankAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($validated['account_id']);
                     if ($bankAccount->balance < $amount) {
                         throw ValidationException::withMessages([
                             'amount' => "Saldo di {$bankAccount->name} tidak mencukupi (Tersedia: Rp " . number_format($bankAccount->balance, 0, ',', '.') . ')'
@@ -151,7 +151,7 @@ class ProfitAllocationController extends Controller
 
                 } elseif ($actionType === 'tabung_bank') {
                     // TABUNG LABA DARI LACI KASIR KE BANK TOKO SEBAGAI MODAL RESMI USAHA
-                    $bankAccount = Account::where('store_id', $storeId)->findOrFail($validated['account_id']);
+                    $bankAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($validated['account_id']);
                     if ($kasFisik->balance < $amount) {
                         throw ValidationException::withMessages([
                             'amount' => 'Uang tunai di laci kasir tidak mencukupi untuk disetor ke bank (Tersedia: Rp ' . number_format($kasFisik->balance, 0, ',', '.') . ').'
@@ -247,7 +247,7 @@ class ProfitAllocationController extends Controller
             }
 
             foreach ($validated['allocations'] as $allocation) {
-                $targetAccount = Account::where('store_id', $storeId)->findOrFail($allocation['account_id']);
+                $targetAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($allocation['account_id']);
                 $amount = (float) $allocation['amount'];
                 $desc = $validated['description'] ?? 'Alokasi Laba';
 

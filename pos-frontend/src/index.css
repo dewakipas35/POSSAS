@@ -594,7 +594,7 @@ input[type='date']::-webkit-datetime-edit {
   display: none !important;
 }
 .react-datepicker-popper {
-  z-index: 9999 !important;
+  z-index: 1200 !important;
 }
 
 /* ==========================================================================
@@ -1885,7 +1885,7 @@ table.dt-table,
   inset: 0;
   background: rgba(9, 9, 11, 0.5);
   z-index: 998;
-  animation: fadeIn 160ms ease forwards;
+  animation: fadeIn 160ms ease;
 }
 
 .nav-drawer {
@@ -1908,11 +1908,18 @@ table.dt-table,
 }
 
 .modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
   display: flex !important;
   align-items: flex-start !important;
   justify-content: center !important;
-  padding-top: 2rem !important;
+  padding: 1.25rem !important;
   overflow-y: auto !important;
+}
+.modal-overlay > * {
+  margin-top: auto;
+  margin-bottom: auto;
 }
 
 @keyframes fadeIn {
@@ -1932,11 +1939,11 @@ table.dt-table,
 }
 
 .animate-fade-in {
-  animation: fadeIn 180ms ease forwards;
+  animation: fadeIn 180ms ease;
 }
 
 .animate-slide-up {
-  animation: slideDownModal 180ms ease-out forwards;
+  animation: slideDownModal 180ms ease-out;
 }
 
 @keyframes spin {

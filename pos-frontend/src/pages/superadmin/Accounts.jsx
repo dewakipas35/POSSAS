@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Pagination from '../../components/Pagination';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
+import ModalPortal from '../../components/ui/ModalPortal';
 import {
     BookOpen, Plus, Search, Edit2, Trash2, FileText, X, Lock, Info,
     Calendar, TrendingUp, TrendingDown, Loader2, Wallet, RotateCcw,
@@ -839,20 +840,17 @@ const Accounts = () => {
 
             {/* Modal Tambah/Edit Akun */}
             {isModalOpen && (
-                <div style={{
+                <ModalPortal>
+                <div className="modal-overlay" style={{
                     position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
+                    inset: 0,
                     backgroundColor: 'rgba(9, 9, 11, 0.55)',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'flex-start',
-                    paddingTop: 'clamp(2rem, 5vh, 4rem)',
                     overflowY: 'auto',
-                    zIndex: 50,
-                    padding: '24px'
+                    zIndex: 1050,
+                    padding: '1.25rem'
                 }}>
                     <div className="glass animate-slide-up" style={{
                         backgroundColor: 'var(--bg-panel)',
@@ -979,30 +977,28 @@ const Accounts = () => {
                         </form>
                     </div>
                 </div>
+                </ModalPortal>
             )}
 
             {/* Modal Histori & Mutasi Saldo Akun (Ledger Breakdown) */}
             {isLedgerOpen && (
-                <div style={{
+                <ModalPortal>
+                <div className="modal-overlay" style={{
                     position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
+                    inset: 0,
                     backgroundColor: 'rgba(9, 9, 11, 0.6)',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'flex-start',
-                    paddingTop: 'clamp(2rem, 5vh, 4rem)',
                     overflowY: 'auto',
-                    zIndex: 1000,
-                    padding: '20px'
+                    zIndex: 1050,
+                    padding: '1.25rem'
                 }}>
                     <div className="glass animate-slide-up" style={{
                         backgroundColor: 'var(--bg-panel)',
-                        borderRadius: '24px',
+                        borderRadius: '20px',
                         width: '100%',
-                        maxWidth: '920px',
+                        maxWidth: '960px',
                         maxHeight: '90vh',
                         display: 'flex',
                         flexDirection: 'column',
@@ -1470,24 +1466,22 @@ const Accounts = () => {
                         </div>
                     </div>
                 </div>
+                </ModalPortal>
             )}
 
             {/* Modal Setor Pajak PPN (Akun 2102) */}
             {isTaxModalOpen && (
-                <div style={{
+                <ModalPortal>
+                <div className="modal-overlay" style={{
                     position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
+                    inset: 0,
                     backgroundColor: 'rgba(9, 9, 11, 0.6)',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'flex-start',
-                    paddingTop: 'clamp(2rem, 5vh, 4rem)',
                     overflowY: 'auto',
                     zIndex: 1100,
-                    padding: '20px'
+                    padding: '1.25rem'
                 }}>
                     <div className="glass animate-slide-up" style={{
                         backgroundColor: 'var(--bg-panel)',
@@ -1711,6 +1705,7 @@ const Accounts = () => {
                         </form>
                     </div>
                 </div>
+                </ModalPortal>
             )}
         </div>
     );

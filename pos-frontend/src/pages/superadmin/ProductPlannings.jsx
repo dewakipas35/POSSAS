@@ -709,7 +709,7 @@ const ProductPlannings = () => {
       </div>
 
       {showModal && (
-        <div className="modal-overlay" onClick={() => { if (!submitting) setShowModal(false); }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
+        <div className="modal-overlay" onClick={() => { if (!submitting) setShowModal(false); }} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>
           <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '800px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
             <button
               type="button"
@@ -869,7 +869,7 @@ const ProductPlannings = () => {
               alignItems: 'flex-start', 
               paddingTop: 'clamp(2rem, 5vh, 4rem)',
               overflowY: 'auto',
-              zIndex: 1000, 
+              zIndex: 1050, 
               padding: '1rem' 
             }}
           >
@@ -1247,7 +1247,7 @@ const ProductPlannings = () => {
         const totalRetur = returnItems.reduce((sum, item) => sum + (parseFloat(item.quantity) || 0) * item.price_per_unit, 0);
         const hasItems = returnItems.some(i => parseFloat(i.quantity) > 0);
         return (
-          <div className="modal-overlay" onClick={handleCloseReturnModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
+          <div className="modal-overlay" onClick={handleCloseReturnModal} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>
             <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '620px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
               <button type="button" onClick={handleCloseReturnModal} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup"><X size={16} /></button>
 

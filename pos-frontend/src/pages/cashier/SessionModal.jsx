@@ -56,7 +56,7 @@ const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
         padding: '1rem',
         paddingTop: 'clamp(3rem, 10vh, 5rem)',
         overflowY: 'auto',
-        zIndex: 9999,
+        zIndex: 1050,
       }}
     >
       <div

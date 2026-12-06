@@ -87,7 +87,7 @@ const ChatbotWidget = () => {
     };
 
     return (
-        <div style={{ position: 'fixed', bottom: '18px', right: '18px', zIndex: 9999 }}>
+        <div style={{ position: 'fixed', bottom: '18px', right: '18px', zIndex: isOpen ? 60 : 45 }}>
             {!isOpen && (
                 <button
                     type="button"

@@ -39,7 +39,7 @@ const ReceiptModal = ({ isOpen, onClose, sale, cart, total, cashReceived, change
         position: 'fixed',
         inset: 0,
         background: 'rgba(9, 9, 11, 0.55)',
-        zIndex: 9999,
+        zIndex: 1050,
         display: 'flex',
         alignItems: 'flex-start',
         justifyContent: 'center',

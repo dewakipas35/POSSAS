@@ -231,7 +231,7 @@ const MidtransPayModal = ({
         justifyContent: 'center',
         paddingTop: 'clamp(2rem, 6vh, 4rem)',
         overflowY: 'auto',
-        zIndex: 9999,
+        zIndex: 1050,
         padding: '1rem'
       }}
     >

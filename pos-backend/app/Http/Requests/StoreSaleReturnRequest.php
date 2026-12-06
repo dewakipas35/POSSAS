@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 
 class StoreSaleReturnRequest extends FormRequest
 {
@@ -15,10 +16,16 @@ class StoreSaleReturnRequest extends FormRequest
 
     public function rules(): array
     {
+        $storeId = Auth::user()?->store_id;
+        $productExistsRule = Rule::exists('products', 'id');
+        if (!empty($storeId)) {
+            $productExistsRule = $productExistsRule->where(fn ($q) => $q->where('store_id', $storeId));
+        }
+
         return [
             // Diubah menjadi 'details' agar konsisten
             'details' => 'required|array|min:1',
-            'details.*.product_id' => 'required|integer|exists:products,id|distinct',
+            'details.*.product_id' => ['required', 'integer', $productExistsRule, 'distinct'],
             'details.*.quantity' => 'required|integer|min:1',
         ];
     }
@@ -26,6 +33,10 @@ class StoreSaleReturnRequest extends FormRequest
     public function withValidator($validator)
     {
         $validator->after(function ($validator) {
+            if ($validator->errors()->isNotEmpty() || !is_array($this->input('details'))) {
+                return;
+            }
+
             $saleDetails = $this->sale->details()->pluck('quantity', 'product_id');
 
             // Diubah menjadi 'details' agar konsisten

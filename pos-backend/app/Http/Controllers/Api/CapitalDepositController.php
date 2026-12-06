@@ -27,7 +27,7 @@ class CapitalDepositController extends Controller
 
         $deposit = DB::transaction(function () use ($validated, $request) {
             $description = $validated['description'] ?? $validated['notes'] ?? null;
-            $selectedAccount = Account::findOrFail($validated['account_id']);
+            $selectedAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
             $storeId = $selectedAccount->store_id;
 
             if ($selectedAccount->code === '1103' || !in_array(strtolower($selectedAccount->type), ['aset', 'asset'])) {
@@ -48,7 +48,7 @@ class CapitalDepositController extends Controller
             if (!$isTransfer) {
                 // KASUS 1: SUNTIK / TARIK MODAL PEMILIK (Ekuitas)
                 // Wadah uang bisa Kas Fisik Laci (1101) atau Rekening Bank Toko (1104, dll)
-                $equityAccount = Account::where('code', '3101')->where('store_id', $storeId)->firstOrFail();
+                $equityAccount = Account::where('code', '3101')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
 
                 if ($isWithdrawal) {
                     // Validasi saldo akun sumber (Kas Fisik atau Bank)
@@ -132,7 +132,7 @@ class CapitalDepositController extends Controller
                 }
             } else {
                 // KASUS 2: PINDAH KAS / BANK (Mutasi Internal Kas ⟷ Bank)
-                $kasFisik = Account::where('code', '1101')->where('store_id', $storeId)->firstOrFail();
+                $kasFisik = Account::where('code', '1101')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
 
                 if (!$isWithdrawal) {
                     // DANA MASUK KE KAS LACI: Tarik dari Bank ke Kas Laci

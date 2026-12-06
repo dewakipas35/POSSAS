@@ -114,8 +114,8 @@ class TaxPaymentController extends Controller
         ]);
 
         $result = DB::transaction(function () use ($validated, $request) {
-            // 1. Ambil akun Titipan Pajak (2102) sesuai store yang aktif
-            $taxAccount = Account::where('code', '2102')->firstOrFail();
+            // 1. Ambil dan kunci akun Titipan Pajak (2102) sesuai store yang aktif
+            $taxAccount = Account::where('code', '2102')->lockForUpdate()->firstOrFail();
 
             // Hitung saldo kewajiban PPN saat ini dari jurnal
             $taxBalance = (float) JournalEntry::where('account_id', $taxAccount->id)
@@ -134,8 +134,8 @@ class TaxPaymentController extends Controller
                 ]);
             }
 
-            // 2. Ambil akun sumber dana kas/bank
-            $cashAccount = Account::findOrFail($validated['account_id']);
+            // 2. Ambil dan kunci akun sumber dana kas/bank
+            $cashAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
             if (!in_array(strtolower($cashAccount->type), ['aset', 'asset']) || in_array($cashAccount->code, ['1102', '1103'])) {
                 throw ValidationException::withMessages([
                     'account_id' => 'Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan nilai barang gudang).',

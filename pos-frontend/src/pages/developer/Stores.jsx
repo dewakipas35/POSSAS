@@ -643,7 +643,7 @@ const Stores = () => {
             justifyContent: 'center',
             paddingTop: 'clamp(2rem, 5vh, 4rem)',
             overflowY: 'auto',
-            zIndex: 99999,
+            zIndex: 1050,
             padding: '1rem',
           }}
         >
@@ -863,7 +863,7 @@ const Stores = () => {
             justifyContent: 'center',
             paddingTop: 'clamp(2rem, 5vh, 4rem)',
             overflowY: 'auto',
-            zIndex: 99999,
+            zIndex: 1050,
             padding: '1rem',
           }}
         >

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Search, CornerDownLeft, Sun, Moon, X } from 'lucide-react';
 import { useTheme } from '../ThemeContext';
+import ModalPortal from './ui/ModalPortal';
 
 const CommandMenu = ({ isOpen, onClose, groups = [], onNavigate }) => {
   const [query, setQuery] = useState('');
@@ -100,21 +101,22 @@ const CommandMenu = ({ isOpen, onClose, groups = [], onNavigate }) => {
   });
 
   return (
-    <div
-      className="modal-overlay"
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(9, 9, 11, 0.55)',
-        zIndex: 99999,
-        display: 'flex',
-        alignItems: 'flex-start',
-        justifyContent: 'center',
-        padding: '1rem',
-        paddingTop: 'clamp(3rem, 12vh, 7rem)',
-      }}
-    >
+    <ModalPortal>
+      <div
+        className="modal-overlay"
+        onClick={onClose}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(9, 9, 11, 0.55)',
+          zIndex: 1040,
+          display: 'flex',
+          alignItems: 'flex-start',
+          justifyContent: 'center',
+          padding: '1rem',
+          paddingTop: 'clamp(3rem, 12vh, 7rem)',
+        }}
+      >
       <div
         className="animate-slide-up"
         onClick={(e) => e.stopPropagation()}
@@ -269,8 +271,9 @@ const CommandMenu = ({ isOpen, onClose, groups = [], onNavigate }) => {
           </span>
           <span>Navigasi Cepat</span>
         </div>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };
 

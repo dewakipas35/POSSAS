@@ -141,7 +141,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
     <div style={{
       position: 'fixed',
       inset: 0,
-      zIndex: 9999,
+      zIndex: 1050,
       display: 'flex',
       alignItems: 'flex-start',
       justifyContent: 'center',
