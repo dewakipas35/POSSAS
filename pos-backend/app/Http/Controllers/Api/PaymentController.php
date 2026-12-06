@@ -1,0 +1,119 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Account;
+use App\Models\JournalEntry;
+use App\Models\ProductPlanning;
+use App\Support\StoreBroadcaster;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class PaymentController extends Controller
+{
+    public function payPurchase(Request $request, ProductPlanning $productPlanning)
+    {
+        $validated = $request->validate([
+            'account_id' => 'required|exists:accounts,id', // Akun kas/bank untuk membayar
+        ]);
+
+        return DB::transaction(function () use ($validated, $productPlanning) {
+            // Gunakan lockForUpdate untuk mencegah race condition pembayaran ganda
+            $plan = ProductPlanning::lockForUpdate()->findOrFail($productPlanning->id);
+
+            if ($plan->payment_status === 'paid') {
+                abort(400, 'Pembelian ini sudah dilunasi sebelumnya.');
+            }
+
+            if ($plan->status !== 'completed') {
+                abort(422, 'Barang belum diterima. Tidak bisa membayar pembelian yang belum selesai diterima.');
+            }
+
+            // Hitung total retur yang sudah dilakukan pada PO ini
+            $totalReturned = (float) ($plan->returns()->sum('total_amount') ?? 0);
+            $netAmountToPay = max(0, (float) $plan->total_amount - $totalReturned);
+
+            if ($netAmountToPay <= 0) {
+                // Jika semua barang dalam PO telah diretur sebelum dibayar, otomatis lunas tanpa potong kas
+                $plan->payment_status = 'paid';
+                $plan->save();
+
+                StoreBroadcaster::dispatch(
+                    $plan->store_id,
+                    StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                    'payments',
+                    'paid',
+                    $plan->id
+                );
+
+                return response()->json([
+                    'message' => 'PO telah diretur penuh, tidak ada sisa tagihan yang perlu dibayar.',
+                    'paid_amount' => 0,
+                    'returned_amount' => $totalReturned
+                ]);
+            }
+
+            // 1. Ambil akun yang relevan
+            $cashAccount = Account::findOrFail($validated['account_id']);
+            
+            if ($cashAccount->code === '1103' || !in_array(strtolower($cashAccount->type), ['aset', 'asset'])) {
+                abort(422, "Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan nilai barang gudang).");
+            }
+
+            // Validasi saldo terhadap NOMINAL BERSIH setelah retur
+            if ($cashAccount->balance < $netAmountToPay) {
+                abort(400, "Saldo akun '{$cashAccount->name}' tidak mencukupi untuk melakukan pembayaran sebesar Rp " . number_format($netAmountToPay, 0, ',', '.'));
+            }
+
+            // Update status pembayaran
+            $plan->payment_status = 'paid';
+            $plan->save();
+
+            $payableAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '2101')->first()
+                ?? Account::where('code', '2101')->firstOrFail();
+
+            $descSuffix = $totalReturned > 0 
+                ? " (Setelah dipotong retur Rp " . number_format($totalReturned, 0, ',', '.') . ")" 
+                : "";
+
+            // 2. Buat Jurnal Debit (Hutang Berkurang sebesar tagihan bersih)
+            JournalEntry::create([
+                'store_id' => $plan->store_id,
+                'account_id' => $payableAccount->id,
+                'date' => now(),
+                'debit' => $netAmountToPay,
+                'credit' => 0,
+                'description' => "Pelunasan Pembelian #{$plan->planning_number}{$descSuffix}",
+                'journalable_id' => $plan->id,
+                'journalable_type' => ProductPlanning::class,
+            ]);
+
+            // 3. Buat Jurnal Kredit (Kas Berkurang sebesar tagihan bersih)
+            JournalEntry::create([
+                'store_id' => $plan->store_id,
+                'account_id' => $cashAccount->id,
+                'date' => now(),
+                'debit' => 0,
+                'credit' => $netAmountToPay,
+                'description' => "Pembayaran Pembelian #{$plan->planning_number}{$descSuffix}",
+                'journalable_id' => $plan->id,
+                'journalable_type' => ProductPlanning::class,
+            ]);
+
+            StoreBroadcaster::dispatch(
+                $plan->store_id,
+                StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                'payments',
+                'paid',
+                $plan->id
+            );
+
+            return response()->json([
+                'message' => 'Pembayaran berhasil dicatat.',
+                'paid_amount' => $netAmountToPay,
+                'returned_amount' => $totalReturned
+            ]);
+        });
+    }
+}

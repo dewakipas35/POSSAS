@@ -1,0 +1,316 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Sale;
+use App\Models\Setting;
+use App\Models\User;
+use App\Support\StoreBroadcaster;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
+class DeveloperController extends Controller
+{
+    /**
+     * Ambil pengaturan Master Gateway & Platform Developer
+     */
+    public function getSettings()
+    {
+        $settings = Setting::whereIn('key', [
+            'app_name',
+            'app_logo',
+            'midtrans_server_key',
+            'midtrans_client_key',
+            'midtrans_is_production',
+            'midtrans_merchant_id',
+            'platform_fee_percent',
+            'midtrans_mdr_percent',
+            'platform_fee_fixed',
+            'platform_min_payout',
+            'platform_payout_fee',
+        ])->pluck('value', 'key');
+
+        return response()->json([
+            'app_name' => $settings['app_name'] ?? 'POS Kasir Pintar',
+            'app_logo' => $settings['app_logo'] ?? '',
+            'midtrans_server_key' => $settings['midtrans_server_key'] ?? env('MIDTRANS_SERVER_KEY', ''),
+            'midtrans_client_key' => $settings['midtrans_client_key'] ?? env('MIDTRANS_CLIENT_KEY', ''),
+            'midtrans_is_production' => filter_var($settings['midtrans_is_production'] ?? env('MIDTRANS_IS_PRODUCTION', false), FILTER_VALIDATE_BOOLEAN),
+            'midtrans_merchant_id' => $settings['midtrans_merchant_id'] ?? env('MIDTRANS_MERCHANT_ID', ''),
+            'platform_fee_percent' => (float) ($settings['platform_fee_percent'] ?? 0.3),
+            'midtrans_mdr_percent' => (float) ($settings['midtrans_mdr_percent'] ?? 0.7),
+            'platform_fee_fixed' => (float) ($settings['platform_fee_fixed'] ?? 0),
+            'platform_min_payout' => (float) ($settings['platform_min_payout'] ?? 50000),
+            'platform_payout_fee' => (float) ($settings['platform_payout_fee'] ?? 2500),
+        ]);
+    }
+
+    /**
+     * Update pengaturan Master Gateway & Platform Developer
+     */
+    public function updateSettings(Request $request)
+    {
+        $validated = $request->validate([
+            'app_name' => 'nullable|string|max:100',
+            'app_logo' => 'nullable|string',
+            'midtrans_server_key' => 'nullable|string',
+            'midtrans_client_key' => 'nullable|string',
+            'midtrans_is_production' => 'nullable|boolean',
+            'midtrans_merchant_id' => 'nullable|string',
+            'platform_fee_percent' => 'nullable|numeric|min:0|max:10',
+            'midtrans_mdr_percent' => 'nullable|numeric|min:0|max:10',
+            'platform_fee_fixed' => 'nullable|numeric|min:0',
+            'platform_min_payout' => 'nullable|numeric|min:0',
+            'platform_payout_fee' => 'nullable|numeric|min:0',
+        ]);
+
+        foreach ($validated as $key => $value) {
+            if ($value !== null) {
+                Setting::updateOrCreate(
+                    ['key' => $key],
+                    ['value' => is_bool($value) ? ($value ? 'true' : 'false') : (string) $value]
+                );
+            }
+        }
+
+        Cache::forget('system.settings');
+
+        return response()->json(['message' => 'Pengaturan Master Developer berhasil disimpan.']);
+    }
+
+    /**
+     * Ambil statistik transaksi global seluruh platform POS
+     */
+    public function getPlatformStats()
+    {
+        $totalStores = User::role('Superadmin')->count();
+        $totalCashiers = User::role('Kasir')->count();
+
+        // Cari transaksi QRIS / Midtrans (hanya QRIS / Midtrans, bukan EDC offline)
+        $qrisSalesQuery = Sale::where('payment_status', 'paid')
+            ->where(function ($q) {
+                $q->whereNotNull('midtrans_transaction_id')
+                  ->orWhereHas('paymentMethod', function ($sq) {
+                      $sq->where('name', 'like', '%Midtrans%')
+                         ->orWhere('name', 'like', '%QRIS%');
+                  });
+            });
+
+        $totalQrisTransactions = (clone $qrisSalesQuery)->count();
+        $totalQrisVolume = (float) ((clone $qrisSalesQuery)->sum('final_amount') ?? 0);
+
+        // Hitung estimasi pendapatan platform dari fee komisi QRIS + Biaya Admin Penarikan
+        $feePercent = (float) (Setting::where('key', 'platform_fee_percent')->value('value') ?? 0.3);
+        $totalQrisCommission = ($totalQrisVolume * $feePercent) / 100;
+        
+        $totalPayoutAdminFees = (float) \App\Models\PayoutRequest::withoutGlobalScopes()
+            ->where('status', 'completed')
+            ->sum('fee_amount');
+
+        $totalPlatformRevenue = $totalQrisCommission + $totalPayoutAdminFees;
+
+        $recentQrisSales = (clone $qrisSalesQuery)
+            ->with(['user:id,name', 'paymentMethod:id,name'])
+            ->latest()
+            ->limit(10)
+            ->get();
+
+        return response()->json([
+            'total_stores' => $totalStores,
+            'total_cashiers' => $totalCashiers,
+            'total_qris_transactions' => $totalQrisTransactions,
+            'total_qris_volume' => $totalQrisVolume,
+            'fee_percent' => $feePercent,
+            'total_qris_commission' => $totalQrisCommission,
+            'total_payout_admin_fees' => $totalPayoutAdminFees,
+            'total_platform_revenue' => $totalPlatformRevenue,
+            'recent_qris_sales' => $recentQrisSales,
+        ]);
+    }
+
+    /**
+     * Ambil daftar seluruh toko & merchant yang terdaftar di platform
+     */
+    public function getStores()
+    {
+        $stores = \App\Models\Store::with(['users' => fn($q) => $q->role('Superadmin')])->latest()->get();
+        $storeIds = $stores->pluck('id')->all();
+
+        // Pre-agregasi seluruh metrik toko dalam 4 query GROUP BY (menghilangkan 5*N N+1 queries)
+        $salesStats = empty($storeIds)
+            ? collect()
+            : DB::table('sales')
+                ->whereIn('store_id', $storeIds)
+                ->where('payment_status', 'paid')
+                ->selectRaw('store_id, COUNT(*) as sales_count, COALESCE(SUM(final_amount), 0) as gross_volume')
+                ->groupBy('store_id')
+                ->get()
+                ->keyBy('store_id');
+
+        $returnsByStore = empty($storeIds)
+            ? collect()
+            : DB::table('sale_returns')
+                ->join('sales', 'sale_returns.sale_id', '=', 'sales.id')
+                ->whereIn('sales.store_id', $storeIds)
+                ->selectRaw('sales.store_id, COALESCE(SUM(sale_returns.total_refund_amount), 0) as total_returns')
+                ->groupBy('sales.store_id')
+                ->pluck('total_returns', 'store_id');
+
+        $qrisGrossByStore = empty($storeIds)
+            ? collect()
+            : DB::table('sales')
+                ->leftJoin('payment_methods', 'sales.payment_method_id', '=', 'payment_methods.id')
+                ->whereIn('sales.store_id', $storeIds)
+                ->where('sales.payment_status', 'paid')
+                ->where(function ($q) {
+                    $q->whereNotNull('sales.midtrans_transaction_id')
+                      ->orWhere('payment_methods.name', 'like', '%QRIS%')
+                      ->orWhere('payment_methods.name', 'like', '%Midtrans%');
+                })
+                ->selectRaw('sales.store_id, COALESCE(SUM(sales.final_amount), 0) as qris_gross')
+                ->groupBy('sales.store_id')
+                ->pluck('qris_gross', 'store_id');
+
+        $qrisReturnsByStore = empty($storeIds)
+            ? collect()
+            : DB::table('sale_returns')
+                ->join('sales', 'sale_returns.sale_id', '=', 'sales.id')
+                ->leftJoin('payment_methods', 'sales.payment_method_id', '=', 'payment_methods.id')
+                ->whereIn('sales.store_id', $storeIds)
+                ->where(function ($q) {
+                    $q->whereNotNull('sales.midtrans_transaction_id')
+                      ->orWhere('payment_methods.name', 'like', '%QRIS%')
+                      ->orWhere('payment_methods.name', 'like', '%Midtrans%');
+                })
+                ->selectRaw('sales.store_id, COALESCE(SUM(sale_returns.total_refund_amount), 0) as qris_returns')
+                ->groupBy('sales.store_id')
+                ->pluck('qris_returns', 'store_id');
+
+        $storeList = $stores->map(function ($store) use ($salesStats, $returnsByStore, $qrisGrossByStore, $qrisReturnsByStore) {
+            $owner = $store->users->first();
+            $stat = $salesStats->get($store->id);
+            $salesCount = (int) ($stat->sales_count ?? 0);
+            $grossSalesVolume = (float) ($stat->gross_volume ?? 0);
+            $totalReturns = (float) ($returnsByStore->get($store->id, 0));
+            $netSalesVolume = max(0, $grossSalesVolume - $totalReturns);
+
+            $qrisGross = (float) ($qrisGrossByStore->get($store->id, 0));
+            $qrisReturns = (float) ($qrisReturnsByStore->get($store->id, 0));
+            $netQrisVolume = max(0, $qrisGross - $qrisReturns);
+
+            return [
+                'id' => $store->id,
+                'store_name' => $store->name,
+                'code' => $store->code,
+                'phone' => $store->phone,
+                'store_address' => $store->address ?: '-',
+                'store_logo' => $store->logo ?: '',
+                'owner_id' => $owner?->id,
+                'owner_name' => $owner?->name ?: 'Belum Ada Akun',
+                'owner_email' => $owner?->email ?: '-',
+                'payout_bank_name' => $store->payout_bank_name ?: '',
+                'payout_account_number' => $store->payout_account_number ?: '',
+                'payout_account_holder' => $store->payout_account_holder ?: '',
+                'status' => $store->status,
+                'gateway_status' => 'active',
+                'total_sales_count' => $salesCount,
+                'total_sales_volume' => $netSalesVolume,
+                'gross_sales_volume' => $grossSalesVolume,
+                'returns_volume' => $totalReturns,
+                'total_qris_volume' => $netQrisVolume,
+                'created_at' => $store->created_at->format('d M Y, H:i'),
+            ];
+        });
+
+        return response()->json([
+            'stores' => $storeList,
+            'total_stores' => $stores->count(),
+            'total_volume' => $storeList->sum('total_sales_volume'),
+        ]);
+    }
+
+    /**
+     * Tambah Toko / Merchant Baru
+     */
+    public function storeNewStore(Request $request, \App\Services\StoreInitializerService $initializer)
+    {
+        $validated = $request->validate([
+            'store_name' => 'required|string|max:100',
+            'store_address' => 'nullable|string|max:255',
+            'owner_name' => 'required|string|max:100',
+            'owner_email' => 'required|email|unique:users,email',
+            'password' => 'required|string|min:6',
+            'payout_bank_name' => 'nullable|string|max:50',
+            'payout_account_number' => 'nullable|string|max:50',
+            'payout_account_holder' => 'nullable|string|max:100',
+        ]);
+
+        $store = \App\Models\Store::create([
+            'name' => $validated['store_name'],
+            'slug' => \Illuminate\Support\Str::slug($validated['store_name']) . '-' . time(),
+            'address' => $validated['store_address'] ?? null,
+            'payout_bank_name' => $validated['payout_bank_name'] ?? null,
+            'payout_account_number' => $validated['payout_account_number'] ?? null,
+            'payout_account_holder' => $validated['payout_account_holder'] ?? null,
+            'status' => 'active',
+        ]);
+
+        $initializer->initializeStore($store);
+
+        $user = User::create([
+            'store_id' => $store->id,
+            'name' => $validated['owner_name'],
+            'email' => $validated['owner_email'],
+            'password' => bcrypt($validated['password']),
+        ]);
+
+        $user->assignRole('Superadmin');
+
+        return response()->json(['message' => 'Toko & Akun Pemilik berhasil didaftarkan.', 'store' => $store, 'user' => $user], 201);
+    }
+
+    /**
+     * Update Data Toko & Rekening Pencairan
+     */
+    public function updateStore(Request $request, \App\Models\Store $store)
+    {
+        $validated = $request->validate([
+            'store_name' => 'nullable|string|max:100',
+            'store_address' => 'nullable|string|max:255',
+            'owner_name' => 'nullable|string|max:100',
+            'owner_email' => 'nullable|email',
+            'password' => 'nullable|string|min:6',
+            'payout_bank_name' => 'nullable|string|max:50',
+            'payout_account_number' => 'nullable|string|max:50',
+            'payout_account_holder' => 'nullable|string|max:100',
+        ]);
+
+        if (isset($validated['store_name'])) $store->name = $validated['store_name'];
+        if (isset($validated['store_address'])) $store->address = $validated['store_address'];
+        if (isset($validated['payout_bank_name'])) $store->payout_bank_name = $validated['payout_bank_name'];
+        if (isset($validated['payout_account_number'])) $store->payout_account_number = $validated['payout_account_number'];
+        if (isset($validated['payout_account_holder'])) $store->payout_account_holder = $validated['payout_account_holder'];
+        $store->save();
+
+        // Update owner user if provided
+        $owner = $store->users()->role('Superadmin')->first();
+        if ($owner) {
+            if (!empty($validated['owner_name'])) $owner->name = $validated['owner_name'];
+            if (!empty($validated['owner_email'])) $owner->email = $validated['owner_email'];
+            if (!empty($validated['password'])) $owner->password = bcrypt($validated['password']);
+            $owner->save();
+        }
+
+        StoreBroadcaster::dispatch(
+            $store->id,
+            StoreBroadcaster::EVENT_SETTINGS_UPDATED,
+            'stores',
+            'updated',
+            $store->id
+        );
+
+        return response()->json(['message' => 'Data Toko berhasil diperbarui.', 'store' => $store]);
+    }
+}

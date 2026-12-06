@@ -1,0 +1,275 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use Illuminate\Http\Request;
+use App\Http\Requests\StoreUserRequest;
+use App\Http\Requests\UpdateUserRequest;
+use App\Http\Resources\UserResource;
+use App\Models\User;
+use App\Support\StoreBroadcaster;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Hash;
+use OpenApi\Annotations as OA;
+use Illuminate\Support\Facades\Auth;
+
+class UserController extends Controller
+{
+    /**
+     * @OA\Get(
+     *     path="/api/users",
+     *     summary="Get list of users",
+     *     tags={"Users"},
+     *     security={{"bearerAuth":{}}},
+     *     @OA\Response(
+     *         response=200,
+     *         description="Successful operation"
+     *     )
+     * )
+     */
+    public function index()
+    {
+        $query = User::with('roles')->latest();
+
+        // Jika login sebagai Superadmin / Kasir toko tertentu, batasi hanya user toko tersebut
+        if (Auth::check() && !empty(Auth::user()->store_id)) {
+            $query->where('store_id', Auth::user()->store_id);
+        }
+
+        return UserResource::collection($query->get());
+    }
+
+    /**
+     * @OA\Post(
+     *     path="/api/users",
+     *     summary="Create a new user",
+     *     tags={"Users"},
+     *     security={{"bearerAuth":{}}},
+     *     @OA\RequestBody(
+     *         required=true,
+     *         @OA\JsonContent(
+     *             @OA\Property(property="name", type="string", example="John Doe"),
+     *             @OA\Property(property="email", type="string", format="email", example="john@example.com"),
+     *             @OA\Property(property="password", type="string", format="password", example="password123"),
+     *             @OA\Property(property="roles", type="array", @OA\Items(type="string", example="cashier"))
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=201,
+     *         description="User created successfully"
+     *     )
+     * )
+     */
+    public function store(StoreUserRequest $request)
+    {
+        $validated = $request->validated();
+        $storeId = Auth::user()?->store_id;
+
+        $username = $validated['username'] ?? explode('@', $validated['email'] ?? 'kasir')[0];
+        $email = $validated['email'] ?? ($username . '_' . ($storeId ?: 'dev') . '_' . time() . '@pos.local');
+
+        $user = User::create([
+            'store_id' => $storeId,
+            'name' => $validated['name'],
+            'username' => $username,
+            'email' => $email,
+            'phone' => $validated['phone'] ?? null,
+            'password' => Hash::make($validated['password']),
+        ]);
+
+        $user->assignRole($validated['roles']);
+
+        StoreBroadcaster::dispatch(
+            $user->store_id,
+            StoreBroadcaster::EVENT_DATA_UPDATED,
+            'users',
+            'created',
+            $user->id
+        );
+
+        return (new UserResource($user->load('roles')))->response()->setStatusCode(Response::HTTP_CREATED);
+    }
+
+    /**
+     * @OA\Get(
+     *     path="/api/users/{id}",
+     *     summary="Get a specific user",
+     *     tags={"Users"},
+     *     security={{"bearerAuth":{}}},
+     *     @OA\Parameter(name="id", in="path", required=true, @OA\Schema(type="integer")),
+     *     @OA\Response(
+     *         response=200,
+     *         description="Successful operation"
+     *     )
+     * )
+     */
+    public function show(User $user)
+    {
+        // Diperbarui: Memastikan relasi roles selalu dimuat
+        return new UserResource($user->load('roles'));
+    }
+
+    /**
+     * Minta Kode OTP untuk Perubahan Kontak Superadmin
+     */
+    public function requestContactOtp(Request $request)
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+
+        $otp = (string) rand(100000, 999999);
+        \Illuminate\Support\Facades\Cache::put("update_contact_otp_{$user->id}", $otp, 600);
+
+        $contact = $user->phone ?: $user->email;
+        $maskedTarget = $this->maskContact($contact);
+
+        return response()->json([
+            'message' => "Kode OTP verifikasi telah diterbitkan untuk {$maskedTarget}.",
+            'target' => $maskedTarget,
+            'expires_in_seconds' => 600,
+            'debug_otp' => app()->environment('local') ? $otp : null,
+        ]);
+    }
+
+    /**
+     * @OA\Put(
+     *     path="/api/users/{id}",
+     *     summary="Update a specific user",
+     *     tags={"Users"},
+     *     security={{"bearerAuth":{}}},
+     *     @OA\Parameter(name="id", in="path", required=true, @OA\Schema(type="integer")),
+     *     @OA\RequestBody(
+     *         required=true,
+     *         @OA\JsonContent(
+     *             @OA\Property(property="name", type="string", example="John Doe"),
+     *             @OA\Property(property="email", type="string", format="email", example="john@example.com"),
+     *             @OA\Property(property="password", type="string", format="password", example="newpassword123"),
+     *             @OA\Property(property="roles", type="array", @OA\Items(type="string", example="admin"))
+     *         )
+     *     ),
+     *     @OA\Response(
+     *         response=200,
+     *         description="User updated successfully"
+     *     )
+     * )
+     */
+    public function update(UpdateUserRequest $request, User $user)
+    {
+        $validated = $request->validated();
+        $currentUser = Auth::user();
+
+        // 1. Cek apakah target adalah Superadmin / Akun Pemilik Sendiri dan mengubah Email / Phone
+        $isSuperadminOrSelf = ($user->hasRole('Superadmin') || $user->id === $currentUser->id);
+        $isEmailChanging = !empty($validated['email']) && $validated['email'] !== $user->email;
+        $isPhoneChanging = isset($validated['phone']) && $validated['phone'] !== $user->phone;
+
+        if ($isSuperadminOrSelf && ($isEmailChanging || $isPhoneChanging)) {
+            $otp = $request->input('otp');
+            $cachedOtp = \Illuminate\Support\Facades\Cache::get("update_contact_otp_{$currentUser->id}");
+
+            if (!$cachedOtp || $cachedOtp !== trim($otp ?? '')) {
+                return response()->json([
+                    'message' => 'Perubahan Email atau No. HP akun Pemilik Toko (Superadmin) memerlukan verifikasi kode OTP.',
+                    'requires_otp' => true,
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            // Hapus OTP setelah berhasil diverifikasi
+            \Illuminate\Support\Facades\Cache::forget("update_contact_otp_{$currentUser->id}");
+        }
+
+        // 2. Untuk kasir (atau jika bukan perubahan kontak superadmin), update langsung tanpa OTP!
+        $updateData = ['name' => $validated['name']];
+        if (isset($validated['username'])) $updateData['username'] = $validated['username'];
+        if (!empty($validated['email'])) $updateData['email'] = $validated['email'];
+        if (isset($validated['phone'])) $updateData['phone'] = $validated['phone'];
+
+        $user->update($updateData);
+
+        // 3. Verifikasi Password Lama khusus Superadmin (Kasir tidak perlu)
+        if (!empty($validated['password'])) {
+            if ($isSuperadminOrSelf) {
+                if (empty($validated['current_password'])) {
+                    return response()->json([
+                        'message' => 'Mohon masukkan Password Lama untuk mengubah kata sandi akun Superadmin.',
+                        'errors' => ['current_password' => ['Password Lama wajib diisi.']]
+                    ], Response::HTTP_UNPROCESSABLE_ENTITY);
+                }
+                if (!Hash::check($validated['current_password'], $user->password)) {
+                    return response()->json([
+                        'message' => 'Password Lama yang Anda masukkan salah.',
+                        'errors' => ['current_password' => ['Password Lama salah.']]
+                    ], Response::HTTP_UNPROCESSABLE_ENTITY);
+                }
+            }
+
+            $user->update(['password' => Hash::make($validated['password'])]);
+        }
+
+        $user->syncRoles($validated['roles']);
+
+        StoreBroadcaster::dispatch(
+            $user->store_id,
+            StoreBroadcaster::EVENT_DATA_UPDATED,
+            'users',
+            'updated',
+            $user->id
+        );
+
+        return new UserResource($user->load('roles'));
+    }
+
+    private function maskContact(string $contact): string
+    {
+        if (filter_var($contact, FILTER_VALIDATE_EMAIL)) {
+            $parts = explode('@', $contact);
+            $name = $parts[0];
+            $domain = $parts[1] ?? '';
+            $maskedName = strlen($name) <= 2 ? $name . '***' : substr($name, 0, 2) . '***' . substr($name, -1);
+            return $maskedName . '@' . $domain;
+        }
+        $clean = preg_replace('/\D/', '', $contact);
+        if (strlen($clean) >= 8) {
+            return substr($clean, 0, 4) . '****' . substr($clean, -3);
+        }
+        return substr($contact, 0, 2) . '****';
+    }
+
+    /**
+     * @OA\Delete(
+     *     path="/api/users/{id}",
+     *     summary="Delete a specific user",
+     *     tags={"Users"},
+     *     security={{"bearerAuth":{}}},
+     *     @OA\Parameter(name="id", in="path", required=true, @OA\Schema(type="integer")),
+     *     @OA\Response(
+     *         response=204,
+     *         description="User deleted successfully"
+     *     )
+     * )
+     */
+    public function destroy(User $user)
+    {
+        // Dipertahankan: Logika keamanan Anda untuk mencegah hapus diri sendiri sudah sangat bagus
+        if (Auth::id() === $user->id) {
+            return response()->json(['message' => 'Anda tidak bisa menghapus akun Anda sendiri.'], 403);
+        }
+
+        $storeId = $user->store_id;
+        $userId = $user->id;
+        $user->delete();
+
+        StoreBroadcaster::dispatch(
+            $storeId,
+            StoreBroadcaster::EVENT_DATA_UPDATED,
+            'users',
+            'deleted',
+            $userId
+        );
+
+        return response()->noContent();
+    }
+}

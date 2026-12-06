@@ -1,0 +1,476 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\JournalEntry;
+use Illuminate\Http\Request;
+use App\Models\Material;
+use App\Models\Product;
+use App\Models\StockMovement;
+use Illuminate\Validation\Rule;
+use App\Models\Sale;
+use Illuminate\Support\Facades\DB;
+use App\Models\Account;
+use App\Models\Production;
+use App\Models\ProductPlanningDetail;
+use App\Models\CashierSession;
+
+
+class ReportController extends Controller
+{
+    public function profitLoss(Request $request)
+    {
+        $validated = $request->validate([
+            'start_date' => 'required|date',
+            'end_date' => 'required|date|after_or_equal:start_date',
+        ]);
+
+        $startAt = $validated['start_date'] . ' 00:00:00';
+        $endAt = $validated['end_date'] . ' 23:59:59';
+
+        // Gabungkan seluruh agregasi Pendapatan, Biaya, dan HPP (5101) dalam 1 query JOIN + GROUP BY
+        $grouped = JournalEntry::query()
+            ->join('accounts', 'journal_entries.account_id', '=', 'accounts.id')
+            ->whereIn('accounts.type', ['Pendapatan', 'Biaya'])
+            ->whereBetween('journal_entries.date', [$startAt, $endAt])
+            ->select(
+                'journal_entries.account_id',
+                'accounts.code',
+                'accounts.name',
+                'accounts.type',
+                DB::raw('COALESCE(SUM(journal_entries.debit), 0) as total_debit'),
+                DB::raw('COALESCE(SUM(journal_entries.credit), 0) as total_credit')
+            )
+            ->groupBy('journal_entries.account_id', 'accounts.code', 'accounts.name', 'accounts.type')
+            ->get();
+
+        $totalRevenue = 0.0;
+        $totalExpense = 0.0;
+        $cogs = 0.0;
+        $revenueDetails = collect();
+        $expenseDetails = collect();
+
+        foreach ($grouped as $item) {
+            if ($item->type === 'Pendapatan') {
+                $amount = (float) $item->total_credit - (float) $item->total_debit;
+                $totalRevenue += $amount;
+                if ($amount != 0.0) {
+                    $revenueDetails->push([
+                        'account_id' => $item->account_id,
+                        'code' => $item->code ?: '-',
+                        'name' => $item->name ?: 'Pendapatan',
+                        'amount' => $amount,
+                    ]);
+                }
+            } elseif ($item->type === 'Biaya') {
+                $amount = (float) $item->total_debit - (float) $item->total_credit;
+                $totalExpense += $amount;
+                if ($item->code === '5101') {
+                    $cogs += $amount;
+                }
+                if ($amount != 0.0) {
+                    $expenseDetails->push([
+                        'account_id' => $item->account_id,
+                        'code' => $item->code ?: '-',
+                        'name' => $item->name ?: 'Biaya',
+                        'amount' => $amount,
+                    ]);
+                }
+            }
+        }
+
+        $revenueDetails = $revenueDetails->values();
+        $expenseDetails = $expenseDetails->values();
+
+        $grossProfit = $totalRevenue - $cogs;
+        $netProfit = $totalRevenue - $totalExpense;
+
+        return response()->json([
+            'start_date' => $validated['start_date'],
+            'end_date' => $validated['end_date'],
+            'total_revenue' => (float) $totalRevenue,
+            'total_expense' => (float) $totalExpense,
+            'cogs' => (float) $cogs,
+            'gross_profit' => (float) $grossProfit,
+            'net_profit' => (float) $netProfit,
+            'revenue' => $revenueDetails,
+            'expense' => $expenseDetails,
+            'revenue_details' => $revenueDetails,
+            'expense_details' => $expenseDetails,
+        ]);
+    }
+    public function stockSummary(Request $request)
+    {
+        $materials = Material::select('id', 'name', 'stock', 'cost', 'unit')->get()->map(function ($item) {
+            return [
+                'id' => $item->id,
+                'name' => $item->name,
+                'sku' => '-',
+                'stock' => (float) $item->stock,
+                'cost' => (float) $item->cost,
+                'unit' => $item->unit,
+            ];
+        });
+        $products = Product::with('category:id,name')->select('id', 'name', 'stock', 'cost', 'price', 'category_id')->get()->map(function ($item) {
+            return [
+                'id' => $item->id,
+                'name' => $item->name,
+                'category' => $item->category ? ['id' => $item->category->id, 'name' => $item->category->name] : null,
+                'stock' => (float) $item->stock,
+                'cost' => (float) $item->cost,
+                'price' => (float) $item->price,
+            ];
+        });
+
+        return response()->json([
+            'materials' => $materials,
+            'products' => $products,
+        ]);
+    }
+    public function stockHistory(Request $request)
+    {
+        // ... Kode Anda sudah baik ...
+        $validated = $request->validate([
+            'item_type' => ['required', Rule::in(['product', 'material'])],
+            'item_id'   => ['required', 'integer'],
+        ]);
+        $modelClass = $validated['item_type'] === 'product' ? Product::class : Material::class;
+        $movements = StockMovement::where('stockable_type', $modelClass)
+            ->where('stockable_id', $validated['item_id'])
+            ->with('sourceable')
+            ->latest()
+            ->paginate(50);
+        return response()->json($movements);
+    }
+    public function salesReport(Request $request)
+    {
+        $validated = $request->validate([
+            'start_date' => 'nullable|date',
+            'end_date'   => 'nullable|date|after_or_equal:start_date',
+            'user_id'    => 'nullable|exists:users,id',
+        ]);
+
+        $query = Sale::with('details.product', 'user', 'paymentMethod');
+
+        if ($request->filled('user_id')) {
+            $query->where('user_id', $validated['user_id']);
+        }
+        if ($request->filled('start_date') && $request->filled('end_date')) {
+            $query->whereBetween('created_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59']);
+        }
+
+        // Perbaikan: Menggunakan paginate untuk konsistensi dan performa (mendukung per_page)
+        $perPage = (int) $request->input('per_page', 20);
+        $sales = $query->latest()->paginate($perPage > 0 ? $perPage : 20);
+
+        return response()->json($sales);
+    }
+    public function dashboard(Request $request)
+    {
+        $todayStart = today()->startOfDay();
+        $todayEnd = today()->endOfDay();
+        $storeId = $request->user()?->store_id;
+
+        // 1. Data Transaksi Hari Ini (gunakan whereBetween agar memanfaatkan composite index store_id + created_at)
+        $transactionToday = Sale::whereBetween('created_at', [$todayStart, $todayEnd])->count();
+
+        // 2. Data Pendapatan & HPP dari Jurnal (gabung ke 1 query akun + 1 query agregasi)
+        $targetAccounts = Account::whereIn('code', ['4101', '5101'])->get(['id', 'code'])->keyBy('code');
+        $revenueAcc = $targetAccounts->get('4101');
+        $hppAcc = $targetAccounts->get('5101');
+
+        $revenueToday = 0.0;
+        $costToday = 0.0;
+        $accIds = $targetAccounts->pluck('id')->all();
+
+        if (!empty($accIds)) {
+            $todayJournals = JournalEntry::whereIn('account_id', $accIds)
+                ->whereBetween('created_at', [$todayStart, $todayEnd])
+                ->selectRaw('account_id, COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit')
+                ->groupBy('account_id')
+                ->get()
+                ->keyBy('account_id');
+
+            if ($revenueAcc && ($row = $todayJournals->get($revenueAcc->id))) {
+                $revenueToday = (float) $row->total_credit - (float) $row->total_debit;
+            }
+            if ($hppAcc && ($row = $todayJournals->get($hppAcc->id))) {
+                $costToday = (float) $row->total_debit - (float) $row->total_credit;
+            }
+        }
+
+        $grossProfitToday = $revenueToday - $costToday;
+
+        // 3. Produk Terlaris Hari Ini (index-friendly + scoped ke store aktif)
+        $topProducts = DB::table('sale_details')
+            ->join('products', 'sale_details.product_id', '=', 'products.id')
+            ->join('sales', 'sale_details.sale_id', '=', 'sales.id')
+            ->when($storeId, fn($q) => $q->where('sales.store_id', $storeId))
+            ->whereBetween('sales.created_at', [$todayStart, $todayEnd])
+            ->select('products.name', DB::raw('SUM(sale_details.quantity) as total_quantity'))
+            ->groupBy('products.name')
+            ->orderBy('total_quantity', 'desc')
+            ->limit(5)
+            ->get();
+
+        // 4. Kasir yang Sedang Aktif / Buka Sesi Saat Ini (batch-load untuk hindari N+1)
+        $openSessions = CashierSession::where('status', 'open')
+            ->with(['user:id,name,email'])
+            ->latest('opened_at')
+            ->get();
+
+        $sessionIds = $openSessions->pluck('id')->all();
+        $userIds = $openSessions->pluck('user_id')->unique()->values()->all();
+
+        $salesBySession = empty($sessionIds)
+            ? collect()
+            : Sale::whereIn('cashier_session_id', $sessionIds)
+                ->with('paymentMethod:id,name,type')
+                ->get(['id', 'cashier_session_id', 'payment_method_id', 'final_amount'])
+                ->groupBy('cashier_session_id');
+
+        $expensesBySession = empty($sessionIds)
+            ? collect()
+            : \App\Models\Expense::whereIn('cashier_session_id', $sessionIds)
+                ->whereHas('account', fn($q) => $q->where('code', '1101'))
+                ->selectRaw('cashier_session_id, COALESCE(SUM(amount), 0) as total_amount')
+                ->groupBy('cashier_session_id')
+                ->pluck('total_amount', 'cashier_session_id');
+
+        $minOpenedAt = $openSessions->min('opened_at');
+        $returnsByUser = (empty($userIds) || !$minOpenedAt)
+            ? collect()
+            : \App\Models\SaleReturn::whereIn('user_id', $userIds)
+                ->where('created_at', '>=', $minOpenedAt)
+                ->get(['id', 'user_id', 'total_refund_amount', 'created_at'])
+                ->groupBy('user_id');
+
+        $activeCashiers = $openSessions->map(function ($session) use ($salesBySession, $expensesBySession, $returnsByUser) {
+            $sales = $salesBySession->get($session->id, collect());
+            $totalSales = (float) $sales->sum('final_amount');
+            $totalTransactions = $sales->count();
+            $totalCashSales = (float) $sales->filter(function($sale) {
+                $type = $sale->paymentMethod->type ?? '';
+                $name = strtolower($sale->paymentMethod->name ?? '');
+                return $type === 'cash' || str_contains($name, 'cash') || str_contains($name, 'tunai');
+            })->sum('final_amount');
+            $totalExpenses = (float) ($expensesBySession->get($session->id, 0));
+            $totalReturns = (float) $returnsByUser->get($session->user_id, collect())
+                ->filter(fn($ret) => !$session->opened_at || $ret->created_at >= $session->opened_at)
+                ->sum('total_refund_amount');
+            $expectedCash = (float) ($session->opening_balance + $totalCashSales - $totalExpenses - $totalReturns);
+
+            return [
+                'id' => $session->id,
+                'user_id' => $session->user_id,
+                'user_name' => $session->user->name ?? 'Kasir',
+                'user_email' => $session->user->email ?? '',
+                'opened_at' => $session->opened_at ? $session->opened_at->toIso8601String() : null,
+                'opening_balance' => (float) $session->opening_balance,
+                'total_sales' => $totalSales,
+                'total_transactions' => $totalTransactions,
+                'total_expenses' => $totalExpenses,
+                'total_returns' => $totalReturns,
+                'expected_cash' => $expectedCash,
+                'status' => 'open',
+            ];
+        });
+
+        return response()->json([
+            'revenue_today' => (float) $revenueToday,
+            'gross_profit_today' => (float) $grossProfitToday,
+            'transaction_today' => (int) $transactionToday,
+            'top_products_today' => $topProducts,
+            'active_cashiers' => $activeCashiers,
+        ]);
+    }
+    public function cashFlow(Request $request)
+    {
+        $validated = $request->validate([
+            'start_date' => 'required|date',
+            'end_date'   => 'required|date|after_or_equal:start_date',
+        ]);
+
+        // Cari semua ID akun yang merupakan kas atau bank
+        $cashAccountIds = Account::where('type', 'Aset')
+            ->where(function ($query) {
+                $query->where('name', 'like', '%Kas%')
+                    ->orWhere('name', 'like', '%Bank%');
+            })->pluck('id');
+
+        // Ambil semua entri jurnal untuk akun-akun tersebut
+        $transactions = JournalEntry::whereIn('account_id', $cashAccountIds)
+            ->whereBetween('date', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])
+            ->with('account:id,name') // Ambil nama akunnya
+            ->orderBy('date')
+            ->get();
+
+        return response()->json($transactions);
+    }
+    public function finishedGoodsInflow(Request $request)
+    {
+        $validated = $request->validate([
+            'start_date' => 'required|date',
+            'end_date'   => 'required|date|after_or_equal:start_date',
+        ]);
+
+        // 1. Ambil data dari Produksi Internal
+        $fromProduction = Production::where('status', 'completed')
+            ->whereBetween('updated_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])
+            ->with('product:id,name')
+            ->get()
+            ->map(function ($item) {
+                return [
+                    'date' => $item->updated_at->toIso8601String(),
+                    'created_at' => $item->updated_at->toIso8601String(),
+                    'product_name' => $item->product->name,
+                    'quantity' => (int) $item->quantity_target,
+                    'source' => 'Produksi Internal',
+                    'reference_id' => "PROD-{$item->id}",
+                    'notes' => 'Produksi Internal',
+                ];
+            });
+
+        // 2. Ambil data dari Pembelian Produk Jadi
+        $fromPurchase = ProductPlanningDetail::where('purchasable_type', Product::class)
+            ->whereHas('productPlanning', function ($query) use ($validated) {
+                $query->where('status', 'completed')
+                    ->whereBetween('updated_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59']);
+            })
+            ->with(['purchasable:id,name', 'productPlanning:id,planning_number,notes'])
+            ->get()
+            ->map(function ($item) {
+                return [
+                    'date' => $item->updated_at->toIso8601String(),
+                    'created_at' => $item->updated_at->toIso8601String(),
+                    'product_name' => $item->purchasable->name,
+                    'quantity' => (int) $item->quantity,
+                    'source' => 'Pembelian Langsung',
+                    'reference_id' => $item->productPlanning->planning_number ?? '',
+                    'notes' => $item->productPlanning->notes ?: ($item->productPlanning->planning_number ?? '-'),
+                ];
+            });
+
+        // 3. Gabungkan kedua hasil dan urutkan berdasarkan tanggal
+        $reportData = collect($fromProduction)->concat($fromPurchase)->sortByDesc('date')->values();
+
+        return response()->json($reportData);
+    }
+    public function productionsReport(Request $request)
+    {
+        $validated = $request->validate([
+            'start_date' => 'required|date',
+            'end_date'   => 'required|date|after_or_equal:start_date',
+        ]);
+
+        $perPage = (int) $request->input('per_page', 20);
+        $productions = Production::whereBetween('created_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])
+            ->with(['product:id,name', 'materials.material:id,name'])
+            ->latest()
+            ->paginate($perPage > 0 ? $perPage : 20);
+
+        return response()->json($productions);
+    }
+    public function balanceSheet(Request $request)
+    {
+        $validated = $request->validate([
+            'date' => 'required|date', // Neraca dihitung per tanggal tertentu
+        ]);
+
+        $dateEnd = $validated['date'] . ' 23:59:59';
+
+        $accounts = Account::select(
+            'id',
+            'name',
+            'code',
+            'type',
+            DB::raw('(SELECT COALESCE(SUM(debit), 0) FROM journal_entries WHERE account_id = accounts.id AND date <= ?) as total_debit'),
+            DB::raw('(SELECT COALESCE(SUM(credit), 0) FROM journal_entries WHERE account_id = accounts.id AND date <= ?) as total_credit')
+        )
+            ->addBinding($dateEnd, 'select')
+            ->addBinding($dateEnd, 'select')
+            ->get()
+            ->map(function ($account) {
+                if (in_array($account->type, ['Aset', 'Biaya'])) {
+                    $balance = $account->total_debit - $account->total_credit;
+                } else {
+                    $balance = $account->total_credit - $account->total_debit;
+                }
+                return [
+                    'name' => $account->name,
+                    'code' => $account->code,
+                    'type' => $account->type,
+                    'balance' => (float) $balance,
+                ];
+            });
+
+        $assets = $accounts->where('type', 'Aset')->values();
+        $liabilities = $accounts->where('type', 'Liabilitas')->values();
+        $equity = $accounts->where('type', 'Ekuitas')->values();
+
+        // Hitung Laba/Rugi Berjalan (Pendapatan - Biaya)
+        $revenue = $accounts->where('type', 'Pendapatan')->sum('balance');
+        $expense = $accounts->where('type', 'Biaya')->sum('balance');
+        $netIncome = $revenue - $expense;
+
+        // Tambahkan Net Income ke Total Keuntungan Bersih (3102)
+        $keuntunganIndex = $equity->search(fn($e) => $e['code'] === '3102');
+        if ($keuntunganIndex !== false) {
+            $item = $equity->get($keuntunganIndex);
+            $item['balance'] += $netIncome;
+            $equity->put($keuntunganIndex, $item);
+        } else {
+            if ($netIncome != 0) {
+                $equity->push([
+                    'name' => 'Total Keuntungan Bersih',
+                    'code' => '3102',
+                    'type' => 'Ekuitas',
+                    'balance' => $netIncome,
+                ]);
+            }
+        }
+
+        $response = [
+            'assets' => $assets,
+            'liabilities' => $liabilities,
+            'equity' => $equity,
+            'total_assets' => $assets->sum('balance'),
+            'total_liabilities' => $liabilities->sum('balance'),
+            'total_equity' => $equity->sum('balance'),
+        ];
+
+        return response()->json($response);
+    }
+    public function generalLedger(Request $request)
+    {
+        $validated = $request->validate([
+            'start_date' => 'required|date',
+            'end_date'   => 'required|date|after_or_equal:start_date',
+            'account_id' => 'nullable|exists:accounts,id', // Filter opsional
+        ]);
+
+        $query = JournalEntry::whereBetween('date', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])
+            ->with('account:id,name,type,code') // Ambil kode, nama, dan tipe akun
+            ->latest();
+
+        // Jika ada filter akun, tambahkan ke query
+        if ($request->filled('account_id')) {
+            $query->where('account_id', $validated['account_id']);
+        }
+
+        $totals = (clone $query)
+            ->reorder()
+            ->selectRaw('COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit')
+            ->first();
+
+        $perPage = (int) $request->input('per_page', 50);
+        $ledger = $query->paginate($perPage > 0 ? $perPage : 50);
+        
+        $response = $ledger->toArray();
+        $response['total_debit'] = $totals->total_debit ?? 0;
+        $response['total_credit'] = $totals->total_credit ?? 0;
+
+        return response()->json($response);
+    }
+}

@@ -1,0 +1,55 @@
+<?php
+
+namespace App\Models;
+
+use App\Traits\BelongsToStore;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Account extends Model
+{
+    use BelongsToStore;
+    use HasFactory;
+    protected $guarded = [];
+
+    public function journalEntries()
+    {
+        return $this->hasMany(JournalEntry::class);
+    }
+
+    public function getBalanceAttribute()
+    {
+        $totals = $this->journalEntries()
+            ->selectRaw('COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit')
+            ->first();
+
+        $debits = (float) ($totals->total_debit ?? 0);
+        $credits = (float) ($totals->total_credit ?? 0);
+
+        $balance = 0;
+        if (in_array(strtolower($this->type), ['asset', 'aset', 'expense', 'biaya'])) {
+            $balance = $debits - $credits;
+        } else {
+            $balance = $credits - $debits;
+        }
+
+        // Fix: Dinamis tambahkan laba berjalan ke akun 3102 (Total Keuntungan Bersih) sesuai toko masing-masing
+        if ($this->code === '3102') {
+            $storeId = $this->store_id;
+            $pnl = JournalEntry::query()
+                ->join('accounts', 'journal_entries.account_id', '=', 'accounts.id')
+                ->where('journal_entries.store_id', $storeId)
+                ->whereIn('accounts.type', ['Pendapatan', 'Biaya'])
+                ->selectRaw("
+                    COALESCE(SUM(CASE WHEN accounts.type = 'Pendapatan' THEN journal_entries.credit - journal_entries.debit ELSE 0 END), 0) as net_revenue,
+                    COALESCE(SUM(CASE WHEN accounts.type = 'Biaya' THEN journal_entries.debit - journal_entries.credit ELSE 0 END), 0) as net_expense
+                ")
+                ->first();
+
+            $balance += ((float) ($pnl->net_revenue ?? 0) - (float) ($pnl->net_expense ?? 0));
+        }
+
+        return $balance;
+    }
+}

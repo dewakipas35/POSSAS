@@ -1,0 +1,188 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Material;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use App\Http\Requests\AdjustStockRequest;
+use App\Models\StockMovement;
+use App\Models\Account;
+use App\Models\JournalEntry;
+use App\Support\StoreBroadcaster;
+use Illuminate\Support\Facades\DB;
+
+class MaterialController extends Controller
+{
+    public function index()
+    {
+        return Material::latest()->get();
+    }
+
+    public function store(Request $request)
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|unique:materials,name',
+            'unit' => 'required|string',
+            'cost' => 'required|numeric|min:0',
+        ]);
+
+        // Perbaikan: Stok awal selalu 0, gunakan fitur Adjust Stock agar tercatat Jurnal
+        $validated['stock'] = 0;
+        $material = Material::create($validated);
+
+        StoreBroadcaster::dispatch(
+            $material->store_id,
+            StoreBroadcaster::EVENT_STOCK_UPDATED,
+            'materials',
+            'created',
+            $material->id
+        );
+
+        return response()->json($material, Response::HTTP_CREATED);
+    }
+
+    public function show(Material $material)
+    {
+        return $material;
+    }
+
+    public function update(Request $request, Material $material)
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|unique:materials,name,' . $material->id,
+            'unit' => 'required|string',
+            'cost' => 'required|numeric|min:0',
+        ]);
+
+        $material->update($validated);
+
+        StoreBroadcaster::dispatch(
+            $material->store_id,
+            StoreBroadcaster::EVENT_STOCK_UPDATED,
+            'materials',
+            'updated',
+            $material->id
+        );
+
+        return response()->json($material);
+    }
+
+    public function destroy(Material $material)
+    {
+        if ($material->stock > 0) {
+            return response()->json(['message' => 'Tidak bisa menghapus bahan baku yang masih memiliki stok.'], 422);
+        }
+        
+        if (\App\Models\ProductionMaterial::where('material_id', $material->id)->exists()) {
+            return response()->json(['message' => 'Tidak bisa menghapus bahan baku yang pernah digunakan dalam riwayat produksi.'], 422);
+        }
+        $storeId = $material->store_id;
+        $materialId = $material->id;
+        $material->delete();
+
+        StoreBroadcaster::dispatch(
+            $storeId,
+            StoreBroadcaster::EVENT_STOCK_UPDATED,
+            'materials',
+            'deleted',
+            $materialId
+        );
+
+        return response()->noContent();
+    }
+
+    public function adjustStock(AdjustStockRequest $request, $id)
+    {
+        $validatedData = $request->validated();
+
+        $adjustedMaterial = DB::transaction(function () use ($validatedData, $id, $request) {
+            $material = Material::lockForUpdate()->findOrFail($id);
+            $previousStock = $material->stock;
+            $newStock = $validatedData['new_stock'];
+            $quantityChange = $newStock - $previousStock;
+
+            $material->update(['stock' => $newStock]);
+
+            if ($quantityChange !== 0.0) {
+                StockMovement::create([
+                    'stockable_id'   => $material->id,
+                    'stockable_type' => get_class($material),
+                    'movement_type'  => $quantityChange > 0 ? 'IN' : 'OUT',
+                    'quantity'       => abs($quantityChange),
+                    'sourceable_id'  => $request->user()->id,
+                    'sourceable_type' => get_class($request->user()),
+                    'notes'          => $validatedData['notes'] ?? null,
+                ]);
+            }
+
+            // PERBAIKAN LOGIKA AKUNTANSI
+            $stockAccount = Account::where('code', '1103')->firstOrFail(); // Akun Persediaan Bahan Baku
+
+            if ($quantityChange < 0) {
+                // Jika stok berkurang (kerugian/hilang)
+                $lossAmount = abs($quantityChange) * $material->cost;
+                $expenseAccount = Account::where('code', '5102')->firstOrFail(); // Akun Beban Kerugian Persediaan
+
+                // Jurnal Debit: Beban bertambah
+                JournalEntry::create([
+                    'account_id'       => $expenseAccount->id,
+                    'date'             => now(),
+                    'debit'            => $lossAmount,
+                    'credit'           => 0,
+                    'description'      => "Penyesuaian Stok: {$material->name}",
+                    'journalable_id'   => $material->id,
+                    'journalable_type' => get_class($material)
+                ]);
+
+                // Jurnal Kredit: Persediaan berkurang
+                JournalEntry::create([
+                    'account_id'       => $stockAccount->id,
+                    'date'             => now(),
+                    'debit'            => 0,
+                    'credit'           => $lossAmount,
+                    'description'      => "Penyesuaian Stok: {$material->name}",
+                    'journalable_id'   => $material->id,
+                    'journalable_type' => get_class($material)
+                ]);
+            } else if ($quantityChange > 0) {
+                // Jika stok bertambah (keuntungan/ditemukan)
+                $gainAmount = $quantityChange * $material->cost;
+                // Asumsi: Akun '4102' adalah 'Pendapatan Lain-lain'
+                $incomeAccount = Account::where('code', '4102')->firstOrFail();
+
+                // Jurnal Debit: Persediaan bertambah
+                JournalEntry::create([
+                    'account_id'       => $stockAccount->id,
+                    'date'             => now(),
+                    'debit'            => $gainAmount,
+                    'credit'           => 0,
+                    'description'      => "Penyesuaian Stok: {$material->name}",
+                    'journalable_id'   => $material->id,
+                    'journalable_type' => get_class($material)
+                ]);
+
+                // Jurnal Kredit: Pendapatan bertambah
+                JournalEntry::create([
+                    'account_id'       => $incomeAccount->id,
+                    'date'             => now(),
+                    'debit'            => 0,
+                    'credit'           => $gainAmount,
+                    'description'      => "Penyesuaian Stok: {$material->name}",
+                    'journalable_id'   => $material->id,
+                    'journalable_type' => get_class($material)
+                ]);
+            }
+
+            return $material;
+        });
+
+        StoreBroadcaster::dispatchMany($adjustedMaterial->store_id, [
+            [StoreBroadcaster::EVENT_STOCK_UPDATED, 'materials', 'adjusted', $adjustedMaterial->id],
+            [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'journal_entries', 'stock_adjusted', $adjustedMaterial->id],
+        ]);
+
+        return response()->json(['message' => 'Stok berhasil disesuaikan.']);
+    }
+}

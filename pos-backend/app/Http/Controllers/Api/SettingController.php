@@ -1,0 +1,324 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\UpdateSettingRequest;
+use App\Models\Setting;
+use App\Support\StoreBroadcaster;
+use Illuminate\Http\Request;
+use OpenApi\Annotations as OA;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+
+class SettingController extends Controller
+{
+    /**
+     * @OA\Get(
+     * path="/api/v1/settings",
+     * summary="Get all system settings",
+     * tags={"Settings"},
+     * security={{"bearerAuth":{}}},
+     * @OA\Response(response=200, description="Successful operation")
+     * )
+     */
+    /**
+     * Mengambil semua setting dalam format key-value.
+     */
+    public function index(Request $request)
+    {
+        $user = $request->user() ?: auth('sanctum')->user();
+        $store = $user?->store;
+
+        if ($store) {
+            // Ambil setting khusus toko aktif
+            $storeSettings = Setting::withoutGlobalScopes()
+                ->where('store_id', $store->id)
+                ->pluck('value', 'key')
+                ->toArray();
+
+            // Default / global settings
+            $globalSettings = Setting::withoutGlobalScopes()
+                ->where(function($q) {
+                    $q->whereNull('store_id')->orWhere('store_id', 1);
+                })
+                ->pluck('value', 'key')
+                ->toArray();
+
+            $settings = array_merge($globalSettings, $storeSettings);
+
+            $settings['store_code'] = $store->code;
+            $settings['store_name'] = $store->name;
+            if (!empty($store->address)) {
+                $settings['store_address'] = $store->address;
+            }
+            if (!empty($store->logo)) {
+                $settings['store_logo'] = $store->logo;
+            }
+            $settings['payout_bank_name'] = $store->payout_bank_name ?: ($settings['payout_bank_name'] ?? '');
+            $settings['payout_account_number'] = $store->payout_account_number ?: ($settings['payout_account_number'] ?? '');
+            $settings['payout_account_holder'] = $store->payout_account_holder ?: ($settings['payout_account_holder'] ?? '');
+            if (!empty($store->receipt_footer)) {
+                $settings['receipt_footer'] = $store->receipt_footer;
+            }
+            if ($store->tax_rate_percent !== null) {
+                $settings['tax_rate_percent'] = (string) $store->tax_rate_percent;
+                $settings['ppn_percentage'] = (string) $store->tax_rate_percent;
+            }
+        } else {
+            $settings = Setting::pluck('value', 'key')->toArray();
+            if (empty($settings['store_name']) || $settings['store_name'] === 'RUMAH') {
+                $settings['store_name'] = $settings['app_name'] ?? 'POS Kasir Pintar';
+            }
+        }
+
+        return response()->json($settings);
+    }
+
+    /**
+     * Menyimpan atau memperbarui beberapa setting sekaligus.
+     */
+    /**
+     * @OA\Post(
+     * path="/api/v1/settings",
+     * summary="Update system settings",
+     * tags={"Settings"},
+     * security={{"bearerAuth":{}}},
+     * @OA\RequestBody(
+     * required=true,
+     * @OA\JsonContent(
+     * required={"settings"},
+     * @OA\Property(
+     * property="settings",
+     * type="object",
+     * example={"store_name": "Toko Sejahtera Makmur", "tax_rate_percent": 11}
+     * )
+     * )
+     * ),
+     * @OA\Response(response=200, description="Settings updated successfully")
+     * )
+     */
+    public function update(UpdateSettingRequest $request)
+    {
+        $settings = $request->input('settings') ?: ($request->has('settings') ? $request->validated('settings') : []);
+
+        if (!is_array($settings)) {
+            return response()->json(['message' => 'Format settings tidak valid.'], 422);
+        }
+
+        $user = $request->user() ?: auth('sanctum')->user();
+        $store = $user?->store;
+        $storeId = $store?->id;
+
+        // Normalisasi format setting ke key => value
+        $normalizedSettings = [];
+        foreach ($settings as $key => $value) {
+            if (is_array($value) && isset($value['key'])) {
+                $normalizedSettings[$value['key']] = $value['value'] ?? '';
+            } else {
+                $normalizedSettings[$key] = $value ?? '';
+            }
+        }
+
+        // Simpan setiap setting ke tabel settings
+        foreach ($normalizedSettings as $key => $val) {
+            Setting::withoutGlobalScopes()->updateOrCreate(
+                [
+                    'store_id' => $storeId,
+                    'key' => $key,
+                ],
+                [
+                    'value' => (string) $val,
+                ]
+            );
+        }
+
+        // Sinkronkan ke tabel stores jika user terikat ke toko
+        if ($store) {
+            if (isset($normalizedSettings['store_name']) && !empty($normalizedSettings['store_name'])) {
+                $store->name = $normalizedSettings['store_name'];
+            }
+            if (isset($normalizedSettings['store_address'])) {
+                $store->address = $normalizedSettings['store_address'];
+            }
+            if (isset($normalizedSettings['store_logo'])) {
+                $store->logo = $normalizedSettings['store_logo'];
+            }
+            if (isset($normalizedSettings['payout_bank_name'])) {
+                $store->payout_bank_name = $normalizedSettings['payout_bank_name'];
+            }
+            if (isset($normalizedSettings['payout_account_number'])) {
+                $store->payout_account_number = $normalizedSettings['payout_account_number'];
+            }
+            if (isset($normalizedSettings['payout_account_holder'])) {
+                $store->payout_account_holder = $normalizedSettings['payout_account_holder'];
+            }
+            if (isset($normalizedSettings['tax_rate_percent'])) {
+                $store->tax_rate_percent = (float) $normalizedSettings['tax_rate_percent'];
+            }
+            if (isset($normalizedSettings['receipt_footer'])) {
+                $store->receipt_footer = $normalizedSettings['receipt_footer'];
+            }
+            $store->save();
+        }
+
+        Cache::forget('system.settings');
+
+        StoreBroadcaster::dispatch(
+            $storeId,
+            StoreBroadcaster::EVENT_SETTINGS_UPDATED,
+            'settings',
+            'updated',
+            $storeId
+        );
+
+        return response()->json([
+            'message' => 'Pengaturan & rekening pencairan toko berhasil diperbarui.',
+            'store' => $store ? [
+                'id' => $store->id,
+                'name' => $store->name,
+                'payout_bank_name' => $store->payout_bank_name,
+                'payout_account_number' => $store->payout_account_number,
+                'payout_account_holder' => $store->payout_account_holder,
+            ] : null,
+        ]);
+    }
+
+    /**
+     * Reset data toko (Hanya Transaksi atau Reset Semua Data Toko)
+     */
+    public function resetStoreData(Request $request)
+    {
+        $user = $request->user() ?: auth('sanctum')->user();
+        $store = $user?->store;
+
+        if (!$store) {
+            return response()->json(['message' => 'Toko tidak ditemukan.'], 404);
+        }
+
+        if (!$user->hasRole('Superadmin')) {
+            return response()->json(['message' => 'Hanya Superadmin (pemilik toko) yang memiliki izin untuk mereset data toko.'], 403);
+        }
+
+        $validated = $request->validate([
+            'mode' => 'nullable|string|in:all_data,transactions_only',
+        ]);
+
+        $mode = $validated['mode'] ?? 'all_data';
+        $storeId = $store->id;
+
+        DB::transaction(function () use ($storeId, $mode) {
+            // 1. Ambil ID relasi untuk toko ini
+            $saleIds = DB::table('sales')->where('store_id', $storeId)->pluck('id');
+            $saleReturnIds = DB::table('sale_returns')->where('store_id', $storeId)->pluck('id');
+            $poIds = DB::table('purchase_orders')->where('store_id', $storeId)->pluck('id');
+            $prIds = DB::table('purchase_returns')->where('store_id', $storeId)->pluck('id');
+            $productionIds = DB::table('productions')->where('store_id', $storeId)->pluck('id');
+            $planningIds = DB::table('product_plannings')->where('store_id', $storeId)->pluck('id');
+            $productIds = DB::table('products')->where('store_id', $storeId)->pluck('id');
+            $materialIds = DB::table('materials')->where('store_id', $storeId)->pluck('id');
+            $storeUserIds = DB::table('users')->where('store_id', $storeId)->pluck('id');
+
+            // 2. Hapus detail tabel transaksi
+            if ($saleIds->isNotEmpty()) {
+                DB::table('sale_details')->whereIn('sale_id', $saleIds)->delete();
+                if (Schema::hasTable('activity_log')) {
+                    DB::table('activity_log')
+                        ->where('subject_type', 'App\\Models\\Sale')
+                        ->whereIn('subject_id', $saleIds)
+                        ->delete();
+                }
+            }
+
+            if ($saleReturnIds->isNotEmpty()) {
+                DB::table('sale_return_details')->whereIn('sale_return_id', $saleReturnIds)->delete();
+            }
+
+            if ($poIds->isNotEmpty()) {
+                DB::table('purchase_order_details')->whereIn('purchase_order_id', $poIds)->delete();
+            }
+
+            if ($prIds->isNotEmpty()) {
+                DB::table('purchase_return_details')->whereIn('purchase_return_id', $prIds)->delete();
+            }
+
+            if ($productionIds->isNotEmpty()) {
+                DB::table('production_materials')->whereIn('production_id', $productionIds)->delete();
+            }
+
+            if ($planningIds->isNotEmpty()) {
+                DB::table('product_planning_details')->whereIn('product_planning_id', $planningIds)->delete();
+            }
+
+            // 3. Hapus data operasional dan transaksi utama
+            DB::table('sale_returns')->where('store_id', $storeId)->delete();
+            DB::table('sales')->where('store_id', $storeId)->delete();
+            DB::table('purchase_returns')->where('store_id', $storeId)->delete();
+            DB::table('purchase_orders')->where('store_id', $storeId)->delete();
+            DB::table('productions')->where('store_id', $storeId)->delete();
+            DB::table('product_plannings')->where('store_id', $storeId)->delete();
+            DB::table('cashier_sessions')->where('store_id', $storeId)->delete();
+            DB::table('payout_requests')->where('store_id', $storeId)->delete();
+            DB::table('expenses')->where('store_id', $storeId)->delete();
+            DB::table('capital_deposits')->where('store_id', $storeId)->delete();
+            DB::table('journal_entries')->where('store_id', $storeId)->delete();
+            DB::table('stock_adjustments')->where('store_id', $storeId)->delete();
+
+            // Bersihkan riwayat mutasi stok (StockMovement)
+            DB::table('stock_movements')
+                ->where('store_id', $storeId)
+                ->orWhere(function ($q) use ($productIds, $materialIds) {
+                    if ($productIds->isNotEmpty()) {
+                        $q->where(function ($sq) use ($productIds) {
+                            $sq->where('stockable_type', 'App\\Models\\Product')
+                               ->whereIn('stockable_id', $productIds);
+                        });
+                    }
+                    if ($materialIds->isNotEmpty()) {
+                        $q->orWhere(function ($sq) use ($materialIds) {
+                            $sq->where('stockable_type', 'App\\Models\\Material')
+                               ->whereIn('stockable_id', $materialIds);
+                        });
+                    }
+                })
+                ->delete();
+
+            // 4. Penanganan Master Data sesuai mode
+            if ($mode === 'all_data') {
+                // Hapus seluruh produk, bahan, kategori, supplier, voucher
+                DB::table('products')->where('store_id', $storeId)->delete();
+                DB::table('materials')->where('store_id', $storeId)->delete();
+                DB::table('categories')->where('store_id', $storeId)->delete();
+                DB::table('expense_categories')->where('store_id', $storeId)->delete();
+                DB::table('suppliers')->where('store_id', $storeId)->delete();
+                DB::table('vouchers')->where('store_id', $storeId)->delete();
+
+                // Hapus akun kustom (non-sistem) jika ada
+                if (Schema::hasColumn('accounts', 'is_system')) {
+                    DB::table('accounts')->where('store_id', $storeId)->where('is_system', 0)->delete();
+                }
+            } else {
+                // Mode transaksi saja: kembalikan stok semua produk & bahan ke 0
+                DB::table('products')->where('store_id', $storeId)->update(['stock' => 0]);
+                DB::table('materials')->where('store_id', $storeId)->update(['stock' => 0]);
+            }
+        });
+
+        Cache::flush();
+
+        StoreBroadcaster::dispatchMany($storeId, [
+            [StoreBroadcaster::EVENT_DATA_UPDATED, 'all', 'reset', $storeId],
+            [StoreBroadcaster::EVENT_SETTINGS_UPDATED, 'settings', 'reset', $storeId],
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => $mode === 'all_data' 
+                ? 'Semua data toko (riwayat transaksi, produk, dan katalog) berhasil di-reset total.' 
+                : 'Seluruh riwayat transaksi dan pembukuan berhasil di-reset bersih. Master produk & katalog Anda tetap aman.',
+            'mode' => $mode
+        ]);
+    }
+}
