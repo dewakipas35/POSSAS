@@ -16,6 +16,27 @@ use Illuminate\Support\Facades\Schema;
 class SettingController extends Controller
 {
     /**
+     * Strict allowlist key pengaturan toko yang boleh ditulis oleh Superadmin.
+     * Key sistem platform (platform_fee_*, midtrans_mdr_percent, app_name, app_logo, dll.)
+     * TIDAK pernah boleh ditulis oleh non-Developer.
+     */
+    public const WRITABLE_STORE_SETTING_KEYS = [
+        'store_name',
+        'store_address',
+        'store_logo',
+        'tax_rate_percent',
+        'ppn_percentage',
+        'receipt_footer',
+        'payout_bank_name',
+        'payout_account_number',
+        'payout_account_holder',
+        'midtrans_server_key',
+        'midtrans_client_key',
+        'midtrans_is_production',
+        'midtrans_merchant_id',
+    ];
+
+    /**
      * @OA\Get(
      * path="/api/v1/settings",
      * summary="Get all system settings",
@@ -139,6 +160,15 @@ class SettingController extends Controller
             } else {
                 $normalizedSettings[$key] = $value ?? '';
             }
+        }
+
+        // Strict allowlist untuk non-Developer: abaikan seluruh key sistem platform / key tak dikenal
+        $isDeveloper = $user && $user->hasRole('Developer');
+        if (!$isDeveloper) {
+            $normalizedSettings = array_intersect_key(
+                $normalizedSettings,
+                array_flip(self::WRITABLE_STORE_SETTING_KEYS)
+            );
         }
 
         // Simpan setiap setting ke tabel settings

@@ -121,7 +121,7 @@ class PayoutController extends Controller
         // Total yang sudah ditarik atau sedang diproses dari Platform Developer
         $pendingPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
-            ->where('status', 'pending')
+            ->whereIn('status', ['pending', 'processing'])
             ->sum('amount');
 
         $completedPayout = (float) PayoutRequest::withoutGlobalScopes()
@@ -247,7 +247,7 @@ class PayoutController extends Controller
 
             $allocatedPayout = (float) PayoutRequest::withoutGlobalScopes()
                 ->where('store_id', $lockedStore->id)
-                ->whereIn('status', ['pending', 'completed'])
+                ->whereIn('status', ['pending', 'processing', 'completed'])
                 ->sum('amount');
 
             $availableBalance = (float) floor(max(0, $platformNetEarned - $allocatedPayout));
@@ -313,33 +313,43 @@ class PayoutController extends Controller
             'reference_note' => 'nullable|string|max:500',
         ]);
 
-        $payout = PayoutRequest::withoutGlobalScopes()->findOrFail($id);
+        return DB::transaction(function () use ($id, $validated) {
+            $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($id);
 
-        $payout->update([
-            'status' => $validated['status'],
-            'reference_note' => $validated['reference_note'] ?? null,
-            'processed_by' => Auth::id(),
-            'processed_at' => now(),
-        ]);
+            if ($payout->status !== 'pending') {
+                return response()->json([
+                    'message' => 'Permintaan penarikan ini sudah pernah diproses sebelumnya.'
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
 
-        if ($validated['status'] === 'completed') {
-            $this->recordPayoutJournals($payout);
-        }
+            $payout->update([
+                'status' => $validated['status'],
+                'reference_note' => $validated['reference_note'] ?? null,
+                'processed_by' => Auth::id(),
+                'processed_at' => now(),
+            ]);
 
-        StoreBroadcaster::dispatch(
-            $payout->store_id,
-            StoreBroadcaster::EVENT_FINANCE_UPDATED,
-            'payouts',
-            $validated['status'],
-            $payout->id
-        );
+            if ($validated['status'] === 'completed') {
+                $this->recordPayoutJournals($payout);
+            }
 
-        $statusLabel = $validated['status'] === 'completed' ? 'diselesaikan (sudah ditransfer)' : 'ditolak';
+            DB::afterCommit(function () use ($payout, $validated) {
+                StoreBroadcaster::dispatch(
+                    $payout->store_id,
+                    StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                    'payouts',
+                    $validated['status'],
+                    $payout->id
+                );
+            });
 
-        return response()->json([
-            'message' => "Penarikan dana toko {$payout->store?->name} berhasil {$statusLabel}.",
-            'data' => $payout->load(['store', 'user'])
-        ]);
+            $statusLabel = $validated['status'] === 'completed' ? 'diselesaikan (sudah ditransfer)' : 'ditolak';
+
+            return response()->json([
+                'message' => "Penarikan dana toko {$payout->store?->name} berhasil {$statusLabel}.",
+                'data' => $payout->load(['store', 'user'])
+            ]);
+        });
     }
 
     /**
@@ -347,16 +357,45 @@ class PayoutController extends Controller
      */
     public function disburseIrisPayout(Request $request, $id, \App\Services\MidtransIrisService $irisService)
     {
-        $payout = PayoutRequest::withoutGlobalScopes()->with('store')->findOrFail($id);
+        // Langkah 1: Atomic lock & transisi status pending -> processing agar 2 klik bersamaan tidak transfer 2x
+        $lockedPayout = DB::transaction(function () use ($id) {
+            $payout = PayoutRequest::withoutGlobalScopes()->with('store')->lockForUpdate()->findOrFail($id);
 
-        if ($payout->status !== 'pending') {
+            if ($payout->status !== 'pending') {
+                return null;
+            }
+
+            $payout->update(['status' => 'processing']);
+
+            return $payout;
+        });
+
+        if (!$lockedPayout) {
             return response()->json([
                 'message' => 'Permintaan penarikan ini sudah pernah diproses sebelumnya.'
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
+        // Langkah 2: Panggil API eksternal Midtrans IRIS di luar transaksi DB agar tidak menahan row lock
         try {
-            $disburseResult = $irisService->createPayout($payout);
+            $disburseResult = $irisService->createPayout($lockedPayout);
+        } catch (\Throwable $e) {
+            // Kembalikan status ke pending agar Developer dapat mencoba ulang dengan aman
+            DB::transaction(function () use ($id) {
+                $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->find($id);
+                if ($payout && $payout->status === 'processing') {
+                    $payout->update(['status' => 'pending']);
+                }
+            });
+
+            return response()->json([
+                'message' => 'Gagal mengeksekusi transfer otomatis: ' . $e->getMessage()
+            ], Response::HTTP_BAD_GATEWAY);
+        }
+
+        // Langkah 3: Finalisasi status completed + catat jurnal akuntansi dalam transaksi DB
+        $completedPayout = DB::transaction(function () use ($id, $disburseResult) {
+            $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($id);
 
             $payout->update([
                 'status' => 'completed',
@@ -367,24 +406,24 @@ class PayoutController extends Controller
 
             $this->recordPayoutJournals($payout);
 
-            StoreBroadcaster::dispatch(
-                $payout->store_id,
-                StoreBroadcaster::EVENT_FINANCE_UPDATED,
-                'payouts',
-                'disbursed',
-                $payout->id
-            );
+            DB::afterCommit(function () use ($payout) {
+                StoreBroadcaster::dispatch(
+                    $payout->store_id,
+                    StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                    'payouts',
+                    'disbursed',
+                    $payout->id
+                );
+            });
 
-            return response()->json([
-                'message' => "Dana sebesar Rp " . number_format($payout->amount, 0, ',', '.') . " berhasil ditransfer otomatis ke rekening {$payout->bank_name} ({$payout->account_number}) a.n {$payout->account_holder} via Midtrans IRIS!",
-                'data' => $payout->fresh()->load(['store', 'user']),
-                'disbursement' => $disburseResult
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Gagal mengeksekusi transfer otomatis: ' . $e->getMessage()
-            ], Response::HTTP_INTERNAL_SERVER_ERROR);
-        }
+            return $payout->fresh()->load(['store', 'user']);
+        });
+
+        return response()->json([
+            'message' => "Dana sebesar Rp " . number_format($completedPayout->amount, 0, ',', '.') . " berhasil ditransfer otomatis ke rekening {$completedPayout->bank_name} ({$completedPayout->account_number}) a.n {$completedPayout->account_holder} via Midtrans IRIS!",
+            'data' => $completedPayout,
+            'disbursement' => $disburseResult
+        ]);
     }
 
     /**

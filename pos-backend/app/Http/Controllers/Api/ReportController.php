@@ -160,11 +160,24 @@ class ReportController extends Controller
             $query->whereBetween('created_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59']);
         }
 
+        // Ringkasan omzet & jumlah transaksi sukses HANYA menghitung transaksi paid/completed
+        $summaryRow = (clone $query)
+            ->whereIn('payment_status', ['paid', 'completed'])
+            ->selectRaw('COUNT(*) as paid_transactions, COALESCE(SUM(final_amount), 0) as total_revenue')
+            ->first();
+
         // Perbaikan: Menggunakan paginate untuk konsistensi dan performa (mendukung per_page)
         $perPage = (int) $request->input('per_page', 20);
         $sales = $query->latest()->paginate($perPage > 0 ? $perPage : 20);
 
-        return response()->json($sales);
+        $response = $sales->toArray();
+        $response['summary'] = [
+            'total_revenue' => (float) ($summaryRow->total_revenue ?? 0),
+            'total_sales' => (float) ($summaryRow->total_revenue ?? 0),
+            'paid_transactions' => (int) ($summaryRow->paid_transactions ?? 0),
+        ];
+
+        return response()->json($response);
     }
     public function dashboard(Request $request)
     {
@@ -172,8 +185,10 @@ class ReportController extends Controller
         $todayEnd = today()->endOfDay();
         $storeId = $request->user()?->store_id;
 
-        // 1. Data Transaksi Hari Ini (gunakan whereBetween agar memanfaatkan composite index store_id + created_at)
-        $transactionToday = Sale::whereBetween('created_at', [$todayStart, $todayEnd])->count();
+        // 1. Data Transaksi Hari Ini (hanya transaksi sukses paid/completed)
+        $transactionToday = Sale::whereBetween('created_at', [$todayStart, $todayEnd])
+            ->whereIn('payment_status', ['paid', 'completed'])
+            ->count();
 
         // 2. Data Pendapatan & HPP dari Jurnal (gabung ke 1 query akun + 1 query agregasi)
         $targetAccounts = Account::whereIn('code', ['4101', '5101'])->get(['id', 'code'])->keyBy('code');
@@ -202,11 +217,12 @@ class ReportController extends Controller
 
         $grossProfitToday = $revenueToday - $costToday;
 
-        // 3. Produk Terlaris Hari Ini (index-friendly + scoped ke store aktif)
+        // 3. Produk Terlaris Hari Ini (index-friendly + scoped ke store aktif + hanya transaksi sukses)
         $topProducts = DB::table('sale_details')
             ->join('products', 'sale_details.product_id', '=', 'products.id')
             ->join('sales', 'sale_details.sale_id', '=', 'sales.id')
             ->when($storeId, fn($q) => $q->where('sales.store_id', $storeId))
+            ->whereIn('sales.payment_status', ['paid', 'completed'])
             ->whereBetween('sales.created_at', [$todayStart, $todayEnd])
             ->select('products.name', DB::raw('SUM(sale_details.quantity) as total_quantity'))
             ->groupBy('products.name')
@@ -226,6 +242,7 @@ class ReportController extends Controller
         $salesBySession = empty($sessionIds)
             ? collect()
             : Sale::whereIn('cashier_session_id', $sessionIds)
+                ->whereIn('payment_status', ['paid', 'completed'])
                 ->with('paymentMethod:id,name,type')
                 ->get(['id', 'cashier_session_id', 'payment_method_id', 'final_amount'])
                 ->groupBy('cashier_session_id');

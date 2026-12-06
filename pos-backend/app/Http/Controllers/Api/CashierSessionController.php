@@ -56,10 +56,11 @@ class CashierSessionController extends Controller
         $sessionIds = $collection->pluck('id')->all();
         $userIds = $collection->pluck('user_id')->unique()->values()->all();
 
-        // Batch-load sales, expenses (Kas 1101), dan sale returns untuk seluruh sesi halaman ini (hindari 60+ N+1 queries)
+        // Batch-load sales (hanya paid/completed), expenses (Kas 1101), dan sale returns untuk seluruh sesi halaman ini
         $salesBySession = empty($sessionIds)
             ? collect()
             : Sale::whereIn('cashier_session_id', $sessionIds)
+                ->whereIn('payment_status', ['paid', 'completed'])
                 ->with('paymentMethod:id,name,type')
                 ->get(['id', 'cashier_session_id', 'payment_method_id', 'final_amount'])
                 ->groupBy('cashier_session_id');
@@ -197,7 +198,7 @@ class CashierSessionController extends Controller
             return response()->json(['message' => 'Tidak ada sesi aktif.'], 404);
         }
 
-        $sales = $session->sales()->with('paymentMethod')->get();
+        $sales = $session->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
         $totalSales = $sales->sum('final_amount');
         
         $totalCashSales = $sales->filter(function($sale) {
@@ -274,7 +275,7 @@ class CashierSessionController extends Controller
         }
 
         // Hitung total dengan pemisahan cash dan non-cash
-        $sales = $session->sales()->with('paymentMethod')->get();
+        $sales = $session->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
         $totalSales = $sales->sum('final_amount');
         
         $totalCashSales = $sales->filter(function($sale) {

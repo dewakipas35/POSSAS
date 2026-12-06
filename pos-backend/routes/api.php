@@ -49,7 +49,6 @@ Route::post('/midtrans/callback', [MidtransController::class, 'handleCallback'])
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/profile', [AuthController::class, 'profile']);
-    Route::post('/chatbot', [ChatbotController::class, 'ask']);
     Route::post('/users/request-contact-otp', [UserController::class, 'requestContactOtp'])->middleware('throttle:5,1');
 
     // --- RUTE KHUSUS DEVELOPER (PLATFORM OWNER) ---
@@ -67,6 +66,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // --- RUTE KHUSUS SUPERADMIN & DEVELOPER ---
     Route::middleware('role:Superadmin|Developer')->group(function () {
+        Route::post('/chatbot', [ChatbotController::class, 'ask']);
+
         // Manajemen Data Master
         Route::apiResource('users', UserController::class);
         Route::apiResource('categories', CategoryController::class)->withTrashed(['show']);

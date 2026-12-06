@@ -7,6 +7,7 @@ use App\Models\CashierSession;
 use App\Models\Category;
 use App\Models\JournalEntry;
 use App\Models\PaymentMethod;
+use App\Models\PayoutRequest;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleDetail;
@@ -94,8 +95,11 @@ class SecurityAuditFixesTest extends TestCase
             ['code' => '1102', 'name' => 'Kas Bank / Digital', 'type' => 'Aset', 'is_system' => true],
             ['code' => '1103', 'name' => 'Persediaan Barang', 'type' => 'Aset', 'is_system' => true],
             ['code' => '2102', 'name' => 'Titipan Pajak PPN', 'type' => 'Liabilitas', 'is_system' => true],
+            ['code' => '3101', 'name' => 'Modal Pemilik', 'type' => 'Ekuitas', 'is_system' => true],
+            ['code' => '3102', 'name' => 'Laba Ditahan', 'type' => 'Ekuitas', 'is_system' => true],
             ['code' => '4101', 'name' => 'Pendapatan Penjualan', 'type' => 'Pendapatan', 'is_system' => true],
             ['code' => '5101', 'name' => 'HPP', 'type' => 'Biaya', 'is_system' => true],
+            ['code' => '5102', 'name' => 'Biaya Operasional', 'type' => 'Biaya', 'is_system' => true],
             ['code' => '5103', 'name' => 'Diskon Penjualan', 'type' => 'Biaya', 'is_system' => true],
         ];
         foreach ($defs as $d) {
@@ -403,5 +407,248 @@ class SecurityAuditFixesTest extends TestCase
             ->assertJsonPath('financials.mdr_fee_percent', 0.8)
             ->assertJsonPath('financials.min_payout_threshold', 75000)
             ->assertJsonPath('financials.payout_admin_fee', 3500);
+    }
+
+    #[Test]
+    public function process_developer_payout_rejects_already_processed_payout_and_prevents_double_journal(): void
+    {
+        $this->seedStoreAccounts($this->storeA);
+
+        $payoutCompleted = PayoutRequest::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'user_id' => $this->superadminA->id,
+            'amount' => 100000,
+            'fee_amount' => 2500,
+            'net_amount' => 97500,
+            'bank_name' => 'BCA',
+            'account_number' => '111222333',
+            'account_holder' => 'Owner Alpha',
+            'status' => 'pending',
+        ]);
+
+        // Proses pertama kali -> 200 OK & jurnal tercatat 1 kali
+        $first = $this->actingAs($this->developer, 'sanctum')
+            ->postJson("/api/v1/developer/payouts/{$payoutCompleted->id}/process", [
+                'status' => 'completed',
+                'reference_note' => 'TRF-001',
+            ]);
+        $first->assertStatus(200);
+
+        $journalCountAfterFirst = JournalEntry::withoutGlobalScopes()
+            ->where('journalable_type', PayoutRequest::class)
+            ->where('journalable_id', $payoutCompleted->id)
+            ->count();
+        $this->assertGreaterThan(0, $journalCountAfterFirst);
+
+        // Proses ulang payout yang sudah completed -> wajib ditolak 422 & jurnal tidak bertambah
+        $second = $this->actingAs($this->developer, 'sanctum')
+            ->postJson("/api/v1/developer/payouts/{$payoutCompleted->id}/process", [
+                'status' => 'completed',
+                'reference_note' => 'TRF-DUPLICATE',
+            ]);
+        $second->assertStatus(422);
+
+        $journalCountAfterSecond = JournalEntry::withoutGlobalScopes()
+            ->where('journalable_type', PayoutRequest::class)
+            ->where('journalable_id', $payoutCompleted->id)
+            ->count();
+        $this->assertSame($journalCountAfterFirst, $journalCountAfterSecond);
+
+        // Proses ulang payout yang sudah rejected -> wajib ditolak 422
+        $payoutRejected = PayoutRequest::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'user_id' => $this->superadminA->id,
+            'amount' => 50000,
+            'fee_amount' => 2500,
+            'net_amount' => 47500,
+            'bank_name' => 'BCA',
+            'account_number' => '111222333',
+            'account_holder' => 'Owner Alpha',
+            'status' => 'rejected',
+        ]);
+
+        $this->actingAs($this->developer, 'sanctum')
+            ->postJson("/api/v1/developer/payouts/{$payoutRejected->id}/process", [
+                'status' => 'completed',
+            ])
+            ->assertStatus(422);
+    }
+
+    #[Test]
+    public function disburse_iris_payout_rejects_non_pending_payout(): void
+    {
+        foreach (['processing', 'completed', 'rejected'] as $status) {
+            $payout = PayoutRequest::withoutGlobalScopes()->create([
+                'store_id' => $this->storeA->id,
+                'user_id' => $this->superadminA->id,
+                'amount' => 75000,
+                'fee_amount' => 2500,
+                'net_amount' => 72500,
+                'bank_name' => 'BCA',
+                'account_number' => '111222333',
+                'account_holder' => 'Owner Alpha',
+                'status' => $status,
+            ]);
+
+            $this->actingAs($this->developer, 'sanctum')
+                ->postJson("/api/v1/developer/payouts/{$payout->id}/disburse-iris")
+                ->assertStatus(422);
+        }
+    }
+
+    #[Test]
+    public function cashier_is_forbidden_from_accessing_chatbot_endpoint(): void
+    {
+        $this->actingAs($this->cashierA, 'sanctum')
+            ->postJson('/api/v1/chatbot', ['message' => 'Berapa omzet dan saldo kas toko?'])
+            ->assertStatus(403);
+    }
+
+    #[Test]
+    public function dashboard_and_sales_report_exclude_unpaid_qris_transactions(): void
+    {
+        $this->seedStoreAccounts($this->storeA);
+
+        $category = Category::withoutGlobalScopes()->create(['store_id' => $this->storeA->id, 'name' => 'Menu']);
+        $paidProduct = Product::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'category_id' => $category->id,
+            'name' => 'Espresso Lunas',
+            'price' => 30000,
+            'cost' => 10000,
+            'stock' => 50,
+        ]);
+        $unpaidProduct = Product::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'category_id' => $category->id,
+            'name' => 'Matcha Batal QRIS',
+            'price' => 90000,
+            'cost' => 20000,
+            'stock' => 50,
+        ]);
+        $pmQris = PaymentMethod::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'name' => 'QRIS',
+            'type' => 'non-cash',
+            'is_active' => true,
+        ]);
+        $session = CashierSession::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'user_id' => $this->cashierA->id,
+            'opening_balance' => 100000,
+            'status' => 'open',
+            'opened_at' => now()->subHour(),
+        ]);
+
+        // 1 transaksi PAID yang sah
+        $paidSale = Sale::withoutGlobalScopes()->create([
+            'store_id' => $this->storeA->id,
+            'user_id' => $this->cashierA->id,
+            'cashier_session_id' => $session->id,
+            'payment_method_id' => $pmQris->id,
+            'total_amount' => 30000,
+            'discount_amount' => 0,
+            'tax_amount' => 0,
+            'final_amount' => 30000,
+            'payment_status' => 'paid',
+        ]);
+        SaleDetail::withoutGlobalScopes()->create([
+            'sale_id' => $paidSale->id,
+            'product_id' => $paidProduct->id,
+            'quantity' => 1,
+            'price_per_unit' => 30000,
+            'cost_per_unit' => 10000,
+            'subtotal' => 30000,
+        ]);
+
+        // 3 transaksi QRIS pending / expired / cancelled (tidak boleh masuk omzet, count, maupun top_products)
+        foreach (['pending', 'expired', 'cancelled'] as $badStatus) {
+            $badSale = Sale::withoutGlobalScopes()->create([
+                'store_id' => $this->storeA->id,
+                'user_id' => $this->cashierA->id,
+                'cashier_session_id' => $session->id,
+                'payment_method_id' => $pmQris->id,
+                'total_amount' => 90000,
+                'discount_amount' => 0,
+                'tax_amount' => 0,
+                'final_amount' => 90000,
+                'payment_status' => $badStatus,
+            ]);
+            SaleDetail::withoutGlobalScopes()->create([
+                'sale_id' => $badSale->id,
+                'product_id' => $unpaidProduct->id,
+                'quantity' => 5,
+                'price_per_unit' => 90000,
+                'cost_per_unit' => 20000,
+                'subtotal' => 450000,
+            ]);
+        }
+
+        $dashRes = $this->actingAs($this->superadminA, 'sanctum')->getJson('/api/v1/dashboard');
+        $dashRes->assertStatus(200)
+            ->assertJsonPath('transaction_today', 1)
+            ->assertJsonPath('active_cashiers.0.total_sales', 30000)
+            ->assertJsonPath('active_cashiers.0.total_transactions', 1);
+
+        $topNames = collect($dashRes->json('top_products_today'))->pluck('name')->all();
+        $this->assertContains('Espresso Lunas', $topNames);
+        $this->assertNotContains('Matcha Batal QRIS', $topNames);
+
+        // Sales report summary juga hanya menghitung transaksi paid/completed
+        $reportRes = $this->actingAs($this->superadminA, 'sanctum')->getJson('/api/v1/reports/sales');
+        $reportRes->assertStatus(200)
+            ->assertJsonPath('summary.total_revenue', 30000)
+            ->assertJsonPath('summary.paid_transactions', 1);
+    }
+
+    #[Test]
+    public function superadmin_setting_update_ignores_platform_system_keys(): void
+    {
+        Setting::withoutGlobalScopes()->updateOrCreate(
+            ['store_id' => null, 'key' => 'platform_fee_percent'],
+            ['value' => '0.5']
+        );
+
+        $res = $this->actingAs($this->superadminA, 'sanctum')->postJson('/api/v1/settings', [
+            'settings' => [
+                'store_name' => 'Toko Alpha Updated',
+                'receipt_footer' => 'Terima kasih Alpha!',
+                'platform_fee_percent' => '0',
+                'midtrans_mdr_percent' => '0',
+                'app_name' => 'Hacked Brand',
+            ],
+        ]);
+        $res->assertStatus(200);
+
+        // Key toko yang sah tersimpan
+        $this->assertDatabaseHas('settings', [
+            'store_id' => $this->storeA->id,
+            'key' => 'store_name',
+            'value' => 'Toko Alpha Updated',
+        ]);
+        $this->assertDatabaseHas('settings', [
+            'store_id' => $this->storeA->id,
+            'key' => 'receipt_footer',
+            'value' => 'Terima kasih Alpha!',
+        ]);
+
+        // Key sistem platform TIDAK tersimpan di baris milik toko maupun mengubah global setting
+        $this->assertDatabaseMissing('settings', [
+            'store_id' => $this->storeA->id,
+            'key' => 'platform_fee_percent',
+        ]);
+        $this->assertDatabaseMissing('settings', [
+            'store_id' => $this->storeA->id,
+            'key' => 'midtrans_mdr_percent',
+        ]);
+        $this->assertDatabaseMissing('settings', [
+            'store_id' => $this->storeA->id,
+            'key' => 'app_name',
+        ]);
+        $this->assertDatabaseHas('settings', [
+            'store_id' => null,
+            'key' => 'platform_fee_percent',
+            'value' => '0.5',
+        ]);
     }
 }

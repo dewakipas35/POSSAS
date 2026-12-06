@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -17,6 +18,8 @@ class ChatbotController extends Controller
             'history' => 'nullable|array'
         ]);
 
+        $user = Auth::user();
+        $storeId = $user?->store_id;
         $question = strtolower($validated['message']);
 
         // ==========================================
@@ -66,7 +69,7 @@ class ChatbotController extends Controller
         $sessionsSummaryList = [];
 
         foreach ($allSessions as $s) {
-            $sales = $s->sales()->with('paymentMethod')->get();
+            $sales = $s->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
             $totalSales = (float) $sales->sum('final_amount');
             $totalCashSales = (float) $sales->filter(function($sale) {
                 $name = strtolower($sale->paymentMethod->name ?? '');
@@ -157,6 +160,9 @@ class ChatbotController extends Controller
 
         $topProducts = DB::table('sale_details')
             ->join('products', 'sale_details.product_id', '=', 'products.id')
+            ->join('sales', 'sale_details.sale_id', '=', 'sales.id')
+            ->when($storeId, fn ($q) => $q->where('sales.store_id', $storeId))
+            ->whereIn('sales.payment_status', ['paid', 'completed'])
             ->select('products.name', DB::raw('SUM(sale_details.quantity) as total_qty'), DB::raw('SUM(sale_details.subtotal) as total_amount'))
             ->groupBy('products.id', 'products.name')
             ->orderBy('total_qty', 'desc')
@@ -238,7 +244,9 @@ class ChatbotController extends Controller
         // ==========================================
         // 12. PENGGUNA & TIM KASIR
         // ==========================================
-        $users = \App\Models\User::with('roles')->get();
+        $users = \App\Models\User::with('roles')
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->get();
         $userList = $users->map(function($u) {
             $roles = $u->roles->pluck('name')->implode(', ');
             return "- {$u->name} ({$u->email}) - Role: {$roles}";
@@ -280,7 +288,7 @@ class ChatbotController extends Controller
         // Format angka ringkasan
         $grossMarginPct = ($totalRevenue > 0) ? round(($grossProfit / $totalRevenue) * 100, 1) : 0;
         $netMarginPct = ($totalRevenue > 0) ? round(($netOperationalProfit / $totalRevenue) * 100, 1) : 0;
-        $totalSalesCount = \App\Models\Sale::count();
+        $totalSalesCount = \App\Models\Sale::whereIn('payment_status', ['paid', 'completed'])->count();
 
         $fmtRevenue = number_format($totalRevenue, 0, ',', '.');
         $fmtHpp = number_format($hpp, 0, ',', '.');
