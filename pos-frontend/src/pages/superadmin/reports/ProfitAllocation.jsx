@@ -1,19 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import CurrencyInput from '../../../components/CurrencyInput';
 import CustomSelect from '../../../components/CustomSelect';
-import { 
-    TrendingUp, 
-    Wallet, 
-    Landmark, 
-    RefreshCw, 
-    ShieldCheck, 
-    ArrowRight, 
-    AlertTriangle, 
-    CheckCircle2, 
-    History, 
+import Pagination from '../../../components/Pagination';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
+import {
+    TrendingUp,
+    Wallet,
+    Landmark,
+    RefreshCw,
+    ShieldCheck,
+    ArrowRight,
+    AlertTriangle,
+    CheckCircle2,
+    History,
     ArrowUpRight,
     Sparkles,
-    Banknote
+    Banknote,
+    Search
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../../api';
@@ -25,6 +28,11 @@ const ProfitAllocation = () => {
     const [historyList, setHistoryList] = useState([]);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
+
+    // History table filter & pagination
+    const [historySearch, setHistorySearch] = useState('');
+    const [currentPage, setCurrentPage] = useState(1);
+    const [itemsPerPage, setItemsPerPage] = useState(10);
 
     // Form State
     const [actionType, setActionType] = useState('tarik_tunai'); // 'tarik_tunai' | 'tabung_bank' | 'reinvestasi' | 'tarik_bank'
@@ -164,16 +172,16 @@ const ProfitAllocation = () => {
 
             await api.post('/profits/allocate', payload);
             toast.success('Alokasi keuntungan berhasil diproses!');
-            
+
             // Reset form
             setAmount('');
             setDescription('');
             fetchData();
         } catch (error) {
             console.error('Error allocating profit:', error);
-            const msg = error.response?.data?.message || 
-                        (error.response?.data?.errors ? Object.values(error.response.data.errors).flat().join(', ') : null) || 
-                        'Gagal memproses alokasi keuntungan';
+            const msg = error.response?.data?.message ||
+                (error.response?.data?.errors ? Object.values(error.response.data.errors).flat().join(', ') : null) ||
+                'Gagal memproses alokasi keuntungan';
             toast.error(msg);
         } finally {
             setSubmitting(false);
@@ -199,291 +207,243 @@ const ProfitAllocation = () => {
         }
     }
 
-    return (
-        <div style={{ padding: '24px', backgroundColor: 'var(--bg-app)', minHeight: '100vh', color: 'var(--text-main)' }}>
-            
-            {/* Page Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
-                <div>
-                    <h1 style={{ fontSize: '24px', fontWeight: 'bold', margin: '0 0 6px 0', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <div style={{ padding: '8px', borderRadius: '10px', backgroundColor: 'rgba(16, 185, 129, 0.12)', color: 'var(--success)' }}>
-                            <TrendingUp size={24} />
-                        </div>
-                        Kelola & Tarik Keuntungan Usaha
-                    </h1>
-                    <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: '14px' }}>
-                        Bagi hasil laba untuk bos, setor uang laci ke rekening bank toko, atau reinvestasikan kembali menjadi modal usaha.
-                    </p>
-                </div>
+    const filteredHistory = historyList.filter((item) => {
+        if (!historySearch) return true;
+        const q = historySearch.toLowerCase();
+        return (
+            (item.type || '').toLowerCase().includes(q) ||
+            (item.description || '').toLowerCase().includes(q) ||
+            (item.account_name || '').toLowerCase().includes(q)
+        );
+    });
 
-                <button
-                    onClick={() => fetchData()}
-                    className="btn-outline"
-                    disabled={loading}
-                    style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        padding: '8px 16px',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--border)',
-                        background: 'var(--bg-panel)',
-                        color: 'var(--text-main)',
-                        cursor: 'pointer',
-                        fontSize: '13px',
-                        fontWeight: '500'
-                    }}
-                >
-                    <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-                    Segarkan Data
-                </button>
-            </div>
+    const paginatedHistory = filteredHistory.slice(
+        (currentPage - 1) * itemsPerPage,
+        currentPage * itemsPerPage
+    );
+
+    const renderHistoryBadge = (type) => {
+        if (type === 'Tabung ke Bank') {
+            return <StatusBadge variant="info" icon={Landmark} size="sm">{type}</StatusBadge>;
+        }
+        if (type === 'Reinvestasi Modal') {
+            return <StatusBadge variant="purple" icon={RefreshCw} size="sm">{type}</StatusBadge>;
+        }
+        if (type === 'Ambil via Bank' || type === 'Cairkan dari Bank') {
+            return <StatusBadge variant="warning" icon={ArrowUpRight} size="sm">{type}</StatusBadge>;
+        }
+        return <StatusBadge variant="success" icon={Wallet} size="sm">{type}</StatusBadge>;
+    };
+
+    return (
+        <div className="animate-fade-in" style={{ color: 'var(--text-main)' }}>
+            {/* Page Header */}
+            <PageHeader
+                title="Kelola & Tarik Keuntungan Usaha"
+                description="Bagi hasil laba untuk pemilik, setor uang laci ke rekening bank toko, atau reinvestasikan menjadi modal usaha."
+                actions={
+                    <button
+                        type="button"
+                        onClick={() => fetchData()}
+                        className="btn-outline"
+                        disabled={loading}
+                    >
+                        <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+                        <span>Segarkan Data</span>
+                    </button>
+                }
+            />
 
             {/* 4 Financial Health Overview Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '28px' }}>
-                {/* 1. Laba Bersih Toko (3102) */}
-                <div style={{ 
-                    backgroundColor: 'var(--bg-panel)', 
-                    padding: '18px 20px', 
-                    borderRadius: 'var(--radius-lg)', 
-                    border: '1px solid rgba(16, 185, 129, 0.3)',
-                    boxShadow: 'var(--shadow-sm)',
-                    position: 'relative',
-                    overflow: 'hidden'
-                }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px' }}>
-                        <div>
-                            <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--success)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                                Keuntungan Bersih Toko (3102)
-                            </span>
-                            <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--text-main)', marginTop: '4px' }}>
-                                {formatCurrency(availableProfit)}
-                            </div>
-                        </div>
-                        <div style={{ padding: '10px', borderRadius: '12px', backgroundColor: 'rgba(16, 185, 129, 0.15)', color: 'var(--success)' }}>
-                            <TrendingUp size={22} />
-                        </div>
+            <div className="kpi-grid" style={{ marginBottom: '1.25rem' }}>
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <span>Keuntungan Bersih Toko</span>
+                            <span className="dt-code">3102</span>
+                        </span>
+                        <TrendingUp size={16} style={{ color: 'var(--success)' }} />
                     </div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                        Akumulasi laba bersih penjualan yang berhak dialokasikan / ditarik.
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--success)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(availableProfit)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        Akumulasi laba bersih penjualan siap dialokasikan
                     </div>
                 </div>
 
-                {/* 2. Kas Fisik Laci Kasir (1101) */}
-                <div style={{ 
-                    backgroundColor: 'var(--bg-panel)', 
-                    padding: '18px 20px', 
-                    borderRadius: 'var(--radius-lg)', 
-                    border: '1px solid rgba(37, 99, 235, 0.25)',
-                    boxShadow: 'var(--shadow-sm)'
-                }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px' }}>
-                        <div>
-                            <span style={{ fontSize: '12px', fontWeight: '600', color: '#2563eb', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                                Uang Kas di Laci Kasir (1101)
-                            </span>
-                            <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--text-main)', marginTop: '4px' }}>
-                                {formatCurrency(cashBalance)}
-                            </div>
-                        </div>
-                        <div style={{ padding: '10px', borderRadius: '12px', backgroundColor: 'rgba(37, 99, 235, 0.12)', color: '#2563eb' }}>
-                            <Wallet size={22} />
-                        </div>
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <span>Kas Laci Kasir</span>
+                            <span className="dt-code">1101</span>
+                        </span>
+                        <Wallet size={16} style={{ color: 'var(--accent)' }} />
                     </div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                        Uang fisik di toko. Batas maksimal penarikan tunai & setor ke bank.
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(cashBalance)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        Batas maksimal penarikan tunai &amp; setor bank
                     </div>
                 </div>
 
-                {/* 3. Saldo Rekening Bank Toko */}
-                <div style={{ 
-                    backgroundColor: 'var(--bg-panel)', 
-                    padding: '18px 20px', 
-                    borderRadius: 'var(--radius-lg)', 
-                    border: '1px solid rgba(124, 58, 237, 0.25)',
-                    boxShadow: 'var(--shadow-sm)'
-                }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px' }}>
-                        <div>
-                            <span style={{ fontSize: '12px', fontWeight: '600', color: '#7c3aed', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                                Rekening Bank Toko
-                            </span>
-                            <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--text-main)', marginTop: '4px' }}>
-                                {formatCurrency(totalBankBalance)}
-                            </div>
-                        </div>
-                        <div style={{ padding: '10px', borderRadius: '12px', backgroundColor: 'rgba(124, 58, 237, 0.12)', color: '#7c3aed' }}>
-                            <Landmark size={22} />
-                        </div>
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Rekening Bank Toko</span>
+                        <Landmark size={16} style={{ color: 'var(--purple)' }} />
                     </div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                        Saldo non-tunai di rekening toko ({bankAccounts.length} rekening terdaftar).
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(totalBankBalance)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        Saldo non-tunai ({bankAccounts.length} rekening terdaftar)
                     </div>
                 </div>
 
-                {/* 4. Modal Pokok Toko (3101) */}
-                <div style={{ 
-                    backgroundColor: 'var(--bg-panel)', 
-                    padding: '18px 20px', 
-                    borderRadius: 'var(--radius-lg)', 
-                    border: '1px solid rgba(79, 70, 229, 0.25)',
-                    boxShadow: 'var(--shadow-sm)'
-                }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px' }}>
-                        <div>
-                            <span style={{ fontSize: '12px', fontWeight: '600', color: '#4f46e5', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                                Modal Pokok Pemilik (3101)
-                            </span>
-                            <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--text-main)', marginTop: '4px' }}>
-                                {formatCurrency(capitalBalance)}
-                            </div>
-                        </div>
-                        <div style={{ padding: '10px', borderRadius: '12px', backgroundColor: 'rgba(79, 70, 229, 0.12)', color: '#4f46e5' }}>
-                            <ShieldCheck size={22} />
-                        </div>
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <span>Modal Pokok</span>
+                            <span className="dt-code">3101</span>
+                        </span>
+                        <ShieldCheck size={16} style={{ color: 'var(--accent)' }} />
                     </div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                        Modal usaha tetap. <strong style={{ color: 'var(--success)' }}>Aman & tidak terpotong</strong> saat bagi laba.
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(capitalBalance)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        Modal usaha tetap. <strong style={{ color: 'var(--success)' }}>Aman</strong> saat bagi laba.
                     </div>
                 </div>
             </div>
 
             {/* Main Content: 2-Column Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(360px, 1.2fr) minmax(320px, 1fr)', gap: '24px', alignItems: 'start' }}>
-                
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '1.25rem', alignItems: 'start' }}>
                 {/* Left Panel: Form Alokasi */}
-                <div style={{ backgroundColor: 'var(--bg-panel)', borderRadius: 'var(--radius-lg)', padding: '24px', border: '1px solid var(--border)', boxShadow: 'var(--shadow-md)' }}>
-                    <h2 style={{ fontSize: '18px', fontWeight: '700', margin: '0 0 6px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <Sparkles size={20} color="var(--accent)" />
-                        Pilih Bentuk Alokasi Keuntungan
-                    </h2>
-                    <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: '0 0 20px 0' }}>
-                        Pilih salah satu dari opsi pembagian / alokasi keuntungan di bawah ini sesuai kebutuhan Anda:
-                    </p>
+                <div className="ui-card" style={{ padding: '20px' }}>
+                    <div style={{ marginBottom: '16px' }}>
+                        <h2 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <Sparkles size={16} style={{ color: 'var(--accent)' }} />
+                            <span>Pilih Bentuk Alokasi Keuntungan</span>
+                        </h2>
+                        <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>
+                            Pilih salah satu opsi pembagian atau alokasi keuntungan sesuai kebutuhan:
+                        </p>
+                    </div>
 
                     {/* 4 Action Cards */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', marginBottom: '22px' }}>
-                        
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px', marginBottom: '18px' }}>
                         {/* Aksi 1: Tarik Laba Tunai */}
-                        <div 
+                        <button
+                            type="button"
                             onClick={() => setActionType('tarik_tunai')}
-                            style={{ 
-                                padding: '14px 16px',
-                                borderRadius: 'var(--radius-md)',
+                            style={{
+                                textAlign: 'left',
+                                padding: '12px 14px',
+                                borderRadius: '10px',
                                 border: actionType === 'tarik_tunai' ? '2px solid var(--success)' : '1px solid var(--border)',
-                                backgroundColor: actionType === 'tarik_tunai' ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg-hover)',
+                                backgroundColor: actionType === 'tarik_tunai' ? 'var(--success-soft)' : 'var(--bg-subtle)',
                                 cursor: 'pointer',
-                                transition: 'all 0.2s',
-                                position: 'relative'
+                                transition: 'border-color 150ms ease, background-color 150ms ease',
+                                color: 'var(--text-main)'
                             }}
                         >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: 'rgba(16, 185, 129, 0.15)', color: 'var(--success)' }}>
-                                    <Wallet size={18} />
-                                </div>
-                                <span style={{ fontSize: '11px', fontWeight: '700', padding: '2px 8px', borderRadius: '12px', backgroundColor: 'rgba(16, 185, 129, 0.2)', color: 'var(--success)' }}>
-                                    Dividen Kasir
-                                </span>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '6px' }}>
+                                <Wallet size={16} style={{ color: 'var(--success)' }} />
+                                <StatusBadge variant="success" size="sm">Dividen Kasir</StatusBadge>
                             </div>
-                            <div style={{ fontWeight: '700', fontSize: '14px', marginBottom: '4px' }}>Ambil Tunai dari Kasir</div>
-                            <div style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '1.4' }}>
-                                Ambil uang fisik dari laci kasir untuk uang saku / keperluan pribadi Bos.
+                            <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '3px' }}>Ambil Tunai dari Kasir</div>
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                                Ambil uang fisik dari laci kasir untuk keperluan pribadi pemilik.
                             </div>
-                        </div>
+                        </button>
 
-                        {/* Aksi 2: Tabung Laba ke Bank Toko (Kasir -> Bank Toko) */}
-                        <div 
+                        {/* Aksi 2: Tabung Laba ke Bank Toko */}
+                        <button
+                            type="button"
                             onClick={() => setActionType('tabung_bank')}
-                            style={{ 
-                                padding: '14px 16px',
-                                borderRadius: 'var(--radius-md)',
-                                border: actionType === 'tabung_bank' ? '2px solid #0284c7' : '1px solid var(--border)',
-                                backgroundColor: actionType === 'tabung_bank' ? 'rgba(2, 132, 199, 0.08)' : 'var(--bg-hover)',
+                            style={{
+                                textAlign: 'left',
+                                padding: '12px 14px',
+                                borderRadius: '10px',
+                                border: actionType === 'tabung_bank' ? '2px solid var(--accent)' : '1px solid var(--border)',
+                                backgroundColor: actionType === 'tabung_bank' ? 'var(--accent-soft)' : 'var(--bg-subtle)',
                                 cursor: 'pointer',
-                                transition: 'all 0.2s',
-                                position: 'relative'
+                                transition: 'border-color 150ms ease, background-color 150ms ease',
+                                color: 'var(--text-main)'
                             }}
                         >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: 'rgba(2, 132, 199, 0.15)', color: '#0284c7' }}>
-                                    <Landmark size={18} />
-                                </div>
-                                <span style={{ fontSize: '11px', fontWeight: '700', padding: '2px 8px', borderRadius: '12px', backgroundColor: 'rgba(2, 132, 199, 0.2)', color: '#0284c7' }}>
-                                    Kasir ➔ Bank
-                                </span>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '6px' }}>
+                                <Landmark size={16} style={{ color: 'var(--accent)' }} />
+                                <StatusBadge variant="info" size="sm">Kasir ke Bank</StatusBadge>
                             </div>
-                            <div style={{ fontWeight: '700', fontSize: '14px', marginBottom: '4px' }}>Tabung Laba ke Bank</div>
-                            <div style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '1.4' }}>
-                                Pindahkan uang laba dari laci kasir masuk ke rekening bank toko (BRI, BCA, dll).
+                            <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '3px' }}>Tabung Laba ke Bank</div>
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                                Pindahkan uang laba dari laci kasir ke rekening bank toko.
                             </div>
-                        </div>
+                        </button>
 
                         {/* Aksi 3: Cairkan Uang Bank Toko */}
-                        <div 
+                        <button
+                            type="button"
                             onClick={() => setActionType('tarik_bank')}
-                            style={{ 
-                                padding: '14px 16px',
-                                borderRadius: 'var(--radius-md)',
-                                border: actionType === 'tarik_bank' ? '2px solid #f59e0b' : '1px solid var(--border)',
-                                backgroundColor: actionType === 'tarik_bank' ? 'rgba(245, 158, 11, 0.08)' : 'var(--bg-hover)',
+                            style={{
+                                textAlign: 'left',
+                                padding: '12px 14px',
+                                borderRadius: '10px',
+                                border: actionType === 'tarik_bank' ? '2px solid var(--warning)' : '1px solid var(--border)',
+                                backgroundColor: actionType === 'tarik_bank' ? 'var(--warning-soft)' : 'var(--bg-subtle)',
                                 cursor: 'pointer',
-                                transition: 'all 0.2s',
-                                position: 'relative'
+                                transition: 'border-color 150ms ease, background-color 150ms ease',
+                                color: 'var(--text-main)'
                             }}
                         >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}>
-                                    <ArrowUpRight size={18} />
-                                </div>
-                                <span style={{ fontSize: '11px', fontWeight: '700', padding: '2px 8px', borderRadius: '12px', backgroundColor: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' }}>
-                                    Bank ➔ Dompet Bos
-                                </span>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '6px' }}>
+                                <ArrowUpRight size={16} style={{ color: 'var(--warning)' }} />
+                                <StatusBadge variant="warning" size="sm">Cairkan Bank</StatusBadge>
                             </div>
-                            <div style={{ fontWeight: '700', fontSize: '14px', marginBottom: '4px' }}>Cairkan Uang Bank Toko</div>
-                            <div style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '1.4' }}>
-                                Tarik uang dari rekening bank toko keluar ke rekening pribadi Bos (memotong saldo bank & modal).
+                            <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '3px' }}>Cairkan Uang Bank Toko</div>
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                                Tarik dana dari rekening bank toko ke rekening pribadi pemilik.
                             </div>
-                        </div>
+                        </button>
 
                         {/* Aksi 4: Reinvestasi Jadi Modal Usaha */}
-                        <div 
+                        <button
+                            type="button"
                             onClick={() => setActionType('reinvestasi')}
-                            style={{ 
-                                padding: '14px 16px',
-                                borderRadius: 'var(--radius-md)',
-                                border: actionType === 'reinvestasi' ? '2px solid #7c3aed' : '1px solid var(--border)',
-                                backgroundColor: actionType === 'reinvestasi' ? 'rgba(124, 58, 237, 0.08)' : 'var(--bg-hover)',
+                            style={{
+                                textAlign: 'left',
+                                padding: '12px 14px',
+                                borderRadius: '10px',
+                                border: actionType === 'reinvestasi' ? '2px solid var(--purple)' : '1px solid var(--border)',
+                                backgroundColor: actionType === 'reinvestasi' ? 'var(--purple-soft)' : 'var(--bg-subtle)',
                                 cursor: 'pointer',
-                                transition: 'all 0.2s',
-                                position: 'relative'
+                                transition: 'border-color 150ms ease, background-color 150ms ease',
+                                color: 'var(--text-main)'
                             }}
                         >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                <div style={{ padding: '8px', borderRadius: '8px', backgroundColor: 'rgba(124, 58, 237, 0.15)', color: '#7c3aed' }}>
-                                    <RefreshCw size={18} />
-                                </div>
-                                <span style={{ fontSize: '11px', fontWeight: '700', padding: '2px 8px', borderRadius: '12px', backgroundColor: 'rgba(124, 58, 237, 0.2)', color: '#7c3aed' }}>
-                                    Perbesar Modal
-                                </span>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '6px' }}>
+                                <RefreshCw size={16} style={{ color: 'var(--purple)' }} />
+                                <StatusBadge variant="purple" size="sm">Perbesar Modal</StatusBadge>
                             </div>
-                            <div style={{ fontWeight: '700', fontSize: '14px', marginBottom: '4px' }}>Putar Jadi Modal Usaha</div>
-                            <div style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '1.4' }}>
-                                Biarkan keuntungan mengendap untuk memperkuat modal usaha resmi toko.
+                            <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '3px' }}>Putar Jadi Modal Usaha</div>
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                                Biarkan keuntungan mengendap untuk memperkuat modal usaha toko.
                             </div>
-                        </div>
-
+                        </button>
                     </div>
 
                     {/* Form Controls */}
-                    <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-                        
+                    <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                         {/* If Bank Involved: Show Bank Selector */}
                         {['tarik_bank', 'tabung_bank'].includes(actionType) && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                <label style={{ fontSize: '13px', fontWeight: '600' }}>
-                                    {actionType === 'tabung_bank' 
-                                        ? 'Pilih Rekening Bank Toko Tujuan Tabungan:' 
-                                        : 'Rekening Bank Toko Sumber Dana:'}
+                                <label style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                                    {actionType === 'tabung_bank'
+                                        ? 'Pilih Rekening Bank Toko Tujuan Tabungan'
+                                        : 'Rekening Bank Toko Sumber Dana'}
                                 </label>
                                 {bankAccounts.length > 0 ? (
                                     <CustomSelect
@@ -498,8 +458,21 @@ const ProfitAllocation = () => {
                                         required
                                     />
                                 ) : (
-                                    <div style={{ padding: '12px', background: 'rgba(239, 68, 68, 0.1)', color: 'var(--danger)', borderRadius: 'var(--radius-md)', fontSize: '13px' }}>
-                                        ⚠️ Belum ada rekening bank yang terdaftar di sistem. Daftarkan di menu Akun & Kas terlebih dahulu.
+                                    <div
+                                        style={{
+                                            padding: '10px 12px',
+                                            backgroundColor: 'var(--danger-bg)',
+                                            border: '1px solid var(--danger-border)',
+                                            color: 'var(--danger)',
+                                            borderRadius: '8px',
+                                            fontSize: '12.5px',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '8px'
+                                        }}
+                                    >
+                                        <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+                                        <span>Belum ada rekening bank yang terdaftar di sistem. Daftarkan di menu Daftar Kas &amp; Akun terlebih dahulu.</span>
                                     </div>
                                 )}
                             </div>
@@ -507,41 +480,40 @@ const ProfitAllocation = () => {
 
                         {/* Nominal Input with Quick Fill Chips */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <label style={{ fontSize: '13px', fontWeight: '600' }}>Nominal Alokasi (Rp):</label>
-                                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                <label style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-secondary)' }}>Nominal Alokasi (Rp)</label>
+                                <span className="tabular-nums" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                                     Maksimal: <strong style={{ color: maxAllowed > 0 ? 'var(--text-main)' : 'var(--danger)' }}>{formatCurrency(maxAllowed)}</strong>
                                 </span>
                             </div>
-                            
-                            <CurrencyInput 
+
+                            <CurrencyInput
                                 value={amount}
                                 onChange={(val) => setAmount(val)}
                                 placeholder="Contoh: 500.000"
                                 required
                             />
 
-                            {/* Quick fill chips */}
                             {maxAllowed > 0 && (
-                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
+                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
                                     <button
                                         type="button"
                                         onClick={() => handleQuickFill(25)}
-                                        style={{ padding: '4px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg-hover)', color: 'var(--text-main)', cursor: 'pointer' }}
+                                        className="dt-action-btn tabular-nums"
                                     >
                                         25% ({formatCurrency(maxAllowed * 0.25)})
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => handleQuickFill(50)}
-                                        style={{ padding: '4px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg-hover)', color: 'var(--text-main)', cursor: 'pointer' }}
+                                        className="dt-action-btn tabular-nums"
                                     >
                                         50% ({formatCurrency(maxAllowed * 0.5)})
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => handleQuickFill(100)}
-                                        style={{ padding: '4px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--border)', background: 'rgba(16, 185, 129, 0.1)', color: 'var(--success)', cursor: 'pointer', fontWeight: '600' }}
+                                        className="dt-action-btn primary"
                                     >
                                         Maksimal (100%)
                                     </button>
@@ -551,76 +523,75 @@ const ProfitAllocation = () => {
 
                         {/* Catatan / Keterangan */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            <label style={{ fontSize: '13px', fontWeight: '600' }}>Catatan / Keterangan (Opsional):</label>
+                            <label style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-secondary)' }}>Catatan / Keterangan (Opsional)</label>
                             <input
                                 type="text"
                                 className="premium-input"
                                 value={description}
                                 onChange={(e) => setDescription(e.target.value)}
                                 placeholder={
-                                    actionType === 'tarik_tunai' ? 'Contoh: Uang saku bos bulan ini' :
+                                    actionType === 'tarik_tunai' ? 'Contoh: Uang saku pemilik bulan ini' :
                                     actionType === 'tabung_bank' ? `Contoh: Setor tabungan laba kasir ke ${activeBank?.name || 'Bank'}` :
                                     actionType === 'tarik_bank' ? `Contoh: Cairkan uang dari ${activeBank?.name || 'Bank'} ke rekening pribadi` :
                                     'Contoh: Putar untung untuk modal beli etalase'
                                 }
-                                style={{
-                                    padding: '10px 14px',
-                                    borderRadius: 'var(--radius-md)',
-                                    border: '1px solid var(--border)',
-                                    backgroundColor: 'var(--bg-input)',
-                                    width: '100%'
-                                }}
                             />
                         </div>
 
                         {/* Live Impact Simulation Card */}
-                        <div style={{ 
-                            padding: '16px', 
-                            borderRadius: 'var(--radius-md)', 
-                            backgroundColor: validationError ? 'rgba(239, 68, 68, 0.08)' : 'var(--bg-hover)', 
-                            border: validationError ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid var(--border)',
-                            transition: 'all 0.2s'
-                        }}>
+                        <div
+                            style={{
+                                padding: '14px',
+                                borderRadius: '10px',
+                                backgroundColor: validationError ? 'var(--danger-bg)' : 'var(--bg-subtle)',
+                                border: validationError ? '1px solid var(--danger-border)' : '1px solid var(--border)'
+                            }}
+                        >
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
                                 {validationError ? (
-                                    <AlertTriangle size={18} color="var(--danger)" />
+                                    <AlertTriangle size={16} style={{ color: 'var(--danger)' }} />
                                 ) : (
-                                    <CheckCircle2 size={18} color="var(--success)" />
+                                    <CheckCircle2 size={16} style={{ color: 'var(--success)' }} />
                                 )}
-                                <span style={{ fontWeight: '700', fontSize: '13px', color: validationError ? 'var(--danger)' : 'var(--text-main)' }}>
+                                <span style={{ fontWeight: 700, fontSize: '12.5px', color: validationError ? 'var(--danger)' : 'var(--text-main)' }}>
                                     {validationError ? 'Peringatan Validasi' : 'Simulasi Efek Setelah Transaksi'}
                                 </span>
                             </div>
 
                             {validationError ? (
-                                <div style={{ fontSize: '13px', color: 'var(--danger)', lineHeight: '1.4' }}>
+                                <div style={{ fontSize: '12.5px', color: 'var(--danger)', lineHeight: 1.45 }}>
                                     {validationError}
                                 </div>
                             ) : (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-                                    
+                                <div className="tabular-nums" style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
                                     {actionType === 'tarik_tunai' && (
                                         <>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>💵 Kas Laci Kasir:</span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <Wallet size={13} /> Kas Laci Kasir:
+                                                </span>
                                                 <span>
                                                     {formatCurrency(cashBalance)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
-                                                    <strong style={{ color: '#2563eb' }}>{formatCurrency(Math.max(0, cashBalance - amountNum))}</strong>
+                                                    <strong style={{ color: 'var(--accent)' }}>{formatCurrency(Math.max(0, cashBalance - amountNum))}</strong>
                                                     {amountNum > 0 && <span style={{ color: 'var(--danger)', marginLeft: '4px' }}>(-{formatCurrency(amountNum)})</span>}
                                                 </span>
                                             </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>📈 Laba Ditahan Toko:</span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <TrendingUp size={13} /> Laba Ditahan Toko:
+                                                </span>
                                                 <span>
                                                     {formatCurrency(availableProfit)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
                                                     <strong style={{ color: 'var(--success)' }}>{formatCurrency(Math.max(0, availableProfit - amountNum))}</strong>
                                                     {amountNum > 0 && <span style={{ color: 'var(--danger)', marginLeft: '4px' }}>(-{formatCurrency(amountNum)})</span>}
                                                 </span>
                                             </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed var(--border)', paddingTop: '6px', marginTop: '2px' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>🛡️ Modal Pokok Pemilik:</span>
-                                                <span style={{ color: 'var(--success)', fontWeight: '600' }}>
-                                                    {formatCurrency(capitalBalance)} (✅ Aman, Tidak Berkurang)
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', borderTop: '1px dashed var(--border)', paddingTop: '6px', marginTop: '2px' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <ShieldCheck size={13} /> Modal Pokok Pemilik:
+                                                </span>
+                                                <span style={{ color: 'var(--success)', fontWeight: 600 }}>
+                                                    {formatCurrency(capitalBalance)} (Aman, Tidak Berkurang)
                                                 </span>
                                             </div>
                                         </>
@@ -628,35 +599,43 @@ const ProfitAllocation = () => {
 
                                     {actionType === 'tabung_bank' && (
                                         <>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>💵 Kas Laci Kasir:</span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <Wallet size={13} /> Kas Laci Kasir:
+                                                </span>
                                                 <span>
                                                     {formatCurrency(cashBalance)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
-                                                    <strong style={{ color: '#2563eb' }}>{formatCurrency(Math.max(0, cashBalance - amountNum))}</strong>
+                                                    <strong style={{ color: 'var(--accent)' }}>{formatCurrency(Math.max(0, cashBalance - amountNum))}</strong>
                                                     {amountNum > 0 && <span style={{ color: 'var(--danger)', marginLeft: '4px' }}>(-{formatCurrency(amountNum)})</span>}
                                                 </span>
                                             </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>🏦 {activeBank?.name || 'Rekening Bank Toko'} (Saldo Masuk):</span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <Landmark size={13} /> {activeBank?.name || 'Rekening Bank Toko'} (Saldo Masuk):
+                                                </span>
                                                 <span>
                                                     {formatCurrency(activeBank?.balance || 0)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
-                                                    <strong style={{ color: '#0284c7' }}>{formatCurrency((activeBank?.balance || 0) + amountNum)}</strong>
+                                                    <strong style={{ color: 'var(--accent)' }}>{formatCurrency((activeBank?.balance || 0) + amountNum)}</strong>
                                                     {amountNum > 0 && <span style={{ color: 'var(--success)', marginLeft: '4px' }}>(+{formatCurrency(amountNum)})</span>}
                                                 </span>
                                             </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>📈 Laba Ditahan Toko:</span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <TrendingUp size={13} /> Laba Ditahan Toko:
+                                                </span>
                                                 <span>
                                                     {formatCurrency(availableProfit)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
                                                     <strong style={{ color: 'var(--success)' }}>{formatCurrency(Math.max(0, availableProfit - amountNum))}</strong>
                                                     {amountNum > 0 && <span style={{ color: 'var(--danger)', marginLeft: '4px' }}>(-{formatCurrency(amountNum)})</span>}
                                                 </span>
                                             </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed var(--border)', paddingTop: '6px', marginTop: '2px' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>🛡️ Modal Pokok Pemilik:</span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', borderTop: '1px dashed var(--border)', paddingTop: '6px', marginTop: '2px' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <ShieldCheck size={13} /> Modal Pokok Pemilik:
+                                                </span>
                                                 <span>
                                                     {formatCurrency(capitalBalance)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
-                                                    <strong style={{ color: '#4f46e5' }}>{formatCurrency(capitalBalance + amountNum)}</strong>
+                                                    <strong style={{ color: 'var(--purple)' }}>{formatCurrency(capitalBalance + amountNum)}</strong>
                                                     {amountNum > 0 && <span style={{ color: 'var(--success)', marginLeft: '4px' }}>(+{formatCurrency(amountNum)})</span>}
                                                 </span>
                                             </div>
@@ -665,25 +644,31 @@ const ProfitAllocation = () => {
 
                                     {actionType === 'reinvestasi' && (
                                         <>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>📈 Laba Ditahan Toko:</span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <TrendingUp size={13} /> Laba Ditahan Toko:
+                                                </span>
                                                 <span>
                                                     {formatCurrency(availableProfit)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
                                                     <strong style={{ color: 'var(--success)' }}>{formatCurrency(Math.max(0, availableProfit - amountNum))}</strong>
                                                     {amountNum > 0 && <span style={{ color: 'var(--danger)', marginLeft: '4px' }}>(-{formatCurrency(amountNum)})</span>}
                                                 </span>
                                             </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>🛡️ Modal Pokok Pemilik:</span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <ShieldCheck size={13} /> Modal Pokok Pemilik:
+                                                </span>
                                                 <span>
                                                     {formatCurrency(capitalBalance)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
-                                                    <strong style={{ color: '#4f46e5' }}>{formatCurrency(capitalBalance + amountNum)}</strong>
+                                                    <strong style={{ color: 'var(--purple)' }}>{formatCurrency(capitalBalance + amountNum)}</strong>
                                                     {amountNum > 0 && <span style={{ color: 'var(--success)', marginLeft: '4px' }}>(+{formatCurrency(amountNum)})</span>}
                                                 </span>
                                             </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed var(--border)', paddingTop: '6px', marginTop: '2px' }}>
-                                                <span style={{ color: 'var(--text-muted)' }}>💵 Kas Laci / Bank:</span>
-                                                <span style={{ color: 'var(--text-main)', fontWeight: '600' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', borderTop: '1px dashed var(--border)', paddingTop: '6px', marginTop: '2px' }}>
+                                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                    <Wallet size={13} /> Kas Laci / Bank:
+                                                </span>
+                                                <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>
                                                     Uang tetap ada di toko untuk operasional belanja stok.
                                                 </span>
                                             </div>
@@ -695,16 +680,20 @@ const ProfitAllocation = () => {
                                         const fromCapital = amountNum - fromProfit;
                                         return (
                                             <>
-                                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                    <span style={{ color: 'var(--text-muted)' }}>🏦 {activeBank?.name || 'Bank Toko'} (Saldo Berkurang):</span>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                                    <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                        <Landmark size={13} /> {activeBank?.name || 'Bank Toko'} (Saldo Berkurang):
+                                                    </span>
                                                     <span>
                                                         {formatCurrency(activeBank?.balance || 0)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
-                                                        <strong style={{ color: '#f59e0b' }}>{formatCurrency(Math.max(0, (activeBank?.balance || 0) - amountNum))}</strong>
+                                                        <strong style={{ color: 'var(--warning)' }}>{formatCurrency(Math.max(0, (activeBank?.balance || 0) - amountNum))}</strong>
                                                         {amountNum > 0 && <span style={{ color: 'var(--danger)', marginLeft: '4px' }}>(-{formatCurrency(amountNum)})</span>}
                                                     </span>
                                                 </div>
-                                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                    <span style={{ color: 'var(--text-muted)' }}>📈 Laba Ditahan Toko:</span>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                                    <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                        <TrendingUp size={13} /> Laba Ditahan Toko:
+                                                    </span>
                                                     <span>
                                                         {availableProfit > 0 ? (
                                                             <>
@@ -719,18 +708,20 @@ const ProfitAllocation = () => {
                                                         )}
                                                     </span>
                                                 </div>
-                                                <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed var(--border)', paddingTop: '6px', marginTop: '2px' }}>
-                                                    <span style={{ color: 'var(--text-muted)' }}>🛡️ Modal Pokok Pemilik:</span>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', borderTop: '1px dashed var(--border)', paddingTop: '6px', marginTop: '2px' }}>
+                                                    <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                        <ShieldCheck size={13} /> Modal Pokok Pemilik:
+                                                    </span>
                                                     <span>
                                                         {fromCapital > 0 ? (
                                                             <>
                                                                 {formatCurrency(capitalBalance)} <ArrowRight size={12} style={{ display: 'inline', margin: '0 4px' }} />
-                                                                <strong style={{ color: '#4f46e5' }}>{formatCurrency(Math.max(0, capitalBalance - fromCapital))}</strong>
+                                                                <strong style={{ color: 'var(--purple)' }}>{formatCurrency(Math.max(0, capitalBalance - fromCapital))}</strong>
                                                                 <span style={{ color: 'var(--danger)', marginLeft: '4px' }}>(-{formatCurrency(fromCapital)} penarikan modal)</span>
                                                             </>
                                                         ) : (
-                                                            <span style={{ color: 'var(--success)', fontWeight: '600' }}>
-                                                                {formatCurrency(capitalBalance)} (✅ Aman, dipotong dari laba)
+                                                            <span style={{ color: 'var(--success)', fontWeight: 600 }}>
+                                                                {formatCurrency(capitalBalance)} (Aman, dipotong dari laba)
                                                             </span>
                                                         )}
                                                     </span>
@@ -738,7 +729,6 @@ const ProfitAllocation = () => {
                                             </>
                                         );
                                     })()}
-
                                 </div>
                             )}
                         </div>
@@ -747,151 +737,120 @@ const ProfitAllocation = () => {
                         <button
                             type="submit"
                             disabled={submitting || !!validationError || amountNum <= 0}
-                            style={{
-                                padding: '14px',
-                                borderRadius: 'var(--radius-md)',
-                                border: 'none',
-                                backgroundColor: (submitting || !!validationError || amountNum <= 0) ? 'var(--border)' : 'var(--accent)',
-                                color: 'white',
-                                fontWeight: '700',
-                                fontSize: '15px',
-                                cursor: (submitting || !!validationError || amountNum <= 0) ? 'not-allowed' : 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '10px',
-                                transition: 'all 0.2s',
-                                boxShadow: (submitting || !!validationError || amountNum <= 0) ? 'none' : 'var(--shadow-md)'
-                            }}
+                            className="btn-primary"
+                            style={{ minHeight: '42px', width: '100%' }}
                         >
                             {submitting ? (
                                 <>
-                                    <RefreshCw size={18} className="animate-spin" />
-                                    Memproses Transaksi...
+                                    <RefreshCw size={16} className="animate-spin" />
+                                    <span>Memproses Transaksi...</span>
                                 </>
                             ) : (
                                 <>
-                                    <CheckCircle2 size={18} />
-                                    {actionType === 'tarik_tunai' ? 'Konfirmasi Tarik Tunai Kasir' : 
-                                     actionType === 'tabung_bank' ? `Konfirmasi Setor Laba ke ${activeBank?.name || 'Bank'}` : 
-                                     actionType === 'tarik_bank' ? `Konfirmasi Cairkan dari ${activeBank?.name || 'Bank'}` : 
-                                     'Konfirmasi Putar Jadi Modal Usaha'}
+                                    <CheckCircle2 size={16} />
+                                    <span>
+                                        {actionType === 'tarik_tunai' ? 'Konfirmasi Tarik Tunai Kasir' :
+                                         actionType === 'tabung_bank' ? `Konfirmasi Setor Laba ke ${activeBank?.name || 'Bank'}` :
+                                         actionType === 'tarik_bank' ? `Konfirmasi Cairkan dari ${activeBank?.name || 'Bank'}` :
+                                         'Konfirmasi Putar Jadi Modal Usaha'}
+                                    </span>
                                 </>
                             )}
                         </button>
-
                     </form>
                 </div>
 
-                {/* Right Panel: Riwayat Alokasi & Penarikan */}
-                <div style={{ backgroundColor: 'var(--bg-panel)', borderRadius: 'var(--radius-lg)', padding: '24px', border: '1px solid var(--border)', boxShadow: 'var(--shadow-md)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid var(--border)', paddingBottom: '12px' }}>
-                        <div>
-                            <h2 style={{ fontSize: '18px', fontWeight: '700', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <History size={20} color="var(--accent)" />
-                                Riwayat Alokasi Keuntungan
-                            </h2>
-                            <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>
-                                Catatan penarikan dividen, setoran tabungan bank, dan reinvestasi modal.
-                            </p>
+                {/* Right Panel: Riwayat Alokasi Keuntungan (DataTable Card) */}
+                <div className="dt-card">
+                    <div className="dt-toolbar">
+                        <div className="dt-toolbar-left">
+                            <History size={16} style={{ color: 'var(--accent)' }} />
+                            <h2 className="section-title">Riwayat Alokasi Keuntungan</h2>
+                            <StatusBadge variant="neutral" size="sm">
+                                {filteredHistory.length} Transaksi
+                            </StatusBadge>
                         </div>
-                        <span style={{ fontSize: '12px', fontWeight: '600', padding: '4px 10px', borderRadius: '12px', backgroundColor: 'var(--bg-hover)', color: 'var(--text-muted)' }}>
-                            {historyList.length} Transaksi
-                        </span>
+
+                        <div className="dt-toolbar-right" style={{ flex: '1 1 200px', justifyContent: 'flex-end' }}>
+                            <div className="dt-search" style={{ minWidth: '180px', maxWidth: '240px' }}>
+                                <span className="dt-search-icon"><Search size={14} /></span>
+                                <input
+                                    type="text"
+                                    placeholder="Cari riwayat alokasi..."
+                                    value={historySearch}
+                                    onChange={(e) => {
+                                        setHistorySearch(e.target.value);
+                                        setCurrentPage(1);
+                                    }}
+                                />
+                            </div>
+                        </div>
                     </div>
 
-                    <div style={{ maxHeight: '560px', overflowY: 'auto' }}>
-                        {historyList.length > 0 ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                {historyList.map((item) => {
-                                    // Badge styling based on type
-                                    let badgeColor = 'var(--success)';
-                                    let badgeBg = 'rgba(16, 185, 129, 0.12)';
-                                    let typeIcon = <Wallet size={16} />;
-
-                                    if (item.type === 'Tabung ke Bank') {
-                                        badgeColor = '#2563eb';
-                                        badgeBg = 'rgba(37, 99, 235, 0.12)';
-                                        typeIcon = <Landmark size={16} />;
-                                    } else if (item.type === 'Reinvestasi Modal') {
-                                        badgeColor = '#7c3aed';
-                                        badgeBg = 'rgba(124, 58, 237, 0.12)';
-                                        typeIcon = <RefreshCw size={16} />;
-                                    } else if (item.type === 'Ambil via Bank' || item.type === 'Cairkan dari Bank') {
-                                        badgeColor = '#f59e0b';
-                                        badgeBg = 'rgba(245, 158, 11, 0.12)';
-                                        typeIcon = <ArrowUpRight size={16} />;
-                                    }
-
-                                    return (
-                                        <div 
-                                            key={item.id}
-                                            style={{ 
-                                                padding: '14px 16px', 
-                                                borderRadius: 'var(--radius-md)', 
-                                                border: '1px solid var(--border)', 
-                                                backgroundColor: 'var(--bg-hover)',
-                                                display: 'flex',
-                                                flexDirection: 'column',
-                                                gap: '8px'
-                                            }}
-                                        >
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                <span style={{ 
-                                                    display: 'inline-flex', 
-                                                    alignItems: 'center', 
-                                                    gap: '6px', 
-                                                    padding: '3px 10px', 
-                                                    borderRadius: '12px', 
-                                                    backgroundColor: badgeBg, 
-                                                    color: badgeColor, 
-                                                    fontSize: '12px', 
-                                                    fontWeight: '700' 
-                                                }}>
-                                                    {typeIcon}
-                                                    {item.type}
-                                                </span>
-                                                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                                                    {formatDate(item.date)}
-                                                </span>
-                                            </div>
-
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                <div style={{ fontSize: '13px', color: 'var(--text-main)' }}>
-                                                    {item.description}
+                    <div className="dt-table-wrap">
+                        <table className="dt-table">
+                            <thead>
+                                <tr>
+                                    <th style={{ width: '140px' }}>Tanggal</th>
+                                    <th style={{ width: '155px' }}>Jenis Alokasi</th>
+                                    <th>Keterangan</th>
+                                    <th className="dt-num" style={{ width: '130px' }}>Nominal</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {loading ? (
+                                    <TableSkeleton rows={5} cols={4} />
+                                ) : paginatedHistory.length > 0 ? (
+                                    paginatedHistory.map((item) => (
+                                        <tr key={item.id}>
+                                            <td style={{ fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                                {formatDate(item.date)}
+                                            </td>
+                                            <td>
+                                                {renderHistoryBadge(item.type)}
+                                            </td>
+                                            <td>
+                                                <div className="dt-cell-title" style={{ fontWeight: 500 }}>
+                                                    {item.description || '-'}
                                                 </div>
-                                                <div style={{ fontSize: '15px', fontWeight: '800', color: badgeColor }}>
-                                                    {formatCurrency(item.amount)}
-                                                </div>
-                                            </div>
-
-                                            {item.account_name && (
-                                                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                                                    Saluran: <strong>{item.account_name}</strong>
-                                                </div>
-                                            )}
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        ) : (
-                            <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
-                                <div style={{ display: 'inline-flex', padding: '16px', borderRadius: '50%', backgroundColor: 'var(--bg-hover)', marginBottom: '12px' }}>
-                                    <Banknote size={32} color="var(--text-muted)" />
-                                </div>
-                                <div style={{ fontWeight: '600', fontSize: '15px', marginBottom: '6px', color: 'var(--text-main)' }}>
-                                    Belum Ada Riwayat Alokasi
-                                </div>
-                                <p style={{ fontSize: '13px', maxWidth: '280px', margin: '0 auto', lineHeight: '1.4' }}>
-                                    Saat Anda melakukan penarikan keuntungan tunai, setoran bank, atau reinvestasi modal, catatannya akan otomatis muncul di sini.
-                                </p>
-                            </div>
-                        )}
+                                                {item.account_name && (
+                                                    <div className="dt-cell-sub">
+                                                        Saluran: {item.account_name}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="dt-num">
+                                                {formatCurrency(item.amount)}
+                                            </td>
+                                        </tr>
+                                    ))
+                                ) : (
+                                    <EmptyState
+                                        icon={Banknote}
+                                        colSpan={4}
+                                        title="Belum ada riwayat alokasi"
+                                        description={
+                                            historySearch
+                                                ? 'Tidak ada riwayat yang cocok dengan kata kunci pencarian.'
+                                                : 'Saat Anda melakukan penarikan keuntungan tunai, setoran bank, atau reinvestasi modal, catatannya akan muncul di sini.'
+                                        }
+                                    />
+                                )}
+                            </tbody>
+                        </table>
                     </div>
+
+                    <Pagination
+                        position="bottom"
+                        currentPage={currentPage}
+                        totalItems={filteredHistory.length}
+                        itemsPerPage={itemsPerPage}
+                        onPageChange={setCurrentPage}
+                        onItemsPerPageChange={setItemsPerPage}
+                        label="transaksi"
+                    />
                 </div>
-
             </div>
-
         </div>
     );
 };

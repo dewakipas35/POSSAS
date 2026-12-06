@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { 
     Landmark, Receipt, Plus, Search, CheckCircle, 
-    AlertCircle, FileText, X, Loader2, Info, ShieldCheck, 
-    Wallet, ArrowRight
+    AlertCircle, AlertTriangle, FileText, X, Loader2, Info, ShieldCheck, 
+    Wallet, ArrowRight, RotateCcw
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
@@ -150,10 +151,6 @@ const TaxPayments = () => {
         currentPage * itemsPerPage
     );
 
-    useEffect(() => {
-        setCurrentPage(1);
-    }, [searchQuery]);
-
     const selectedAccount = cashAccounts.find(a => String(a.id) === String(formData.account_id));
     const selectedAccountBalance = selectedAccount ? Number(selectedAccount.balance) || 0 : 0;
     const inputAmountNum = Number(formData.amount) || 0;
@@ -161,165 +158,73 @@ const TaxPayments = () => {
     const isOverTax = inputAmountNum > unpaidBalance;
 
     return (
-        <div className="animate-fade-in" style={{ paddingBottom: '3rem', color: 'var(--text-main)' }}>
-            {/* Header Halaman (Hanya 1 Tombol Utama di Sini) */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', marginBottom: '24px' }}>
-                <div>
-                    <h1 style={{ fontSize: '24px', fontWeight: 'bold', margin: '0 0 6px 0', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <Landmark size={28} color="var(--accent)" />
-                        Setor Pajak (PPN)
-                    </h1>
-                    <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: '14px' }}>
-                        Kelola dan catat penyetoran titipan pajak PPN ke kas negara (Akun 2102).
-                    </p>
-                </div>
-
-                {/* Tombol Aksi Tunggal yang Pintar */}
-                <button
-                    onClick={handleOpenModal}
-                    className="btn-primary"
-                    style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        padding: '10px 20px',
-                        borderRadius: '12px',
-                        fontWeight: '700',
-                        fontSize: '13.5px',
-                        backgroundColor: unpaidBalance > 0 ? '#10b981' : 'var(--bg-panel)',
-                        border: unpaidBalance > 0 ? 'none' : '1px solid var(--border)',
-                        color: unpaidBalance > 0 ? '#ffffff' : 'var(--text-main)',
-                        cursor: 'pointer',
-                        boxShadow: unpaidBalance > 0 ? '0 4px 14px -2px rgba(16, 185, 129, 0.45)' : 'var(--shadow-sm)',
-                        transition: 'all 0.2s ease'
-                    }}
-                >
-                    {unpaidBalance > 0 ? (
-                        <>
-                            <Plus size={18} />
-                            <span>Setor Pajak Sekarang ({formatCurrency(unpaidBalance)})</span>
-                        </>
-                    ) : (
-                        <>
-                            <ShieldCheck size={18} color="#10b981" />
-                            <span>Status PPN Lunas (Rp 0)</span>
-                        </>
-                    )}
-                </button>
-            </div>
+        <div className="animate-fade-in" style={{ paddingBottom: '2rem', color: 'var(--text-main)' }}>
+            {/* Header Halaman */}
+            <PageHeader
+                title="Setor Pajak (PPN)"
+                description="Kelola dan catat penyetoran titipan pajak PPN ke kas negara (Akun 2102)."
+                actions={
+                    <button
+                        type="button"
+                        onClick={handleOpenModal}
+                        className={unpaidBalance > 0 ? 'btn-primary' : 'btn-outline'}
+                        style={unpaidBalance > 0 ? { backgroundColor: 'var(--success)', borderColor: 'var(--success)' } : undefined}
+                    >
+                        {unpaidBalance > 0 ? (
+                            <>
+                                <Plus size={15} />
+                                <span>Setor Pajak Sekarang ({formatCurrency(unpaidBalance)})</span>
+                            </>
+                        ) : (
+                            <>
+                                <ShieldCheck size={15} style={{ color: 'var(--success)' }} />
+                                <span>Status PPN Lunas (Rp 0)</span>
+                            </>
+                        )}
+                    </button>
+                }
+            />
 
             {/* Hero Summary Cards (3 Kartu Ringkasan) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px', marginBottom: '20px' }}>
-                {/* Card 1: Kewajiban Saat Ini (Belum Disetor) - Adaptif jika Rp 0 */}
-                <div className="glass" style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    borderRadius: 'var(--radius-lg)',
-                    padding: '20px',
-                    border: unpaidBalance > 0 ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid rgba(16, 185, 129, 0.3)',
-                    boxShadow: 'var(--shadow-md)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '16px',
-                    position: 'relative',
-                    overflow: 'hidden'
-                }}>
-                    <div style={{
-                        width: '52px',
-                        height: '52px',
-                        borderRadius: '14px',
-                        backgroundColor: unpaidBalance > 0 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)',
-                        color: unpaidBalance > 0 ? 'var(--danger)' : '#10b981',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                    }}>
-                        {unpaidBalance > 0 ? <AlertCircle size={28} /> : <ShieldCheck size={28} />}
+            <div className="kpi-grid" style={{ marginBottom: '1rem' }}>
+                <div className="kpi-card" style={{ borderColor: unpaidBalance > 0 ? 'var(--danger-border)' : 'var(--success-border)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>PPN Belum Disetor (Kewajiban)</span>
+                        {unpaidBalance > 0
+                            ? <AlertCircle size={16} style={{ color: 'var(--danger)' }} />
+                            : <ShieldCheck size={16} style={{ color: 'var(--success)' }} />}
                     </div>
-                    <div style={{ flex: 1 }}>
-                        <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            PPN Belum Disetor (Kewajiban)
-                        </div>
-                        <div style={{ fontSize: '24px', fontWeight: '800', color: unpaidBalance > 0 ? 'var(--danger)' : '#10b981', margin: '4px 0 2px 0' }}>
-                            {formatCurrency(unpaidBalance)}
-                        </div>
-                        <div style={{ fontSize: '12px', color: unpaidBalance > 0 ? 'var(--danger)' : '#10b981', fontWeight: '600' }}>
-                            {unpaidBalance > 0 ? '⚠️ Perlu disetor ke DJP / Kas Negara' : '🛡️ Nihil / Lunas (Tidak ada tunggakan)'}
-                        </div>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: unpaidBalance > 0 ? 'var(--danger)' : 'var(--success)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(unpaidBalance)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: unpaidBalance > 0 ? 'var(--danger)' : 'var(--success)', fontWeight: 600 }}>
+                        {unpaidBalance > 0 ? 'Perlu disetor ke DJP / Kas Negara' : 'Nihil / Lunas (Tidak ada tunggakan)'}
                     </div>
                 </div>
 
-                {/* Card 2: Total PPN Terkumpul */}
-                <div className="glass" style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    borderRadius: 'var(--radius-lg)',
-                    padding: '20px',
-                    border: '1px solid var(--border)',
-                    boxShadow: 'var(--shadow-md)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '16px'
-                }}>
-                    <div style={{
-                        width: '52px',
-                        height: '52px',
-                        borderRadius: '14px',
-                        backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                        color: 'var(--accent)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                    }}>
-                        <Receipt size={28} />
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total PPN Terkumpul</span>
+                        <Receipt size={16} style={{ color: 'var(--accent)' }} />
                     </div>
-                    <div style={{ flex: 1 }}>
-                        <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Total PPN Terkumpul
-                        </div>
-                        <div style={{ fontSize: '24px', fontWeight: '800', color: 'var(--text-main)', margin: '4px 0 2px 0' }}>
-                            {formatCurrency(summary.total_tax_collected)}
-                        </div>
-                        <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                            Akumulasi titipan pajak dari kasir
-                        </div>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(summary.total_tax_collected)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        Akumulasi titipan pajak dari kasir
                     </div>
                 </div>
 
-                {/* Card 3: Total PPN Sudah Disetor */}
-                <div className="glass" style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    borderRadius: 'var(--radius-lg)',
-                    padding: '20px',
-                    border: '1px solid var(--border)',
-                    boxShadow: 'var(--shadow-md)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '16px'
-                }}>
-                    <div style={{
-                        width: '52px',
-                        height: '52px',
-                        borderRadius: '14px',
-                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                        color: '#10b981',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                    }}>
-                        <CheckCircle size={28} />
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total PPN Sudah Disetor</span>
+                        <CheckCircle size={16} style={{ color: 'var(--success)' }} />
                     </div>
-                    <div style={{ flex: 1 }}>
-                        <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Total PPN Sudah Disetor
-                        </div>
-                        <div style={{ fontSize: '24px', fontWeight: '800', color: '#10b981', margin: '4px 0 2px 0' }}>
-                            {formatCurrency(summary.total_tax_paid)}
-                        </div>
-                        <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                            Telah disetor resmi ke kas negara
-                        </div>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--success)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(summary.total_tax_paid)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        Telah disetor resmi ke kas negara
                     </div>
                 </div>
             </div>
@@ -329,68 +234,126 @@ const TaxPayments = () => {
                 backgroundColor: 'var(--bg-panel)',
                 border: '1px solid var(--border)',
                 borderRadius: 'var(--radius-md)',
-                padding: '14px 20px',
-                marginBottom: '24px',
+                padding: '12px 16px',
+                marginBottom: '1.25rem',
                 display: 'flex',
-                alignItems: 'center',
-                gap: '14px',
-                fontSize: '13px',
+                alignItems: 'flex-start',
+                gap: '12px',
+                fontSize: '12.5px',
                 boxShadow: 'var(--shadow-sm)'
             }}>
                 <div style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '10px',
-                    backgroundColor: 'rgba(59, 130, 246, 0.12)',
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--accent-soft)',
                     color: 'var(--accent)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    flexShrink: 0
+                    flexShrink: 0,
+                    marginTop: '1px'
                 }}>
-                    <Info size={20} />
+                    <Info size={16} />
                 </div>
                 <div style={{ flex: 1, lineHeight: '1.5', color: 'var(--text-muted)' }}>
-                    <strong style={{ color: 'var(--text-main)' }}>💡 Bagaimana Alur Pajak PPN?</strong> PPN (11%) adalah titipan uang dari pembeli saat transaksi kasir. Uang ini bukan pendapatan toko, melainkan ditampung sementara di <strong>Akun 2102 (Titipan Pajak)</strong>. Saat menyetor pajak, saldo kas/bank toko akan berkurang dan kewajiban PPN akan otomatis lunas tanpa mengurangi modal disetor toko.
+                    <strong style={{ color: 'var(--text-main)' }}>Alur Pajak PPN:</strong> PPN (11%) adalah titipan uang dari pembeli saat transaksi kasir. Uang ini bukan pendapatan toko, melainkan ditampung sementara di <strong>Akun 2102 (Titipan Pajak)</strong>. Saat menyetor pajak, saldo kas/bank toko akan berkurang dan kewajiban PPN akan otomatis lunas tanpa mengurangi modal disetor toko.
                 </div>
             </div>
 
-            {/* Filter Bar & Tabel Riwayat (Hanya Search Bar, Tanpa Tombol Duplikat) */}
-            <div className="glass" style={{
-                backgroundColor: 'var(--bg-panel)',
-                borderRadius: 'var(--radius-lg)',
-                padding: '16px 20px',
-                boxShadow: 'var(--shadow-md)',
-                marginBottom: '16px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '12px'
-            }}>
-                <div style={{ fontWeight: '700', fontSize: '15px', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <FileText size={18} color="var(--accent)" />
-                    Riwayat Penyetoran Pajak PPN
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 280px', justifyContent: 'flex-end' }}>
-                    <div style={{ position: 'relative', width: '100%', maxWidth: '360px' }}>
-                        <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                        <input
-                            type="text"
-                            placeholder="Cari keterangan, akun kas, no bukti..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="premium-input"
-                            style={{ paddingLeft: '38px', width: '100%', height: '38px', fontSize: '13px' }}
-                        />
+            {/* DataTable Card: Riwayat Penyetoran Pajak PPN */}
+            <div className="dt-card">
+                <div className="dt-toolbar">
+                    <div className="dt-toolbar-left" style={{ flex: '1 1 280px' }}>
+                        <div className="dt-search">
+                            <span className="dt-search-icon"><Search size={14} /></span>
+                            <input
+                                type="text"
+                                placeholder="Cari keterangan, akun kas, no bukti..."
+                                value={searchQuery}
+                                onChange={(e) => {
+                                    setSearchQuery(e.target.value);
+                                    setCurrentPage(1);
+                                }}
+                            />
+                        </div>
+                    </div>
+                    <div className="dt-toolbar-right">
+                        {searchQuery && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSearchQuery('');
+                                    setCurrentPage(1);
+                                }}
+                                className="dt-action-btn"
+                                style={{ height: '32px' }}
+                            >
+                                <RotateCcw size={13} />
+                                <span>Reset</span>
+                            </button>
+                        )}
                     </div>
                 </div>
-            </div>
 
-            {/* Tabel Penyetoran */}
-            <div className="table-card">
+                <div className="dt-table-wrap">
+                    <table className="dt-table">
+                        <thead>
+                            <tr>
+                                <th style={{ width: '165px' }}>Tanggal & Waktu</th>
+                                <th>Keterangan / NTPN</th>
+                                <th>Sumber Dana</th>
+                                <th className="dt-num" style={{ width: '170px' }}>Nominal Disetor</th>
+                                <th style={{ textAlign: 'center', width: '120px' }}>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {isLoading ? (
+                                <TableSkeleton rows={5} cols={5} />
+                            ) : paginatedData.length > 0 ? (
+                                paginatedData.map((item, idx) => (
+                                    <tr key={item.id || idx}>
+                                        <td style={{ color: 'var(--text-muted)', fontSize: '12.5px', whiteSpace: 'nowrap' }}>
+                                            {formatDate(item.date)}
+                                        </td>
+                                        <td>
+                                            <div className="dt-cell-title" style={{ fontWeight: 500 }}>
+                                                {item.description}
+                                            </div>
+                                            {item.reference_no && (
+                                                <div style={{ marginTop: '3px' }}>
+                                                    <span className="dt-code">{item.reference_no}</span>
+                                                </div>
+                                            )}
+                                        </td>
+                                        <td>
+                                            <StatusBadge variant="neutral">
+                                                {item.cash_account_name}
+                                            </StatusBadge>
+                                        </td>
+                                        <td className="dt-num dt-num-pos">
+                                            {formatCurrency(item.amount)}
+                                        </td>
+                                        <td style={{ textAlign: 'center' }}>
+                                            <StatusBadge variant="success" icon={CheckCircle}>
+                                                Disetor
+                                            </StatusBadge>
+                                        </td>
+                                    </tr>
+                                ))
+                            ) : (
+                                <EmptyState
+                                    colSpan={5}
+                                    icon={FileText}
+                                    title={searchQuery ? 'Tidak ada riwayat yang cocok' : 'Belum ada riwayat penyetoran pajak'}
+                                    description={searchQuery ? 'Coba kata kunci pencarian lain.' : 'Riwayat penyetoran PPN ke kas negara akan tampil di sini.'}
+                                />
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+
                 <Pagination
-                    position="top"
                     currentPage={currentPage}
                     totalItems={filteredHistory.length}
                     itemsPerPage={itemsPerPage}
@@ -398,73 +361,9 @@ const TaxPayments = () => {
                     onItemsPerPageChange={setItemsPerPage}
                     label="penyetoran"
                 />
-
-                {isLoading ? (
-                    <div style={{ padding: '48px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                        <Loader2 size={24} className="animate-spin" style={{ margin: '0 auto 8px auto' }} />
-                        <div>Memuat data penyetoran pajak...</div>
-                    </div>
-                ) : (
-                    <div className="table-responsive">
-                        <table className="modern-table">
-                            <thead>
-                                <tr>
-                                    <th style={{ width: '160px' }}>Tanggal & Waktu</th>
-                                    <th>Keterangan / NTPN</th>
-                                    <th>Sumber Dana</th>
-                                    <th style={{ textAlign: 'right', width: '180px' }}>Nominal Disetor</th>
-                                    <th style={{ textAlign: 'center', width: '120px' }}>Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {paginatedData.length > 0 ? (
-                                    paginatedData.map((item, idx) => (
-                                        <tr key={item.id || idx}>
-                                            <td style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
-                                                {formatDate(item.date)}
-                                            </td>
-                                            <td>
-                                                <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>
-                                                    {item.description}
-                                                </div>
-                                            </td>
-                                            <td>
-                                                <span className="badge badge-neutral" style={{ fontWeight: '600' }}>
-                                                    {item.cash_account_name}
-                                                </span>
-                                            </td>
-                                            <td style={{ textAlign: 'right', fontWeight: '800', color: '#10b981', fontSize: '14px' }}>
-                                                {formatCurrency(item.amount)}
-                                            </td>
-                                            <td style={{ textAlign: 'center' }}>
-                                                <span className="badge badge-success" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                    <CheckCircle size={12} /> Disetor
-                                                </span>
-                                            </td>
-                                        </tr>
-                                    ))
-                                ) : (
-                                    <tr>
-                                        <td colSpan="5" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                            {searchQuery ? 'Tidak ada riwayat penyetoran yang cocok dengan pencarian.' : 'Belum ada riwayat penyetoran pajak PPN yang tercatat.'}
-                                        </td>
-                                    </tr>
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
-
-                <Pagination
-                    position="bottom"
-                    currentPage={currentPage}
-                    totalItems={filteredHistory.length}
-                    itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage}
-                />
             </div>
 
-            {/* Modal Setor Pajak PPN yang Ramah, Tidak Terpotong, & Bisa Di-scroll */}
+            {/* Modal Setor Pajak PPN */}
             {isModalOpen && (
                 <div style={{
                     position: 'fixed',
@@ -472,8 +371,7 @@ const TaxPayments = () => {
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    backgroundColor: 'rgba(15, 23, 42, 0.75)',
-                    backdropFilter: 'blur(8px)',
+                    backgroundColor: 'rgba(9, 9, 11, 0.55)',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'flex-start',
@@ -482,9 +380,9 @@ const TaxPayments = () => {
                     zIndex: 1100,
                     padding: '16px'
                 }}>
-                    <div className="glass animate-slide-up" style={{
+                    <div className="animate-slide-up" style={{
                         backgroundColor: 'var(--bg-panel)',
-                        borderRadius: '20px',
+                        borderRadius: '16px',
                         width: '100%',
                         maxWidth: '540px',
                         maxHeight: 'min(90vh, 720px)',
@@ -494,32 +392,32 @@ const TaxPayments = () => {
                         border: '1px solid var(--border)',
                         overflow: 'hidden'
                     }}>
-                        {/* Header Modal - Pinned / Sticky di atas */}
+                        {/* Header Modal */}
                         <div style={{
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
-                            padding: '16px 24px',
+                            padding: '16px 22px',
                             borderBottom: '1px solid var(--border)',
-                            background: 'var(--bg-hover)',
+                            background: 'var(--bg-subtle)',
                             flexShrink: 0
                         }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                 <div style={{
-                                    width: '38px',
-                                    height: '38px',
+                                    width: '36px',
+                                    height: '36px',
                                     borderRadius: '10px',
-                                    background: unpaidBalance > 0 ? 'rgba(16, 185, 129, 0.15)' : 'rgba(59, 130, 246, 0.15)',
-                                    color: unpaidBalance > 0 ? '#10b981' : 'var(--accent)',
+                                    background: unpaidBalance > 0 ? 'var(--success-soft)' : 'var(--accent-soft)',
+                                    color: unpaidBalance > 0 ? 'var(--success)' : 'var(--accent)',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
                                     flexShrink: 0
                                 }}>
-                                    <Landmark size={20} />
+                                    <Landmark size={18} />
                                 </div>
                                 <div>
-                                    <h3 style={{ margin: 0, fontSize: '1.12rem', fontWeight: '800', color: 'var(--text-main)' }}>
+                                    <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--text-main)' }}>
                                         Setor Pajak PPN ke Kas Negara
                                     </h3>
                                     <p style={{ margin: '2px 0 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
@@ -528,11 +426,11 @@ const TaxPayments = () => {
                                 </div>
                             </div>
                             <button
+                                type="button"
                                 onClick={handleCloseModal}
                                 style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px', borderRadius: '8px', display: 'flex' }}
-                                className="hover-bg"
                             >
-                                <X size={20} />
+                                <X size={18} />
                             </button>
                         </div>
 
@@ -540,19 +438,19 @@ const TaxPayments = () => {
                         {unpaidBalance <= 0 ? (
                             <div style={{ padding: '32px 24px', textAlign: 'center', overflowY: 'auto' }}>
                                 <div style={{
-                                    width: '64px',
-                                    height: '64px',
+                                    width: '60px',
+                                    height: '60px',
                                     borderRadius: '50%',
-                                    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                                    color: '#10b981',
+                                    backgroundColor: 'var(--success-soft)',
+                                    color: 'var(--success)',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
                                     margin: '0 auto 16px auto'
                                 }}>
-                                    <CheckCircle size={36} />
+                                    <CheckCircle size={32} />
                                 </div>
-                                <h4 style={{ fontSize: '18px', fontWeight: '800', color: '#10b981', margin: '0 0 8px 0' }}>
+                                <h4 style={{ fontSize: '17px', fontWeight: 700, color: 'var(--success)', margin: '0 0 8px 0' }}>
                                     Semua Kewajiban PPN Lunas!
                                 </h4>
                                 <p style={{ fontSize: '13.5px', color: 'var(--text-muted)', lineHeight: '1.6', margin: '0 0 24px 0' }}>
@@ -562,13 +460,7 @@ const TaxPayments = () => {
                                     type="button"
                                     onClick={handleCloseModal}
                                     className="btn-primary"
-                                    style={{
-                                        padding: '10px 24px',
-                                        borderRadius: '12px',
-                                        fontWeight: '700',
-                                        width: '100%',
-                                        backgroundColor: '#10b981'
-                                    }}
+                                    style={{ width: '100%', backgroundColor: 'var(--success)', borderColor: 'var(--success)' }}
                                 >
                                     Tutup
                                 </button>
@@ -577,7 +469,7 @@ const TaxPayments = () => {
                             /* Form dengan Scrollable Body & Sticky Footer */
                             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden', margin: 0 }}>
                                 <div style={{
-                                    padding: '20px 24px',
+                                    padding: '20px 22px',
                                     overflowY: 'auto',
                                     flex: 1,
                                     display: 'flex',
@@ -586,16 +478,16 @@ const TaxPayments = () => {
                                 }}>
                                     {/* Card Saldo Kewajiban Saat Ini */}
                                     <div style={{
-                                        padding: '14px 18px',
-                                        borderRadius: '14px',
-                                        backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                                        border: '1px solid rgba(239, 68, 68, 0.25)'
+                                        padding: '14px 16px',
+                                        borderRadius: '12px',
+                                        backgroundColor: 'var(--danger-bg)',
+                                        border: '1px solid var(--danger-border)'
                                     }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                            <div style={{ fontSize: '12px', color: 'var(--danger)', fontWeight: '700' }}>
+                                            <div style={{ fontSize: '12px', color: 'var(--danger)', fontWeight: 600 }}>
                                                 Total Kewajiban PPN Belum Disetor:
                                             </div>
-                                            <div style={{ fontSize: '20px', fontWeight: '900', color: 'var(--danger)' }}>
+                                            <div className="tabular-nums" style={{ fontSize: '18px', fontWeight: 800, color: 'var(--danger)' }}>
                                                 {formatCurrency(unpaidBalance)}
                                             </div>
                                         </div>
@@ -606,51 +498,24 @@ const TaxPayments = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => setFormData({ ...formData, amount: unpaidBalance })}
-                                                style={{
-                                                    fontSize: '11.5px',
-                                                    fontWeight: '700',
-                                                    padding: '4px 10px',
-                                                    borderRadius: '8px',
-                                                    backgroundColor: '#ffffff',
-                                                    color: 'var(--danger)',
-                                                    border: '1px solid rgba(239, 68, 68, 0.3)',
-                                                    cursor: 'pointer'
-                                                }}
-                                                className="hover-scale"
+                                                className="dt-action-btn"
+                                                style={{ height: '26px', minHeight: '26px', fontSize: '11.5px', color: 'var(--danger)', borderColor: 'var(--danger-border)' }}
                                             >
                                                 100% (Setor Penuh)
                                             </button>
                                             <button
                                                 type="button"
                                                 onClick={() => setFormData({ ...formData, amount: Math.floor(unpaidBalance * 0.5) })}
-                                                style={{
-                                                    fontSize: '11.5px',
-                                                    fontWeight: '600',
-                                                    padding: '4px 10px',
-                                                    borderRadius: '8px',
-                                                    backgroundColor: 'var(--bg-panel)',
-                                                    color: 'var(--text-main)',
-                                                    border: '1px solid var(--border)',
-                                                    cursor: 'pointer'
-                                                }}
-                                                className="hover-scale"
+                                                className="dt-action-btn"
+                                                style={{ height: '26px', minHeight: '26px', fontSize: '11.5px' }}
                                             >
                                                 50%
                                             </button>
                                             <button
                                                 type="button"
                                                 onClick={() => setFormData({ ...formData, amount: Math.floor(unpaidBalance * 0.25) })}
-                                                style={{
-                                                    fontSize: '11.5px',
-                                                    fontWeight: '600',
-                                                    padding: '4px 10px',
-                                                    borderRadius: '8px',
-                                                    backgroundColor: 'var(--bg-panel)',
-                                                    color: 'var(--text-main)',
-                                                    border: '1px solid var(--border)',
-                                                    cursor: 'pointer'
-                                                }}
-                                                className="hover-scale"
+                                                className="dt-action-btn"
+                                                style={{ height: '26px', minHeight: '26px', fontSize: '11.5px' }}
                                             >
                                                 25%
                                             </button>
@@ -659,7 +524,7 @@ const TaxPayments = () => {
 
                                     {/* Nominal Setoran dengan CurrencyInput */}
                                     <div>
-                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-main)', marginBottom: '6px' }}>
+                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--text-main)', marginBottom: '6px' }}>
                                             Nominal Penyetoran <span style={{ color: 'var(--danger)' }}>*</span>
                                         </label>
                                         <CurrencyInput
@@ -667,18 +532,19 @@ const TaxPayments = () => {
                                             onChange={(val) => setFormData({ ...formData, amount: val })}
                                             placeholder="0"
                                             required
-                                            style={{ height: '42px', fontSize: '15px', fontWeight: '700' }}
+                                            style={{ height: '42px', fontSize: '15px', fontWeight: 700 }}
                                         />
                                         {isOverTax && (
-                                            <div style={{ fontSize: '12px', color: 'var(--danger)', marginTop: '4px', fontWeight: '600' }}>
-                                                ⚠️ Nominal melebihi sisa kewajiban PPN ({formatCurrency(unpaidBalance)})
+                                            <div style={{ fontSize: '12px', color: 'var(--danger)', marginTop: '4px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                                <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                                                <span>Nominal melebihi sisa kewajiban PPN ({formatCurrency(unpaidBalance)})</span>
                                             </div>
                                         )}
                                     </div>
 
                                     {/* Sumber Dana (Kas / Bank) */}
                                     <div>
-                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-main)', marginBottom: '6px' }}>
+                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--text-main)', marginBottom: '6px' }}>
                                             Sumber Dana Kas / Bank <span style={{ color: 'var(--danger)' }}>*</span>
                                         </label>
                                         <select
@@ -693,14 +559,15 @@ const TaxPayments = () => {
                                                 .filter(acc => !['1102', '1103'].includes(String(acc.code)))
                                                 .map(acc => (
                                                     <option key={acc.id} value={acc.id}>
-                                                        {String(acc.code) === '1101' ? '💵' : '🏦'} {acc.code} - {acc.name} (Saldo: {formatCurrency(acc.balance)})
+                                                        {acc.code} - {acc.name} (Saldo: {formatCurrency(acc.balance)})
                                                     </option>
                                                 ))
                                             }
                                         </select>
                                         {isBalanceInsufficient && (
-                                            <div style={{ fontSize: '12px', color: 'var(--danger)', marginTop: '4px', fontWeight: '600' }}>
-                                                ⚠️ Saldo akun {selectedAccount?.name} ({formatCurrency(selectedAccountBalance)}) tidak mencukupi untuk setor {formatCurrency(inputAmountNum)}
+                                            <div style={{ fontSize: '12px', color: 'var(--danger)', marginTop: '4px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                                <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                                                <span>Saldo akun {selectedAccount?.name} ({formatCurrency(selectedAccountBalance)}) tidak mencukupi untuk setor {formatCurrency(inputAmountNum)}</span>
                                             </div>
                                         )}
                                     </div>

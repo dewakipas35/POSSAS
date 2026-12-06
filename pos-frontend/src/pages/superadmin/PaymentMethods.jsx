@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
-import { CreditCard, Edit, Trash2, Plus, X, Search, CheckCircle, XCircle } from 'lucide-react';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
+import { CreditCard, Banknote, Edit2, Trash2, Plus, X, Search, CheckCircle, XCircle, Info } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
@@ -111,170 +112,156 @@ const PaymentMethods = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const paginatedData = filteredMethods.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-  useEffect(() => { setCurrentPage(1); }, [searchQuery]);
-
 
   return (
-    <div className="animate-fade-in" style={{ padding: '24px', color: 'var(--text-main)', minHeight: '100vh', paddingBottom: '100px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <h1 style={{ fontSize: '24px', fontWeight: 'bold', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <CreditCard size={24} style={{ color: 'var(--accent)' }}/>
-            Metode Pembayaran
-          </h1>
-          <p style={{ color: 'var(--text-muted)', margin: '4px 0 0 0' }}>Kelola opsi pembayaran untuk kasir</p>
-        </div>
-        <button 
-          onClick={() => openModal()}
-          className="hover-scale"
-          style={{ 
-            padding: '12px 24px', 
-            borderRadius: '12px', 
-            backgroundColor: 'var(--accent)', 
-            color: 'white', 
-            border: 'none', 
-            display: 'flex', 
-            alignItems: 'center', 
-            gap: '8px', 
-            fontWeight: '600',
-            cursor: 'pointer'
-          }}
-        >
-          <Plus size={18} />
-          Tambah Metode
-        </button>
-      </div>
+    <div className="animate-fade-in" style={{ color: 'var(--text-main)', paddingBottom: '3rem' }}>
+      <PageHeader
+        title="Metode Pembayaran"
+        description="Kelola opsi pembayaran tunai dan non-tunai untuk layar kasir."
+        actions={
+          <button type="button" onClick={() => openModal()} className="btn-primary">
+            <Plus size={16} />
+            <span>Tambah Metode</span>
+          </button>
+        }
+      />
 
-      <div className="glass" style={{ padding: '20px', borderRadius: '16px', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px', boxShadow: 'var(--shadow-sm)' }}>
-        <div style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
-          <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-          <input
-            type="text"
-            placeholder="Cari metode pembayaran..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="premium-input"
-            style={{ width: '100%', padding: '12px 12px 12px 40px', borderRadius: '12px', border: '1px solid var(--border)' }}
-          />
+      <div className="dt-card">
+        <div className="dt-toolbar">
+          <div className="dt-toolbar-left">
+            <div className="dt-search">
+              <span className="dt-search-icon"><Search size={14} /></span>
+              <input
+                type="text"
+                placeholder="Cari metode pembayaran..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+              />
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div className="table-card">
-        <Pagination 
-          position="top"
-          currentPage={currentPage} 
-          totalItems={filteredMethods.length} 
-          itemsPerPage={itemsPerPage} 
-          onPageChange={setCurrentPage} 
-          onItemsPerPageChange={setItemsPerPage}
-          label="metode bayar"
-        />
-        <div className="table-responsive">
-          <table className="modern-table">
+        <div className="dt-table-wrap">
+          <table className="dt-table">
             <thead>
               <tr>
                 <th style={{ width: '40%' }}>Nama Metode</th>
                 <th>Tipe</th>
-                <th style={{ textAlign: 'center' }}>Status</th>
-                <th style={{ width: '100px', textAlign: 'center' }}>Aksi</th>
+                <th>Status</th>
+                <th className="text-right" style={{ width: '110px' }}>Aksi</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr>
-                  <td colSpan="4" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    Memuat data...
-                  </td>
-                </tr>
+                <TableSkeleton rows={6} cols={4} />
               ) : paginatedData.length > 0 ? (
                 paginatedData.map((method) => (
                   <tr key={method.id}>
-                    <td style={{ fontWeight: '600', color: 'var(--text-main)' }}>{method.name}</td>
                     <td>
-                      <span className={`badge ${method.type === 'cash' ? 'badge-success' : 'badge-info'}`}>
+                      <div className="dt-cell-title">{method.name}</div>
+                    </td>
+                    <td>
+                      <StatusBadge
+                        variant={method.type === 'cash' ? 'success' : 'info'}
+                        icon={method.type === 'cash' ? Banknote : CreditCard}
+                      >
                         {method.type === 'cash' ? 'Tunai' : 'Non-Tunai'}
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
-                      <span className={`badge ${method.is_active ? 'badge-success' : 'badge-danger'}`}>
-                        {method.is_active ? 'Aktif' : 'Nonaktif'}
-                      </span>
+                      </StatusBadge>
                     </td>
                     <td>
-                      <div style={{ display: 'flex', justifyContent: 'center', gap: '4px' }}>
+                      <StatusBadge
+                        variant={method.is_active ? 'success' : 'danger'}
+                        icon={method.is_active ? CheckCircle : XCircle}
+                      >
+                        {method.is_active ? 'Aktif' : 'Nonaktif'}
+                      </StatusBadge>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="dt-actions">
                         <button
+                          type="button"
                           onClick={() => openModal(method)}
-                          className="table-action-btn edit"
-                          title="Edit"
+                          className="dt-action-btn icon-only"
+                          title="Edit Metode"
+                          aria-label="Edit Metode"
                         >
-                          <Edit size={15} />
+                          <Edit2 size={14} />
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleDelete(method.id)}
-                          className="table-action-btn delete"
-                          title="Hapus"
+                          className="dt-action-btn icon-only danger"
+                          title="Hapus Metode"
+                          aria-label="Hapus Metode"
                         >
-                          <Trash2 size={15} />
+                          <Trash2 size={14} />
                         </button>
                       </div>
                     </td>
                   </tr>
                 ))
               ) : (
-                <tr>
-                  <td colSpan="4" style={{ padding: '48px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    <CreditCard size={48} style={{ opacity: 0.2, margin: '0 auto 16px auto', display: 'block' }} />
-                    Tidak ada metode pembayaran
-                  </td>
-                </tr>
+                <EmptyState
+                  icon={CreditCard}
+                  title="Tidak ada metode pembayaran"
+                  description={searchQuery ? 'Coba kata kunci pencarian lain.' : 'Tambahkan metode pembayaran baru untuk digunakan kasir.'}
+                  colSpan={4}
+                />
               )}
             </tbody>
           </table>
         </div>
-        <Pagination 
-          position="bottom"
-          currentPage={currentPage} 
-          totalItems={filteredMethods.length} 
-          itemsPerPage={itemsPerPage} 
-          onPageChange={setCurrentPage} 
+
+        <Pagination
+          currentPage={currentPage}
+          totalItems={filteredMethods.length}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={setItemsPerPage}
+          label="metode bayar"
         />
       </div>
 
       {/* Modal */}
       {isModalOpen && (
-        <div 
+        <div
           onClick={() => { if (!isSubmitting) closeModal(); }}
           style={{
             position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.5)', backdropFilter: 'blur(4px)',
+            backgroundColor: 'rgba(9, 9, 11, 0.55)',
             display: 'flex', justifyContent: 'center', alignItems: 'flex-start',
             paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto',
             zIndex: 50, padding: '24px'
           }}
         >
-          <div className="glass animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
-            backgroundColor: 'var(--bg-panel)', borderRadius: '16px',
-            width: '100%', maxWidth: '450px', boxShadow: 'var(--shadow-lg)'
+          <div className="ui-card animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
+            backgroundColor: 'var(--bg-panel)', borderRadius: '14px',
+            width: '100%', maxWidth: '460px', boxShadow: 'var(--shadow-lg)'
           }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '24px', borderBottom: '1px solid var(--border)' }}>
-              <h2 style={{ fontSize: '20px', fontWeight: 'bold', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <CreditCard size={24} style={{ color: 'var(--accent)' }} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 22px', borderBottom: '1px solid var(--border)' }}>
+              <h2 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <CreditCard size={18} style={{ color: 'var(--accent)' }} />
                 {formData.id ? 'Edit Metode Pembayaran' : 'Tambah Metode Pembayaran'}
               </h2>
-              <button 
+              <button
                 type="button"
                 disabled={isSubmitting}
-                onClick={() => { if (!isSubmitting) closeModal(); }} 
-                style={{ background: 'none', border: 'none', cursor: isSubmitting ? 'not-allowed' : 'pointer', color: 'var(--text-muted)', opacity: isSubmitting ? 0.5 : 1 }}
+                onClick={() => { if (!isSubmitting) closeModal(); }}
+                className="btn-icon"
+                style={{ width: '32px', height: '32px', opacity: isSubmitting ? 0.5 : 1 }}
+                aria-label="Tutup"
               >
-                <X size={24} />
+                <X size={16} />
               </button>
             </div>
-            
-            <form onSubmit={handleSubmit} style={{ padding: '24px' }}>
+
+            <form onSubmit={handleSubmit} style={{ padding: '20px 22px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 <div>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: '500' }}>Nama Metode Pembayaran</label>
+                  <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>Nama Metode Pembayaran</label>
                   <input
                     type="text"
                     required
@@ -282,12 +269,11 @@ const PaymentMethods = () => {
                     value={formData.name}
                     onChange={(e) => setFormData({...formData, name: e.target.value})}
                     className="premium-input"
-                    style={{ width: '100%', padding: '12px 16px', borderRadius: '12px', border: '1px solid var(--border)' }}
                   />
                 </div>
-                
+
                 <div>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: '500' }}>Tipe Pembayaran</label>
+                  <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>Tipe Pembayaran</label>
                   <CustomSelect
                     value={formData.type}
                     onChange={(e) => setFormData({...formData, type: e.target.value})}
@@ -299,37 +285,38 @@ const PaymentMethods = () => {
                   />
                 </div>
 
-                <div style={{ padding: '10px 14px', background: 'var(--bg-hover)', borderRadius: '10px', fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: '1.4', border: '1px solid var(--border)' }}>
-                  💡 <b>Tips Integrasi:</b> Beri nama mengandung kata <b>QRIS</b> atau <b>Midtrans</b> jika ingin sistem otomatis memunculkan barcode QRIS di layar kasir. Beri nama <b>EDC / Transfer</b> untuk transaksi mesin kartu fisik manual.
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '10px 12px', background: 'var(--bg-subtle)', borderRadius: '8px', fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: '1.45', border: '1px solid var(--border)' }}>
+                  <Info size={15} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: '2px' }} />
+                  <div>
+                    <strong style={{ color: 'var(--text-main)' }}>Tips Integrasi:</strong> Beri nama mengandung kata <strong>QRIS</strong> atau <strong>Midtrans</strong> jika ingin sistem otomatis memunculkan barcode QRIS di layar kasir. Beri nama <strong>EDC / Transfer</strong> untuk transaksi mesin kartu fisik manual.
+                  </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '2px' }}>
                   <input
                     type="checkbox"
                     id="is_active"
                     checked={formData.is_active}
                     onChange={(e) => setFormData({...formData, is_active: e.target.checked})}
-                    style={{ width: '18px', height: '18px', accentColor: 'var(--accent)', cursor: 'pointer' }}
+                    style={{ width: '16px', height: '16px', accentColor: 'var(--accent)', cursor: 'pointer' }}
                   />
-                  <label htmlFor="is_active" style={{ fontSize: '14px', fontWeight: '500', cursor: 'pointer' }}>Aktif (Tersedia untuk kasir)</label>
+                  <label htmlFor="is_active" style={{ fontSize: '13.5px', fontWeight: 500, cursor: 'pointer' }}>Aktif (Tersedia untuk kasir)</label>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '32px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '24px' }}>
                 <button
                   type="button"
                   onClick={closeModal}
                   disabled={isSubmitting}
-                  className="btn-outline hover-bg"
-                  style={{ padding: '12px 24px', borderRadius: '12px', border: '1px solid var(--border)', background: 'transparent', cursor: 'pointer', color: 'var(--text-main)' }}
+                  className="btn-outline"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="hover-scale"
-                  style={{ padding: '12px 24px', borderRadius: '12px', backgroundColor: 'var(--accent)', color: 'white', border: 'none', cursor: isSubmitting ? 'not-allowed' : 'pointer', fontWeight: '600' }}
+                  className="btn-primary"
                 >
                   {isSubmitting ? 'Menyimpan...' : 'Simpan'}
                 </button>

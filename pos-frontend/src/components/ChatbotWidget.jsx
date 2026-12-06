@@ -87,73 +87,99 @@ const ChatbotWidget = () => {
     };
 
     return (
-        <div style={{ position: 'fixed', bottom: '24px', right: '24px', zIndex: 9999 }}>
+        <div style={{ position: 'fixed', bottom: '18px', right: '18px', zIndex: 9999 }}>
             {!isOpen && (
-                <button 
+                <button
+                    type="button"
                     onClick={() => setIsOpen(true)}
                     style={{
-                        width: '60px', height: '60px', borderRadius: '50%', backgroundColor: 'var(--accent)',
-                        color: 'white', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.15)', cursor: 'pointer', transition: 'transform 0.2s'
+                        width: '46px',
+                        height: '46px',
+                        borderRadius: '9999px',
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-foreground)',
+                        border: '1px solid var(--accent-border)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        boxShadow: 'var(--shadow-md)',
+                        cursor: 'pointer',
+                        transition: 'transform 150ms ease, background-color 150ms ease',
                     }}
                     className="hover-scale"
                     title={`Buka ${storeName} Assistant`}
+                    aria-label={`Buka ${storeName} Assistant`}
                 >
-                    <MessageCircle size={32} />
+                    <MessageCircle size={22} />
                 </button>
             )}
 
             {isOpen && (
                 <div style={{
-                    width: '350px', height: '500px', backgroundColor: 'white', borderRadius: '16px',
-                    boxShadow: '0 8px 32px rgba(0,0,0,0.2)', display: 'flex', flexDirection: 'column',
-                    overflow: 'hidden', border: '1px solid var(--border)'
+                    width: '350px',
+                    height: '490px',
+                    backgroundColor: 'var(--bg-panel)',
+                    borderRadius: '14px',
+                    boxShadow: 'var(--shadow-xl)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    overflow: 'hidden',
+                    border: '1px solid var(--border)',
                 }}>
                     {/* Header */}
                     <div style={{
-                        padding: '14px 16px', backgroundColor: 'var(--accent)', color: 'white',
-                        display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                        padding: '12px 14px',
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-foreground)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
                     }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 'bold', overflow: 'hidden' }}>
-                            <Bot size={22} style={{ flexShrink: 0 }} />
-                            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.95rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, overflow: 'hidden' }}>
+                            <Bot size={20} style={{ flexShrink: 0 }} />
+                            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.9rem' }}>
                                 {storeName} Assistant
                             </span>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <button 
-                                onClick={handleResetChat} 
-                                style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.85)', cursor: 'pointer', display: 'flex', padding: '4px' }}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <button
+                                type="button"
+                                onClick={handleResetChat}
+                                style={{ background: 'none', border: 'none', color: 'currentColor', opacity: 0.85, cursor: 'pointer', display: 'flex', padding: '4px' }}
                                 title="Mulai Ulang Percakapan"
                             >
-                                <RotateCcw size={16} />
+                                <RotateCcw size={15} />
                             </button>
-                            <button 
-                                onClick={() => setIsOpen(false)} 
-                                style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', display: 'flex', padding: '4px' }}
+                            <button
+                                type="button"
+                                onClick={() => setIsOpen(false)}
+                                style={{ background: 'none', border: 'none', color: 'currentColor', cursor: 'pointer', display: 'flex', padding: '4px' }}
                                 title="Tutup"
                             >
-                                <X size={20} />
+                                <X size={18} />
                             </button>
                         </div>
                     </div>
 
                     {/* Messages Area */}
-                    <div style={{ flex: 1, overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', backgroundColor: 'var(--bg-main)' }}>
+                    <div style={{ flex: 1, overflowY: 'auto', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px', backgroundColor: 'var(--bg-app)' }}>
                         {messages.map((msg, idx) => (
                             <div key={idx} style={{
                                 display: 'flex',
-                                justifyContent: msg.sender === 'user' ? 'flex-end' : 'flex-start'
+                                justifyContent: msg.sender === 'user' ? 'flex-end' : 'flex-start',
                             }}>
-                                <div 
+                                <div
                                     style={{
-                                        maxWidth: '80%', padding: '12px 16px', borderRadius: '12px',
-                                        backgroundColor: msg.sender === 'user' ? 'var(--accent)' : 'white',
-                                        color: msg.sender === 'user' ? 'white' : 'var(--text-main)',
+                                        maxWidth: '82%',
+                                        padding: '10px 13px',
+                                        borderRadius: '10px',
+                                        backgroundColor: msg.sender === 'user' ? 'var(--accent)' : 'var(--bg-panel)',
+                                        color: msg.sender === 'user' ? 'var(--accent-foreground)' : 'var(--text-main)',
                                         border: msg.sender === 'bot' ? '1px solid var(--border)' : 'none',
-                                        boxShadow: '0 2px 5px rgba(0,0,0,0.05)',
-                                        lineHeight: '1.4',
-                                        whiteSpace: msg.sender === 'bot' ? 'pre-wrap' : 'normal'
+                                        boxShadow: 'var(--shadow-sm)',
+                                        fontSize: '0.84rem',
+                                        lineHeight: '1.45',
+                                        whiteSpace: msg.sender === 'bot' ? 'pre-wrap' : 'normal',
                                     }}
                                     dangerouslySetInnerHTML={msg.sender === 'bot' ? formatMessage(msg.text) : null}
                                 >
@@ -163,7 +189,7 @@ const ChatbotWidget = () => {
                         ))}
                         {isLoading && (
                             <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-                                <div style={{ padding: '12px 16px', borderRadius: '12px', backgroundColor: 'white', border: '1px solid var(--border)' }}>
+                                <div style={{ padding: '10px 13px', borderRadius: '10px', backgroundColor: 'var(--bg-panel)', border: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
                                     <span className="typing-dots">Mengetik...</span>
                                 </div>
                             </div>
@@ -173,29 +199,45 @@ const ChatbotWidget = () => {
 
                     {/* Input Area */}
                     <form onSubmit={handleSend} style={{
-                        padding: '16px', borderTop: '1px solid var(--border)', backgroundColor: 'white',
-                        display: 'flex', gap: '8px'
+                        padding: '12px',
+                        borderTop: '1px solid var(--border)',
+                        backgroundColor: 'var(--bg-panel)',
+                        display: 'flex',
+                        gap: '8px',
                     }}>
-                        <input 
-                            type="text" 
+                        <input
+                            type="text"
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
                             placeholder="Ketik pertanyaan Anda..."
+                            className="premium-input"
                             style={{
-                                flex: 1, padding: '10px 16px', borderRadius: '24px', border: '1px solid var(--border)',
-                                outline: 'none', backgroundColor: 'var(--bg-input)'
+                                flex: 1,
+                                minHeight: '36px',
+                                height: '36px',
+                                borderRadius: '9999px',
+                                padding: '0 14px',
                             }}
                         />
-                        <button 
+                        <button
                             type="submit"
                             disabled={!input.trim() || isLoading}
                             style={{
-                                width: '40px', height: '40px', borderRadius: '50%', backgroundColor: input.trim() && !isLoading ? 'var(--accent)' : 'var(--border)',
-                                color: 'white', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                cursor: input.trim() && !isLoading ? 'pointer' : 'default', transition: 'background-color 0.2s'
+                                width: '36px',
+                                height: '36px',
+                                borderRadius: '9999px',
+                                backgroundColor: input.trim() && !isLoading ? 'var(--accent)' : 'var(--bg-hover)',
+                                color: input.trim() && !isLoading ? 'var(--accent-foreground)' : 'var(--text-muted)',
+                                border: '1px solid var(--border)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: input.trim() && !isLoading ? 'pointer' : 'default',
+                                flexShrink: 0,
+                                transition: 'background-color 150ms ease',
                             }}
                         >
-                            <Send size={18} style={{ marginLeft: '2px' }} />
+                            <Send size={16} style={{ marginLeft: '1px' }} />
                         </button>
                     </form>
                 </div>

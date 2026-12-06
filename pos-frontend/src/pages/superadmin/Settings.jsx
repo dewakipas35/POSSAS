@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Save, Store, Receipt, Image as ImageIcon, Upload, Trash2, CreditCard, ShieldAlert, CheckCircle2, Eye, EyeOff, Copy, AlertTriangle } from 'lucide-react';
+import { Save, Store, Receipt, Upload, Trash2, CreditCard, ShieldAlert, CheckCircle2, Eye, EyeOff, Copy, AlertTriangle, ChevronDown, ChevronRight, FlaskConical, Rocket } from 'lucide-react';
 import CustomSelect from '../../components/CustomSelect';
+import { PageHeader, StatusBadge } from '../../components/ui/DataTableUI';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import { useSettings } from '../../SettingsContext';
@@ -168,19 +169,20 @@ const Settings = () => {
   if (loading) {
     return (
       <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
-        <div style={{ marginBottom: '2rem' }}>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0, color: 'var(--text-main)' }}>Pengaturan</h1>
-          <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0' }}>Memuat pengaturan sistem...</p>
-        </div>
-        <div className="glass" style={{ padding: '3rem', borderRadius: '16px', border: '1px solid var(--border)', textAlign: 'center', color: 'var(--text-muted)' }}>
+        <PageHeader
+          title="Pengaturan"
+          description="Memuat pengaturan sistem..."
+        />
+        <div className="ui-card" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)', maxWidth: '720px' }}>
           Memuat data...
         </div>
       </div>
     );
   }
 
-  const sectionStyle = {
-    marginBottom: '2rem',
+  const sectionCardStyle = {
+    padding: '1.5rem',
+    marginBottom: '1.25rem',
   };
 
   const sectionHeaderStyle = {
@@ -188,61 +190,70 @@ const Settings = () => {
     alignItems: 'center',
     gap: '0.75rem',
     marginBottom: '1.25rem',
-    paddingBottom: '0.75rem',
+    paddingBottom: '0.85rem',
     borderBottom: '1px solid var(--border)',
   };
 
   const sectionIconStyle = {
-    width: '40px',
-    height: '40px',
-    borderRadius: '12px',
+    width: '38px',
+    height: '38px',
+    borderRadius: '10px',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    color: 'white',
     flexShrink: 0,
   };
 
   const labelStyle = {
     display: 'block',
-    marginBottom: '0.5rem',
-    fontWeight: '600',
-    color: 'var(--text-muted)',
-    fontSize: '0.9rem',
+    marginBottom: '0.4rem',
+    fontWeight: 600,
+    color: 'var(--text-secondary)',
+    fontSize: '0.85rem',
   };
 
   return (
     <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
-      <div style={{ marginBottom: '2rem' }}>
-        <h1 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0, color: 'var(--text-main)' }}>Pengaturan</h1>
-        <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0' }}>Konfigurasi informasi toko dan parameter keuangan.</p>
-      </div>
+      <PageHeader
+        title="Pengaturan"
+        description="Konfigurasi identitas toko, tarif pajak, rekening pencairan QRIS, dan reset data."
+        actions={
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={isSaving}
+            className="btn-primary"
+          >
+            <Save size={15} />
+            <span>{isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}</span>
+          </button>
+        }
+      />
 
-      <div className="glass" style={{ padding: '2rem', borderRadius: '16px', border: '1px solid var(--border)', maxWidth: '700px' }}>
-
+      <div style={{ maxWidth: '740px' }}>
         {/* Section 1: Informasi Toko */}
-        <div style={sectionStyle}>
+        <div className="ui-card" style={sectionCardStyle}>
           <div style={sectionHeaderStyle}>
-            <div style={{ ...sectionIconStyle, background: 'linear-gradient(135deg, var(--accent) 0%, #6366f1 100%)' }}>
-              <Store size={20} />
+            <div style={{ ...sectionIconStyle, background: 'var(--accent-soft)', color: 'var(--accent)', border: '1px solid var(--accent-border)' }}>
+              <Store size={18} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: '700', color: 'var(--text-main)' }}>Informasi Toko</h3>
-              <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>Data ini akan tampil di header struk belanja.</p>
+              <h3 className="section-title">Informasi Toko</h3>
+              <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>Data ini akan tampil di header struk belanja dan sidebar.</p>
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             {/* Logo Toko */}
             <div>
               <label style={labelStyle}>Logo Toko</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
                 <div style={{
-                  width: '80px',
-                  height: '80px',
-                  borderRadius: '16px',
-                  border: '2px dashed var(--border)',
-                  backgroundColor: 'var(--bg-hover)',
+                  width: '76px',
+                  height: '76px',
+                  borderRadius: '12px',
+                  border: '1.5px dashed var(--border)',
+                  backgroundColor: 'var(--bg-subtle)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -251,67 +262,43 @@ const Settings = () => {
                   position: 'relative'
                 }}>
                   {settings.store_logo ? (
-                    <img 
-                      src={settings.store_logo} 
-                      alt="Logo Toko" 
-                      style={{ width: '100%', height: '100%', objectFit: 'contain', padding: '4px' }} 
+                    <img
+                      src={settings.store_logo}
+                      alt="Logo Toko"
+                      style={{ width: '100%', height: '100%', objectFit: 'contain', padding: '4px' }}
                     />
                   ) : (
-                    <Store size={32} style={{ color: 'var(--text-muted)' }} />
+                    <Store size={28} style={{ color: 'var(--text-muted)' }} />
                   )}
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <input 
-                      type="file" 
-                      ref={fileInputRef} 
-                      onChange={handleLogoUpload} 
-                      accept="image/png, image/jpeg, image/webp, image/svg+xml" 
-                      style={{ display: 'none' }} 
+                    <input
+                      type="file"
+                      ref={fileInputRef}
+                      onChange={handleLogoUpload}
+                      accept="image/png, image/jpeg, image/webp, image/svg+xml"
+                      style={{ display: 'none' }}
                     />
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="btn-outline hover-bg"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '8px 16px',
-                        borderRadius: '8px',
-                        border: '1px solid var(--border)',
-                        backgroundColor: 'var(--bg-panel)',
-                        color: 'var(--text-main)',
-                        fontSize: '13px',
-                        fontWeight: '600',
-                        cursor: 'pointer'
-                      }}
+                      className="btn-outline"
                     >
-                      <Upload size={16} />
-                      {settings.store_logo ? 'Ganti Logo' : 'Upload Logo'}
+                      <Upload size={15} />
+                      <span>{settings.store_logo ? 'Ganti Logo' : 'Upload Logo'}</span>
                     </button>
 
                     {settings.store_logo && (
                       <button
                         type="button"
                         onClick={handleRemoveLogo}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          padding: '8px 14px',
-                          borderRadius: '8px',
-                          border: '1px solid var(--danger)',
-                          backgroundColor: 'var(--danger-bg, rgba(239, 68, 68, 0.1))',
-                          color: 'var(--danger)',
-                          fontSize: '13px',
-                          fontWeight: '600',
-                          cursor: 'pointer'
-                        }}
+                        className="btn-outline"
+                        style={{ color: 'var(--danger)', borderColor: 'var(--danger-border)', backgroundColor: 'var(--danger-bg)' }}
                       >
-                        <Trash2 size={16} />
-                        Hapus
+                        <Trash2 size={15} />
+                        <span>Hapus</span>
                       </button>
                     )}
                   </div>
@@ -324,23 +311,26 @@ const Settings = () => {
 
             {settings.store_code && (
               <div style={{
-                background: 'var(--bg-hover)',
+                background: 'var(--bg-subtle)',
                 border: '1px solid var(--border)',
-                borderRadius: '14px',
-                padding: '16px 20px',
+                borderRadius: '10px',
+                padding: '14px 16px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: '12px'
+                gap: '12px',
+                flexWrap: 'wrap'
               }}>
                 <div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                     KODE TOKO (KASIR LOGIN)
                   </div>
-                  <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--accent)', letterSpacing: '1.5px', marginTop: '2px' }}>
-                    {settings.store_code}
+                  <div style={{ marginTop: '4px' }}>
+                    <span className="dt-code" style={{ fontSize: '1.05rem', padding: '3px 10px', letterSpacing: '0.08em', color: 'var(--accent)', borderColor: 'var(--accent-border)', backgroundColor: 'var(--accent-soft)' }}>
+                      {settings.store_code}
+                    </span>
                   </div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
                     Berikan kode ini kepada kasir Anda saat login di perangkat kasir.
                   </div>
                 </div>
@@ -350,24 +340,10 @@ const Settings = () => {
                     navigator.clipboard.writeText(settings.store_code);
                     toast.success(`Kode Toko "${settings.store_code}" berhasil disalin!`);
                   }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    background: 'var(--bg-panel)',
-                    border: '1px solid var(--border)',
-                    padding: '10px 16px',
-                    borderRadius: '10px',
-                    fontSize: '13px',
-                    fontWeight: '700',
-                    cursor: 'pointer',
-                    color: 'var(--text-main)',
-                    boxShadow: 'var(--shadow-sm)',
-                    flexShrink: 0
-                  }}
+                  className="btn-outline"
                 >
-                  <Copy size={16} color="var(--accent)" />
-                  Salin Kode
+                  <Copy size={14} style={{ color: 'var(--accent)' }} />
+                  <span>Salin Kode</span>
                 </button>
               </div>
             )}
@@ -400,18 +376,18 @@ const Settings = () => {
         </div>
 
         {/* Section 2: Keuangan & Struk */}
-        <div style={sectionStyle}>
+        <div className="ui-card" style={sectionCardStyle}>
           <div style={sectionHeaderStyle}>
-            <div style={{ ...sectionIconStyle, background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)' }}>
-              <Receipt size={20} />
+            <div style={{ ...sectionIconStyle, background: 'var(--success-soft)', color: 'var(--success)', border: '1px solid var(--success-border)' }}>
+              <Receipt size={18} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: '700', color: 'var(--text-main)' }}>Keuangan & Struk</h3>
-              <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>Atur tarif pajak dan catatan kaki struk.</p>
+              <h3 className="section-title">Keuangan & Struk</h3>
+              <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>Atur tarif pajak PPN dan catatan kaki struk.</p>
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
             <div>
               <label style={labelStyle}>Persentase PPN (%)</label>
               <div style={{ position: 'relative' }}>
@@ -419,14 +395,14 @@ const Settings = () => {
                   type="number"
                   value={settings.tax_rate_percent}
                   onChange={e => setSettings({ ...settings, tax_rate_percent: e.target.value })}
-                  className="premium-input"
+                  className="premium-input tabular-nums"
                   placeholder="11"
                   min="0"
                   max="100"
                   step="0.5"
                   style={{ paddingRight: '2.5rem' }}
                 />
-                <span style={{ position: 'absolute', right: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold', fontSize: '1rem' }}>%</span>
+                <span style={{ position: 'absolute', right: '0.9rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 700, fontSize: '0.9rem' }}>%</span>
               </div>
             </div>
             <div>
@@ -443,37 +419,34 @@ const Settings = () => {
         </div>
 
         {/* Section 3: Rekening Pencairan Dana & Pembayaran Digital */}
-        <div style={sectionStyle}>
+        <div className="ui-card" style={sectionCardStyle}>
           <div style={sectionHeaderStyle}>
-            <div style={{ ...sectionIconStyle, background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' }}>
-              <CreditCard size={20} />
+            <div style={{ ...sectionIconStyle, background: 'var(--accent-soft)', color: 'var(--accent)', border: '1px solid var(--accent-border)' }}>
+              <CreditCard size={18} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: '700', color: 'var(--text-main)' }}>Rekening Pencairan Dana (QRIS & Digital)</h3>
-              <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>Uang hasil penjualan QRIS pelanggan akan otomatis masuk & dicairkan ke rekening ini.</p>
+              <h3 className="section-title">Rekening Pencairan Dana (QRIS & Digital)</h3>
+              <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>Uang hasil penjualan QRIS pelanggan akan otomatis masuk & dicairkan ke rekening ini.</p>
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
             {/* Status Banner Otomatis */}
             <div style={{
-              background: 'rgba(22, 163, 74, 0.1)',
-              border: '1px solid rgba(22, 163, 74, 0.3)',
-              borderRadius: '12px',
-              padding: '0.85rem 1rem',
+              background: 'var(--success-soft)',
+              border: '1px solid var(--success-border)',
+              borderRadius: '10px',
+              padding: '0.75rem 1rem',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               flexWrap: 'wrap',
               gap: '0.5rem'
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <CheckCircle2 size={20} color="#16a34a" />
-                <span style={{ fontWeight: '700', fontSize: '0.9rem', color: '#16a34a' }}>
-                  QRIS Dinamis Kasir: AKTIF & Siap Pakai
-                </span>
-              </div>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              <StatusBadge variant="success" icon={CheckCircle2}>
+                QRIS Dinamis Kasir: AKTIF & Siap Pakai
+              </StatusBadge>
+              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                 Otomatis terhubung ke Master Gateway
               </span>
             </div>
@@ -512,7 +485,7 @@ const Settings = () => {
                 type="text"
                 value={settings.payout_account_number}
                 onChange={e => setSettings({ ...settings, payout_account_number: e.target.value })}
-                className="premium-input"
+                className="premium-input tabular-nums"
                 placeholder="Contoh: 8820192831"
               />
             </div>
@@ -533,32 +506,22 @@ const Settings = () => {
             </div>
 
             {/* Collapsible Advanced API Settings */}
-            <div style={{ marginTop: '0.5rem', borderTop: '1px dashed var(--border)', paddingTop: '1rem' }}>
+            <div style={{ marginTop: '0.25rem', borderTop: '1px dashed var(--border)', paddingTop: '1rem' }}>
               <button
                 type="button"
                 onClick={() => setShowAdvancedApi(!showAdvancedApi)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--accent)',
-                  fontWeight: '600',
-                  fontSize: '0.85rem',
-                  cursor: 'pointer',
-                  padding: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem'
-                }}
+                className="dt-action-btn"
               >
-                {showAdvancedApi ? '▼ Sembunyikan Kunci API Mandiri' : '▶ Pengaturan Kunci API Mandiri (Opsional untuk Developer)'}
+                {showAdvancedApi ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                <span>{showAdvancedApi ? 'Sembunyikan Kunci API Mandiri' : 'Pengaturan Kunci API Mandiri (Opsional untuk Developer)'}</span>
               </button>
 
               {showAdvancedApi && (
                 <div style={{
                   marginTop: '1rem',
-                  background: 'var(--bg-hover)',
-                  borderRadius: '12px',
-                  padding: '1.25rem',
+                  background: 'var(--bg-subtle)',
+                  borderRadius: '10px',
+                  padding: '1.15rem',
                   border: '1px solid var(--border)',
                   display: 'flex',
                   flexDirection: 'column',
@@ -571,19 +534,19 @@ const Settings = () => {
                   {/* Mode Lingkungan */}
                   <div>
                     <label style={labelStyle}>Mode Lingkungan (Environment)</label>
-                    <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
                       <label style={{
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '0.4rem',
+                        gap: '6px',
                         padding: '8px 14px',
                         borderRadius: '8px',
-                        border: !settings.midtrans_is_production ? '2px solid #0284c7' : '1px solid var(--border)',
-                        backgroundColor: !settings.midtrans_is_production ? 'rgba(2, 132, 199, 0.1)' : 'var(--bg-card)',
+                        border: !settings.midtrans_is_production ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                        backgroundColor: !settings.midtrans_is_production ? 'var(--accent-soft)' : 'var(--bg-panel)',
                         cursor: 'pointer',
-                        fontWeight: '600',
+                        fontWeight: 600,
                         fontSize: '0.85rem',
-                        color: !settings.midtrans_is_production ? '#0284c7' : 'var(--text-main)',
+                        color: !settings.midtrans_is_production ? 'var(--accent)' : 'var(--text-main)',
                       }}>
                         <input
                           type="radio"
@@ -591,21 +554,22 @@ const Settings = () => {
                           checked={!settings.midtrans_is_production}
                           onChange={() => setSettings({ ...settings, midtrans_is_production: false })}
                         />
-                        <span>🧪 Sandbox</span>
+                        <FlaskConical size={14} />
+                        <span>Sandbox</span>
                       </label>
 
                       <label style={{
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '0.4rem',
+                        gap: '6px',
                         padding: '8px 14px',
                         borderRadius: '8px',
-                        border: settings.midtrans_is_production ? '2px solid #16a34a' : '1px solid var(--border)',
-                        backgroundColor: settings.midtrans_is_production ? 'rgba(22, 163, 74, 0.1)' : 'var(--bg-card)',
+                        border: settings.midtrans_is_production ? '1.5px solid var(--success)' : '1px solid var(--border)',
+                        backgroundColor: settings.midtrans_is_production ? 'var(--success-soft)' : 'var(--bg-panel)',
                         cursor: 'pointer',
-                        fontWeight: '600',
+                        fontWeight: 600,
                         fontSize: '0.85rem',
-                        color: settings.midtrans_is_production ? '#16a34a' : 'var(--text-main)',
+                        color: settings.midtrans_is_production ? 'var(--success)' : 'var(--text-main)',
                       }}>
                         <input
                           type="radio"
@@ -613,7 +577,8 @@ const Settings = () => {
                           checked={settings.midtrans_is_production}
                           onChange={() => setSettings({ ...settings, midtrans_is_production: true })}
                         />
-                        <span>🚀 Production (Live)</span>
+                        <Rocket size={14} />
+                        <span>Production (Live)</span>
                       </label>
                     </div>
                   </div>
@@ -669,137 +634,123 @@ const Settings = () => {
 
         {/* Save Button */}
         <button
+          type="button"
           onClick={handleSave}
           disabled={isSaving}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '0.5rem',
-            width: '100%',
-            background: isSaving ? 'var(--text-muted)' : 'linear-gradient(135deg, var(--accent) 0%, #6366f1 100%)',
-            color: 'white',
-            border: 'none',
-            padding: '0.85rem',
-            borderRadius: '12px',
-            fontWeight: 'bold',
-            fontSize: '1rem',
-            cursor: isSaving ? 'not-allowed' : 'pointer',
-            transition: 'all 0.2s',
-            boxShadow: isSaving ? 'none' : '0 4px 12px rgba(59,130,246,0.3)',
-          }}
+          className="btn-primary"
+          style={{ width: '100%', minHeight: '42px', fontSize: '0.92rem', marginBottom: '1.5rem' }}
         >
-          <Save size={20} />
-          {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
+          <Save size={16} />
+          <span>{isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}</span>
         </button>
 
         {/* Zona Berbahaya: Reset Data Toko */}
-        <div style={{
-          marginTop: '3rem',
-          padding: '24px',
-          background: 'var(--bg-card)',
-          borderRadius: '16px',
-          border: '1.5px solid rgba(239, 68, 68, 0.35)',
-          boxShadow: '0 4px 20px rgba(239, 68, 68, 0.08)'
-        }}>
+        <div
+          className="ui-card"
+          style={{
+            padding: '1.5rem',
+            borderColor: 'var(--danger-border)',
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
             <div style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '12px',
-              background: 'rgba(239, 68, 68, 0.12)',
-              color: '#ef4444',
+              width: '38px',
+              height: '38px',
+              borderRadius: '10px',
+              background: 'var(--danger-bg)',
+              color: 'var(--danger)',
+              border: '1px solid var(--danger-border)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               flexShrink: 0
             }}>
-              <AlertTriangle size={24} />
+              <AlertTriangle size={18} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '800', color: '#ef4444' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--danger)' }}>
                 Zona Berbahaya: Reset Data Toko
               </h3>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+              <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                 Fitur ini akan menghapus data operasional toko secara permanen. Geser slider di bawah untuk konfirmasi guna mencegah klik tidak sengaja.
               </p>
             </div>
           </div>
 
           {/* Opsi Mode Reset */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px', marginBottom: '20px' }}>
-            <div 
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px', marginBottom: '18px' }}>
+            <div
               onClick={() => !isResetting && setResetMode('all_data')}
               style={{
                 padding: '14px 16px',
-                borderRadius: '12px',
-                border: resetMode === 'all_data' ? '2px solid #ef4444' : '1px solid var(--border)',
-                background: resetMode === 'all_data' ? 'rgba(239, 68, 68, 0.06)' : 'var(--bg-hover)',
+                borderRadius: '10px',
+                border: resetMode === 'all_data' ? '1.5px solid var(--danger)' : '1px solid var(--border)',
+                background: resetMode === 'all_data' ? 'var(--danger-bg)' : 'var(--bg-subtle)',
                 cursor: isResetting ? 'not-allowed' : 'pointer',
                 transition: 'all 0.2s',
                 display: 'flex',
-                gap: '12px',
+                gap: '10px',
                 alignItems: 'flex-start'
               }}
             >
-              <input 
-                type="radio" 
-                name="reset_mode" 
-                checked={resetMode === 'all_data'} 
+              <input
+                type="radio"
+                name="reset_mode"
+                checked={resetMode === 'all_data'}
                 onChange={() => setResetMode('all_data')}
                 disabled={isResetting}
-                style={{ marginTop: '3px', accentColor: '#ef4444', cursor: 'pointer' }}
+                style={{ marginTop: '3px', accentColor: 'var(--danger)', cursor: 'pointer' }}
               />
               <div>
-                <div style={{ fontSize: '0.92rem', fontWeight: '800', color: resetMode === 'all_data' ? '#ef4444' : 'var(--text-main)' }}>
+                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: resetMode === 'all_data' ? 'var(--danger)' : 'var(--text-main)' }}>
                   Reset Total Semua Data (Rekomendasi Pabrik)
                 </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.4 }}>
-                  Menghapus <b>seluruh</b> riwayat transaksi penjualan, retur, kasir, jurnal, pengeluaran, serta <b>master produk, kategori, bahan, supplier, dan voucher</b>. Toko kembali bersih total. Akun login Anda tetap aman.
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.45 }}>
+                  Menghapus <strong>seluruh</strong> riwayat transaksi penjualan, retur, kasir, jurnal, pengeluaran, serta <strong>master produk, kategori, bahan, supplier, dan voucher</strong>. Toko kembali bersih total. Akun login Anda tetap aman.
                 </div>
               </div>
             </div>
 
-            <div 
+            <div
               onClick={() => !isResetting && setResetMode('transactions_only')}
               style={{
                 padding: '14px 16px',
-                borderRadius: '12px',
-                border: resetMode === 'transactions_only' ? '2px solid #f97316' : '1px solid var(--border)',
-                background: resetMode === 'transactions_only' ? 'rgba(249, 115, 22, 0.06)' : 'var(--bg-hover)',
+                borderRadius: '10px',
+                border: resetMode === 'transactions_only' ? '1.5px solid var(--warning)' : '1px solid var(--border)',
+                background: resetMode === 'transactions_only' ? 'var(--warning-soft)' : 'var(--bg-subtle)',
                 cursor: isResetting ? 'not-allowed' : 'pointer',
                 transition: 'all 0.2s',
                 display: 'flex',
-                gap: '12px',
+                gap: '10px',
                 alignItems: 'flex-start'
               }}
             >
-              <input 
-                type="radio" 
-                name="reset_mode" 
-                checked={resetMode === 'transactions_only'} 
+              <input
+                type="radio"
+                name="reset_mode"
+                checked={resetMode === 'transactions_only'}
                 onChange={() => setResetMode('transactions_only')}
                 disabled={isResetting}
-                style={{ marginTop: '3px', accentColor: '#f97316', cursor: 'pointer' }}
+                style={{ marginTop: '3px', accentColor: 'var(--warning)', cursor: 'pointer' }}
               />
               <div>
-                <div style={{ fontSize: '0.92rem', fontWeight: '800', color: resetMode === 'transactions_only' ? '#ea580c' : 'var(--text-main)' }}>
+                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: resetMode === 'transactions_only' ? 'var(--warning)' : 'var(--text-main)' }}>
                   Reset Transaksi & Pembukuan Saja
                 </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.4 }}>
-                  Hanya menghapus riwayat penjualan, retur, sesi kasir, jurnal, mutasi stok, dan biaya. <b>Master produk & kategori Anda tetap tersimpan</b> (stok otomatis dinolkan).
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.45 }}>
+                  Hanya menghapus riwayat penjualan, retur, sesi kasir, jurnal, mutasi stok, dan biaya. <strong>Master produk & kategori Anda tetap tersimpan</strong> (stok otomatis dinolkan).
                 </div>
               </div>
             </div>
           </div>
 
           {/* Validasi Seret dari Kiri ke Kanan */}
-          <div style={{ marginTop: '16px' }}>
-            <div style={{ fontSize: '0.82rem', fontWeight: '700', color: '#dc2626', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <ShieldAlert size={16} />
+          <div style={{ marginTop: '14px' }}>
+            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--danger)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <ShieldAlert size={15} />
               <span>Validasi Pengaman: Seret tombol bulat merah dari Kiri ke Kanan untuk Reset</span>
             </div>
-            <SlideToConfirm 
+            <SlideToConfirm
               onConfirm={handleResetStore}
               isLoading={isResetting}
               disabled={isResetting}

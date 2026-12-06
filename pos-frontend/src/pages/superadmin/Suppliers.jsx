@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
+import { PageHeader, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { Truck, Plus, Edit2, Trash2, Search, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
@@ -114,112 +115,124 @@ const Suppliers = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const paginatedData = filteredSuppliers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-  useEffect(() => { setCurrentPage(1); }, [search]);
-
 
   return (
     <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0, color: 'var(--text-main)' }}>Supplier</h1>
-          <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0' }}>Kelola daftar supplier atau pemasok barang.</p>
-        </div>
-        <button 
-          onClick={() => handleOpenModal()} 
-          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--accent)', color: 'white', border: 'none', padding: '0.75rem 1.25rem', borderRadius: '12px', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)' }}
-          className="hover-scale"
-        >
-          <Plus size={20} />
-          Tambah Supplier
-        </button>
-      </div>
+      <PageHeader
+        title="Supplier"
+        description="Kelola daftar supplier atau pemasok barang."
+        actions={
+          <button type="button" onClick={() => handleOpenModal()} className="btn-primary">
+            <Plus size={16} />
+            <span>Tambah Supplier</span>
+          </button>
+        }
+      />
 
-      <div className="glass" style={{ padding: '1.5rem', borderRadius: '16px', border: '1px solid var(--border-color)', marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem' }}>
-          <div style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
-            <Search size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-            <input 
-              type="text" 
-              placeholder="Cari supplier..." 
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="premium-input"
-              style={{ paddingLeft: '2.5rem', width: '100%' }}
-            />
+      <div className="dt-card">
+        <div className="dt-toolbar">
+          <div className="dt-toolbar-left">
+            <div className="dt-search">
+              <span className="dt-search-icon"><Search size={14} /></span>
+              <input
+                type="text"
+                placeholder="Cari supplier..."
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
+              />
+            </div>
           </div>
         </div>
 
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>Memuat data...</div>
-        ) : paginatedData.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>
-            <Truck size={48} style={{ opacity: 0.3, marginBottom: '1rem' }} />
-            <p>Tidak ada supplier yang ditemukan.</p>
-          </div>
-        ) : (
-          <div className="table-responsive">
-            <Pagination 
-              position="top"
-              currentPage={currentPage} 
-              totalItems={filteredSuppliers.length} 
-              itemsPerPage={itemsPerPage} 
-              onPageChange={setCurrentPage} 
-              onItemsPerPageChange={setItemsPerPage}
-              label="supplier"
-            />
-            <table className="modern-table">
-              <thead>
-                <tr>
-                  <th>Nama Supplier</th>
-                  <th>Kontak Person</th>
-                  <th>Telepon</th>
-                  <th>Alamat</th>
-                  <th style={{ width: '100px', textAlign: 'center' }}>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedData.map(supplier => (
+        <div className="dt-table-wrap">
+          <table className="dt-table">
+            <thead>
+              <tr>
+                <th>Nama Supplier</th>
+                <th>Kontak Person</th>
+                <th>Telepon</th>
+                <th>Alamat</th>
+                <th className="text-right" style={{ width: '110px' }}>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <TableSkeleton rows={6} cols={5} />
+              ) : paginatedData.length === 0 ? (
+                <EmptyState
+                  icon={Truck}
+                  title="Tidak ada supplier yang ditemukan"
+                  description={search ? 'Coba kata kunci pencarian lain.' : 'Tambahkan supplier baru untuk mencatat pemasok.'}
+                  colSpan={5}
+                />
+              ) : (
+                paginatedData.map(supplier => (
                   <tr key={supplier.id}>
-                    <td style={{ fontWeight: '600', color: 'var(--text-main)' }}>{supplier.name}</td>
-                    <td style={{ color: 'var(--text-main)' }}>{supplier.contact_person || '-'}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>{supplier.phone || '-'}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>{supplier.address || '-'}</td>
                     <td>
-                      <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
-                        <button onClick={() => handleOpenModal(supplier)} className="table-action-btn edit" title="Edit"><Edit2 size={15} /></button>
-                        <button onClick={() => handleDelete(supplier.id, supplier.name)} className="table-action-btn delete" title="Hapus"><Trash2 size={15} /></button>
+                      <div className="dt-cell-title">{supplier.name}</div>
+                    </td>
+                    <td style={{ color: 'var(--text-main)' }}>{supplier.contact_person || '-'}</td>
+                    <td className="tabular-nums" style={{ color: 'var(--text-muted)' }}>{supplier.phone || '-'}</td>
+                    <td style={{ color: 'var(--text-muted)' }}>{supplier.address || '-'}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="dt-actions">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenModal(supplier)}
+                          className="dt-action-btn icon-only"
+                          title="Edit Supplier"
+                          aria-label="Edit Supplier"
+                        >
+                          <Edit2 size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(supplier.id, supplier.name)}
+                          className="dt-action-btn icon-only danger"
+                          title="Hapus Supplier"
+                          aria-label="Hapus Supplier"
+                        >
+                          <Trash2 size={14} />
+                        </button>
                       </div>
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <Pagination 
-              position="bottom"
-              currentPage={currentPage} 
-              totalItems={filteredSuppliers.length} 
-              itemsPerPage={itemsPerPage} 
-              onPageChange={setCurrentPage} 
-            />
-          </div>
-        )}
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <Pagination
+          currentPage={currentPage}
+          totalItems={filteredSuppliers.length}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={setItemsPerPage}
+          label="supplier"
+        />
       </div>
 
       {isModalOpen && (
-        <div className="modal-overlay" onClick={handleCloseModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', zIndex: 9999, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
-          <div className="modal-content animate-slide-up glass" onClick={(e) => e.stopPropagation()} style={{ padding: '2rem', borderRadius: '24px', width: '100%', maxWidth: '500px', position: 'relative' }}>
-            <button onClick={handleCloseModal} style={{ position: 'absolute', right: '1.5rem', top: '1.5rem', background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={24} /></button>
-            <h2 style={{ margin: '0 0 1.5rem 0', fontSize: '1.4rem', fontWeight: '800', color: 'var(--text-main)' }}>
+        <div className="modal-overlay" onClick={handleCloseModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 9999, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
+          <div className="modal-content animate-slide-up ui-card" onClick={(e) => e.stopPropagation()} style={{ padding: '1.5rem', borderRadius: '14px', width: '100%', maxWidth: '500px', position: 'relative' }}>
+            <button type="button" onClick={handleCloseModal} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup">
+              <X size={16} />
+            </button>
+            <h2 style={{ margin: '0 0 1.25rem 0', fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-main)' }}>
               {formData.id ? 'Edit Supplier' : 'Tambah Supplier'}
             </h2>
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '600', color: 'var(--text-secondary)' }}>Nama Supplier <span style={{color: 'var(--danger)'}}>*</span></label>
-                <input 
-                  type="text" 
-                  value={formData.name} 
-                  onChange={e => setFormData({...formData, name: e.target.value})} 
-                  className="premium-input" 
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Nama Supplier <span style={{color: 'var(--danger)'}}>*</span></label>
+                <input
+                  type="text"
+                  value={formData.name}
+                  onChange={e => setFormData({...formData, name: e.target.value})}
+                  className="premium-input"
                   placeholder="Contoh: PT. Sumber Makmur"
                   disabled={isSubmitting}
                   required
@@ -227,42 +240,42 @@ const Suppliers = () => {
               </div>
               <div style={{ display: 'flex', gap: '1rem' }}>
                 <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '600', color: 'var(--text-secondary)' }}>Kontak Person</label>
-                  <input 
-                    type="text" 
-                    value={formData.contact_person} 
-                    onChange={e => setFormData({...formData, contact_person: e.target.value})} 
-                    className="premium-input" 
+                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Kontak Person</label>
+                  <input
+                    type="text"
+                    value={formData.contact_person}
+                    onChange={e => setFormData({...formData, contact_person: e.target.value})}
+                    className="premium-input"
                     placeholder="Nama kontak"
                     disabled={isSubmitting}
                   />
                 </div>
                 <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '600', color: 'var(--text-secondary)' }}>Telepon</label>
-                  <input 
-                    type="text" 
-                    value={formData.phone} 
-                    onChange={e => setFormData({...formData, phone: e.target.value})} 
-                    className="premium-input" 
+                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Telepon</label>
+                  <input
+                    type="text"
+                    value={formData.phone}
+                    onChange={e => setFormData({...formData, phone: e.target.value})}
+                    className="premium-input"
                     placeholder="Nomor HP/Telepon"
                     disabled={isSubmitting}
                   />
                 </div>
               </div>
               <div>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '600', color: 'var(--text-secondary)' }}>Alamat</label>
-                <textarea 
-                  value={formData.address} 
-                  onChange={e => setFormData({...formData, address: e.target.value})} 
-                  className="premium-input" 
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Alamat</label>
+                <textarea
+                  value={formData.address}
+                  onChange={e => setFormData({...formData, address: e.target.value})}
+                  className="premium-input"
                   placeholder="Alamat lengkap supplier"
                   rows="3"
                   disabled={isSubmitting}
                 />
               </div>
-              <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem' }}>
-                <button type="button" onClick={handleCloseModal} className="btn-outline" style={{ flex: 1, padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold' }} disabled={isSubmitting}>Batal</button>
-                <button type="submit" style={{ flex: 1, background: 'var(--accent)', color: 'white', border: 'none', padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(59,130,246,0.3)' }} disabled={isSubmitting}>
+              <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem', justifyContent: 'flex-end' }}>
+                <button type="button" onClick={handleCloseModal} className="btn-outline" disabled={isSubmitting}>Batal</button>
+                <button type="submit" className="btn-primary" disabled={isSubmitting}>
                   {isSubmitting ? 'Menyimpan...' : 'Simpan'}
                 </button>
               </div>

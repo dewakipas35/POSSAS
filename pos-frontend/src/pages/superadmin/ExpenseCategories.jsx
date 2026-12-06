@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
+import { PageHeader, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import {
     Search,
     Plus,
@@ -8,7 +9,7 @@ import {
     Trash2,
     X,
     Tag,
-    CheckCircle,
+    RotateCcw,
     CircleDollarSign,
     Zap,
     Droplet,
@@ -163,155 +164,140 @@ const ExpenseCategories = () => {
     const filteredCategories = categories.filter(cat => 
         cat.name.toLowerCase().includes(searchQuery.toLowerCase())
     );
-  const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage, setItemsPerPage] = useState(10);
-  const paginatedData = filteredCategories.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-  useEffect(() => { setCurrentPage(1); }, [searchQuery]);
-
+    const [currentPage, setCurrentPage] = useState(1);
+    const [itemsPerPage, setItemsPerPage] = useState(10);
+    const paginatedData = filteredCategories.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
     const renderIcon = (iconName, color) => {
         const IconComponent = EXPENSE_ICON_MAP[iconName] || Tag;
         return (
-            <div style={{ width: '36px', height: '36px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: `${color}20`, color: color }}>
-                <IconComponent size={18} />
+            <div style={{ width: '32px', height: '32px', borderRadius: '8px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', backgroundColor: `${color}1f`, color: color, border: `1px solid ${color}33` }}>
+                <IconComponent size={16} />
             </div>
         );
     };
 
     return (
-        <div className="animate-fade-in" style={{ paddingBottom: '3rem', color: 'var(--text-main)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-                <div>
-                    <h1 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0 }}>Kategori Biaya</h1>
-                    <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0' }}>Kelola kategori pengeluaran</p>
-                </div>
-                <button
-                    onClick={() => handleOpenModal()}
-                    className="hover-scale"
-                    style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        padding: '0.75rem 1.5rem',
-                        borderRadius: '12px',
-                        fontWeight: '600',
-                        backgroundColor: 'var(--accent)',
-                        color: '#ffffff',
-                        border: 'none',
-                        cursor: 'pointer'
-                    }}
-                >
-                    <Plus size={20} />
-                    <span>Tambah Kategori</span>
-                </button>
-            </div>
+        <div className="animate-fade-in" style={{ paddingBottom: '2rem', color: 'var(--text-main)' }}>
+            <PageHeader
+                title="Kategori Biaya"
+                description="Kelola kategori pengeluaran operasional toko"
+                actions={
+                    <button
+                        type="button"
+                        onClick={() => handleOpenModal()}
+                        className="btn-primary"
+                    >
+                        <Plus size={15} />
+                        <span>Tambah Kategori</span>
+                    </button>
+                }
+            />
 
-            <div className="glass" style={{
-                backgroundColor: 'var(--bg-panel)',
-                borderRadius: '16px',
-                padding: '1.5rem',
-                marginBottom: '2rem',
-                border: '1px solid var(--border)',
-                boxShadow: 'var(--shadow-sm)'
-            }}>
-                <div style={{ position: 'relative' }}>
-                    <Search style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} size={20} />
-                    <input
-                        type="text"
-                        placeholder="Cari kategori biaya..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="premium-input"
-                        style={{
-                            width: '100%',
-                            padding: '0.75rem 1rem 0.75rem 3rem',
-                            borderRadius: '12px',
-                            backgroundColor: 'var(--bg-input)',
-                            color: 'var(--text-main)',
-                            border: '1px solid var(--border)',
-                            outline: 'none'
-                        }}
-                    />
+            <div className="dt-card">
+                <div className="dt-toolbar">
+                    <div className="dt-toolbar-left" style={{ flex: '1 1 280px' }}>
+                        <div className="dt-search">
+                            <span className="dt-search-icon"><Search size={14} /></span>
+                            <input
+                                type="text"
+                                placeholder="Cari kategori biaya..."
+                                value={searchQuery}
+                                onChange={(e) => {
+                                    setSearchQuery(e.target.value);
+                                    setCurrentPage(1);
+                                }}
+                            />
+                        </div>
+                    </div>
+                    <div className="dt-toolbar-right">
+                        {searchQuery && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSearchQuery('');
+                                    setCurrentPage(1);
+                                }}
+                                className="dt-action-btn"
+                                style={{ height: '32px' }}
+                            >
+                                <RotateCcw size={13} />
+                                <span>Reset</span>
+                            </button>
+                        )}
+                    </div>
                 </div>
-            </div>
 
-            <div className="table-card">
-                <Pagination 
-                    position="top"
-                    currentPage={currentPage} 
-                    totalItems={filteredCategories.length} 
-                    itemsPerPage={itemsPerPage} 
-                    onPageChange={setCurrentPage} 
-                    onItemsPerPageChange={setItemsPerPage}
-                    label="kategori biaya"
-                />
-                <div className="table-responsive">
-                    <table className="modern-table">
+                <div className="dt-table-wrap">
+                    <table className="dt-table">
                         <thead>
                             <tr>
-                                <th style={{ width: '80px', textAlign: 'center' }}>Ikon</th>
+                                <th style={{ width: '72px', textAlign: 'center' }}>Ikon</th>
                                 <th>Nama Kategori</th>
-                                <th style={{ textAlign: 'center', width: '100px' }}>Aksi</th>
+                                <th style={{ textAlign: 'right', width: '110px' }}>Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
                             {isLoading ? (
-                                <tr>
-                                    <td colSpan="3" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                        Memuat data...
-                                    </td>
-                                </tr>
+                                <TableSkeleton rows={5} cols={3} />
                             ) : paginatedData.length > 0 ? (
                                 paginatedData.map((category) => (
                                     <tr key={category.id}>
                                         <td style={{ textAlign: 'center' }}>
-                                            <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                                                {renderIcon(category.icon, category.color)}
-                                            </div>
+                                            {renderIcon(category.icon, category.color)}
                                         </td>
-                                        <td style={{ fontWeight: '600', color: 'var(--text-main)' }}>{category.name}</td>
                                         <td>
-                                            <div style={{ display: 'flex', justifyContent: 'center', gap: '4px' }}>
+                                            <span className="dt-cell-title">{category.name}</span>
+                                        </td>
+                                        <td style={{ textAlign: 'right' }}>
+                                            <div className="dt-actions">
                                                 <button
+                                                    type="button"
                                                     onClick={() => handleOpenModal(category)}
-                                                    className="table-action-btn edit"
+                                                    className="dt-action-btn icon-only"
                                                     title="Edit"
+                                                    aria-label="Edit kategori"
                                                 >
-                                                    <Edit2 size={15} />
+                                                    <Edit2 size={14} />
                                                 </button>
                                                 <button
+                                                    type="button"
                                                     onClick={() => handleDelete(category.id)}
-                                                    className="table-action-btn delete"
+                                                    className="dt-action-btn icon-only danger"
                                                     title="Hapus"
+                                                    aria-label="Hapus kategori"
                                                 >
-                                                    <Trash2 size={15} />
+                                                    <Trash2 size={14} />
                                                 </button>
                                             </div>
                                         </td>
                                     </tr>
                                 ))
                             ) : (
-                                <tr>
-                                    <td colSpan="3" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                        Tidak ada kategori ditemukan
-                                    </td>
-                                </tr>
+                                <EmptyState
+                                    colSpan={3}
+                                    icon={Tag}
+                                    title="Tidak ada kategori ditemukan"
+                                    description={searchQuery ? 'Coba kata kunci pencarian lain.' : 'Tambahkan kategori biaya untuk mulai mengelompokkan pengeluaran.'}
+                                />
                             )}
                         </tbody>
                     </table>
                 </div>
-                <Pagination 
-                    position="bottom"
-                    currentPage={currentPage} 
-                    totalItems={filteredCategories.length} 
-                    itemsPerPage={itemsPerPage} 
-                    onPageChange={setCurrentPage} 
+
+                <Pagination
+                    currentPage={currentPage}
+                    totalItems={filteredCategories.length}
+                    itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage}
+                    onItemsPerPageChange={setItemsPerPage}
+                    label="kategori biaya"
                 />
             </div>
 
             {/* Modal */}
             {isModalOpen && (
-                <div 
+                <div
                     onClick={() => { if (!isSubmitting) handleCloseModal(); }}
                     style={{
                         position: 'fixed',
@@ -319,8 +305,7 @@ const ExpenseCategories = () => {
                         left: 0,
                         right: 0,
                         bottom: 0,
-                        backgroundColor: 'rgba(0, 0, 0, 0.5)',
-                        backdropFilter: 'blur(4px)',
+                        backgroundColor: 'rgba(9, 9, 11, 0.55)',
                         display: 'flex',
                         justifyContent: 'center',
                         alignItems: 'flex-start',
@@ -330,58 +315,51 @@ const ExpenseCategories = () => {
                         padding: '24px'
                     }}
                 >
-                    <div className="glass animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
+                    <div className="animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
                         backgroundColor: 'var(--bg-panel)',
-                        borderRadius: '16px',
+                        border: '1px solid var(--border)',
+                        borderRadius: 'var(--radius-lg)',
                         width: '100%',
                         maxWidth: '450px',
-                        boxShadow: 'var(--shadow-lg)'
+                        boxShadow: 'var(--shadow-xl)'
                     }}>
                         <div style={{
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
-                            padding: '1.5rem',
+                            padding: '18px 22px',
                             borderBottom: '1px solid var(--border)'
                         }}>
-                            <h2 style={{ fontSize: '1.25rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-main)', margin: 0 }}>
-                                <Tag size={24} style={{ color: 'var(--accent)' }} />
+                            <h2 style={{ fontSize: '16px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-main)', margin: 0 }}>
+                                <Tag size={18} style={{ color: 'var(--accent)' }} />
                                 {formData.id ? 'Edit Kategori' : 'Tambah Kategori'}
                             </h2>
-                            <button 
+                            <button
                                 type="button"
                                 disabled={isSubmitting}
-                                onClick={() => { if (!isSubmitting) handleCloseModal(); }} 
-                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.5 : 1 }}
+                                onClick={() => { if (!isSubmitting) handleCloseModal(); }}
+                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.5 : 1, padding: '4px', display: 'flex' }}
                             >
-                                <X size={24} />
+                                <X size={18} />
                             </button>
                         </div>
-                        <form onSubmit={handleSubmit} style={{ padding: '1.5rem' }}>
+                        <form onSubmit={handleSubmit} style={{ padding: '20px 22px' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
                                 <div>
-                                    <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: '500', marginBottom: '0.5rem', color: 'var(--text-muted)' }}>Nama Kategori</label>
+                                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-main)' }}>Nama Kategori</label>
                                     <input
                                         type="text"
                                         required
                                         value={formData.name}
                                         onChange={(e) => setFormData({...formData, name: e.target.value})}
                                         className="premium-input"
-                                        style={{
-                                            width: '100%',
-                                            padding: '0.75rem 1rem',
-                                            borderRadius: '12px',
-                                            backgroundColor: 'var(--bg-input)',
-                                            color: 'var(--text-main)',
-                                            border: '1px solid var(--border)',
-                                            outline: 'none'
-                                        }}
+                                        style={{ width: '100%' }}
                                         placeholder="Contoh: Operasional"
                                     />
                                 </div>
                                 <div style={{ display: 'flex', gap: '1rem' }}>
                                     <div style={{ flex: 1 }}>
-                                        <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: '500', marginBottom: '0.5rem', color: 'var(--text-muted)' }}>Warna</label>
+                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-main)' }}>Warna</label>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                             <input
                                                 type="color"
@@ -396,19 +374,14 @@ const ExpenseCategories = () => {
                                                 className="premium-input"
                                                 style={{
                                                     flex: 1,
-                                                    padding: '0.5rem',
-                                                    borderRadius: '8px',
-                                                    backgroundColor: 'var(--bg-input)',
-                                                    color: 'var(--text-main)',
-                                                    border: '1px solid var(--border)',
                                                     textTransform: 'uppercase',
-                                                    fontSize: '0.875rem'
+                                                    fontSize: '13px'
                                                 }}
                                             />
                                         </div>
                                     </div>
                                     <div style={{ flex: 1 }}>
-                                        <label style={{ display: 'block', fontSize: '0.875rem', fontWeight: '500', marginBottom: '0.5rem', color: 'var(--text-muted)' }}>Icon</label>
+                                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-main)' }}>Icon</label>
                                         <CustomSelect
                                             value={formData.icon}
                                             onChange={(e) => setFormData({...formData, icon: e.target.value})}
@@ -419,37 +392,19 @@ const ExpenseCategories = () => {
                                     </div>
                                 </div>
                             </div>
-                            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+                            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
                                 <button
                                     type="button"
                                     onClick={handleCloseModal}
-                                    className="btn-outline hover-bg"
-                                    style={{
-                                        padding: '0.75rem 1.5rem',
-                                        borderRadius: '12px',
-                                        fontWeight: '600',
-                                        backgroundColor: 'transparent',
-                                        border: '1px solid var(--border)',
-                                        color: 'var(--text-main)',
-                                        cursor: 'pointer'
-                                    }}
+                                    className="btn-outline"
                                     disabled={isSubmitting}
                                 >
                                     Batal
                                 </button>
                                 <button
                                     type="submit"
-                                    className="hover-scale"
-                                    style={{
-                                        padding: '0.75rem 1.5rem',
-                                        borderRadius: '12px',
-                                        fontWeight: '600',
-                                        backgroundColor: 'var(--accent)',
-                                        color: '#ffffff',
-                                        border: 'none',
-                                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
-                                        opacity: isSubmitting ? 0.7 : 1
-                                    }}
+                                    className="btn-primary"
+                                    style={{ opacity: isSubmitting ? 0.7 : 1, cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
                                     disabled={isSubmitting}
                                 >
                                     <span>{isSubmitting ? 'Menyimpan...' : 'Simpan'}</span>

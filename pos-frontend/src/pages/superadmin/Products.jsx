@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
 import CustomSelect from '../../components/CustomSelect';
-import { Plus, Edit2, Trash2, Search, X, Package, SlidersHorizontal, Loader2 } from 'lucide-react';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
+import { Plus, Edit2, Trash2, Search, X, Package, SlidersHorizontal, Loader2, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
@@ -227,142 +228,113 @@ const Products = () => {
 
   return (
     <div className="animate-fade-in" style={{ paddingBottom: '2rem' }}>
-      {/* Page Header */}
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Produk</h1>
-          <p className="page-subtitle">
-            Kelola katalog barang, harga jual, harga modal, dan penyesuaian stok toko.
-          </p>
-        </div>
+      <PageHeader
+        title="Produk"
+        description="Kelola katalog barang, harga jual, harga modal, dan penyesuaian stok toko."
+        actions={
+          <button type="button" onClick={() => handleOpenModal()} className="btn-primary">
+            <Plus size={16} />
+            <span>Tambah Produk</span>
+          </button>
+        }
+      />
 
-        <button type="button" onClick={() => handleOpenModal()} className="btn-primary">
-          <Plus size={16} />
-          <span>Tambah Produk</span>
-        </button>
-      </div>
+      {/* DataTable Card */}
+      <div className="dt-card">
+        <div className="dt-toolbar">
+          <div className="dt-toolbar-left" style={{ flex: '1 1 320px' }}>
+            <div className="dt-search">
+              <span className="dt-search-icon"><Search size={14} /></span>
+              <input
+                type="text"
+                placeholder="Cari nama produk..."
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
+              />
+            </div>
 
-      {/* Filter Toolbar */}
-      <div className="filter-toolbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', flex: 1 }}>
-          <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '340px' }}>
-            <Search
-              size={15}
-              style={{
-                position: 'absolute',
-                left: '11px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-muted)',
-              }}
-            />
-            <input
-              type="text"
-              placeholder="Cari nama produk..."
-              value={search}
+            <CustomSelect
+              value={categoryFilter}
               onChange={(e) => {
-                setSearch(e.target.value);
+                setCategoryFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="premium-input"
-              style={{ paddingLeft: '34px' }}
+              options={[
+                { value: '', label: 'Semua Kategori' },
+                ...categories.map((c) => ({ value: String(c.id), label: c.name })),
+              ]}
+              placeholder="Semua Kategori"
+              style={{ width: '185px' }}
             />
+
+            <CustomSelect
+              value={stockFilter}
+              onChange={(e) => {
+                setStockFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: 'all', label: 'Semua Status Stok' },
+                { value: 'in_stock', label: 'Stok Aman (> 10)' },
+                { value: 'low', label: 'Stok Menipis (1–10)' },
+                { value: 'out', label: 'Stok Habis (0)' },
+              ]}
+              style={{ width: '185px' }}
+            />
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setCategoryFilter('');
+                  setStockFilter('all');
+                  setCurrentPage(1);
+                }}
+                className="dt-action-btn"
+                style={{ height: '34px' }}
+              >
+                <RotateCcw size={13} />
+                <span>Reset</span>
+              </button>
+            )}
           </div>
 
-          <CustomSelect
-            value={categoryFilter}
-            onChange={(e) => {
-              setCategoryFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            options={[
-              { value: '', label: 'Semua Kategori' },
-              ...categories.map((c) => ({ value: String(c.id), label: c.name })),
-            ]}
-            placeholder="Semua Kategori"
-            style={{ width: '190px' }}
-          />
-
-          <CustomSelect
-            value={stockFilter}
-            onChange={(e) => {
-              setStockFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            options={[
-              { value: 'all', label: 'Semua Status Stok' },
-              { value: 'in_stock', label: 'Stok Aman (> 10)' },
-              { value: 'low', label: 'Stok Menipis (1–10)' },
-              { value: 'out', label: 'Stok Habis (0)' },
-            ]}
-            style={{ width: '190px' }}
-          />
-
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearch('');
-                setCategoryFilter('');
-                setStockFilter('all');
-                setCurrentPage(1);
-              }}
-              className="btn-ghost"
-              style={{ fontSize: '0.82rem' }}
-            >
-              <X size={14} />
-              <span>Reset</span>
-            </button>
-          )}
+          <div className="dt-toolbar-right">
+            <StatusBadge variant="neutral">
+              Total: {filteredProducts.length} produk
+            </StatusBadge>
+          </div>
         </div>
 
-        <span className="badge badge-neutral tabular-nums">
-          Total: {filteredProducts.length} produk
-        </span>
-      </div>
-
-      {/* Table Card */}
-      <div className="table-card">
-        <Pagination
-          position="top"
-          currentPage={currentPage}
-          totalItems={filteredProducts.length}
-          itemsPerPage={itemsPerPage}
-          onPageChange={setCurrentPage}
-          onItemsPerPageChange={setItemsPerPage}
-          label="produk"
-        />
-
-        {isLoadingProducts ? (
-          <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
-            Memuat data produk...
-          </div>
-        ) : paginatedData.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
-            <Package size={38} style={{ opacity: 0.3, margin: '0 auto 0.75rem', display: 'block' }} />
-            <p style={{ margin: '0 0 4px', fontWeight: 600, color: 'var(--text-main)' }}>
-              Tidak ada produk ditemukan
-            </p>
-            <p style={{ margin: 0, fontSize: '0.82rem' }}>
-              Coba ubah filter pencarian atau tambahkan produk baru.
-            </p>
-          </div>
-        ) : (
-          <div className="table-responsive">
-            <table className="modern-table">
-              <thead>
-                <tr>
-                  <th style={{ width: '68px' }}>Foto</th>
-                  <th>Produk</th>
-                  <th>Kategori</th>
-                  <th style={{ textAlign: 'right' }}>Harga Modal</th>
-                  <th style={{ textAlign: 'right' }}>Harga Jual</th>
-                  <th style={{ textAlign: 'right' }}>Stok</th>
-                  <th style={{ width: '124px', textAlign: 'center' }}>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedData.map((product) => {
+        <div className="dt-table-wrap">
+          <table className="dt-table">
+            <thead>
+              <tr>
+                <th style={{ width: '64px' }}>Foto</th>
+                <th>Produk</th>
+                <th style={{ width: '150px' }}>Kategori</th>
+                <th className="dt-num" style={{ width: '140px' }}>Harga Modal</th>
+                <th className="dt-num" style={{ width: '140px' }}>Harga Jual</th>
+                <th className="dt-num" style={{ width: '130px' }}>Stok</th>
+                <th className="text-right" style={{ width: '130px' }}>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {isLoadingProducts ? (
+                <TableSkeleton rows={6} cols={7} />
+              ) : paginatedData.length === 0 ? (
+                <EmptyState
+                  icon={Package}
+                  title="Tidak ada produk ditemukan"
+                  description="Coba ubah filter pencarian atau tambahkan produk baru."
+                  colSpan={7}
+                />
+              ) : (
+                paginatedData.map((product) => {
                   const categoryName = categoryNameMap.get(product.category_id) || '-';
                   return (
                     <tr key={product.id}>
@@ -374,8 +346,8 @@ const Products = () => {
                             loading="lazy"
                             decoding="async"
                             style={{
-                              width: '40px',
-                              height: '40px',
+                              width: '38px',
+                              height: '38px',
                               objectFit: 'cover',
                               borderRadius: '8px',
                               border: '1px solid var(--border)',
@@ -385,8 +357,8 @@ const Products = () => {
                         ) : (
                           <div
                             style={{
-                              width: '40px',
-                              height: '40px',
+                              width: '38px',
+                              height: '38px',
                               background: 'var(--bg-subtle)',
                               borderRadius: '8px',
                               display: 'flex',
@@ -396,92 +368,86 @@ const Products = () => {
                               border: '1px solid var(--border)',
                             }}
                           >
-                            <Package size={17} />
+                            <Package size={16} />
                           </div>
                         )}
                       </td>
                       <td>
-                        <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{product.name}</div>
+                        <div className="dt-cell-title">{product.name}</div>
                         {product.description && (
-                          <div
-                            style={{
-                              fontSize: '0.76rem',
-                              color: 'var(--text-muted)',
-                              marginTop: '2px',
-                              maxWidth: '300px',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                            }}
-                          >
+                          <div className="dt-cell-sub" title={product.description}>
                             {product.description}
                           </div>
                         )}
                       </td>
                       <td>
-                        <span className="badge badge-neutral">{categoryName}</span>
+                        <StatusBadge variant="neutral">{categoryName}</StatusBadge>
                       </td>
-                      <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>
+                      <td className="dt-num dt-num-muted">
                         Rp {Number(product.cost || 0).toLocaleString('id-ID')}
                       </td>
-                      <td style={{ textAlign: 'right', fontWeight: 600, color: 'var(--text-main)' }}>
+                      <td className="dt-num">
                         Rp {Number(product.price).toLocaleString('id-ID')}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <span
-                          className={`badge ${
+                      <td className="dt-num">
+                        <StatusBadge
+                          variant={
                             product.stock > 10
-                              ? 'badge-success'
+                              ? 'success'
                               : product.stock > 0
-                              ? 'badge-warning'
-                              : 'badge-danger'
-                          }`}
+                              ? 'warning'
+                              : 'danger'
+                          }
                         >
                           {Number(product.stock).toLocaleString('id-ID')} unit
-                        </span>
+                        </StatusBadge>
                       </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="dt-actions">
                           <button
                             type="button"
                             onClick={() => handleOpenAdjustModal(product)}
-                            className="table-action-btn adjust"
+                            className="dt-action-btn icon-only"
                             title="Penyesuaian Stok"
+                            aria-label="Penyesuaian Stok"
                           >
-                            <SlidersHorizontal size={15} />
+                            <SlidersHorizontal size={14} />
                           </button>
                           <button
                             type="button"
                             onClick={() => handleOpenModal(product)}
-                            className="table-action-btn edit"
+                            className="dt-action-btn icon-only"
                             title="Edit Produk"
+                            aria-label="Edit Produk"
                           >
-                            <Edit2 size={15} />
+                            <Edit2 size={14} />
                           </button>
                           <button
                             type="button"
                             onClick={() => handleDelete(product.id, product.name)}
-                            className="table-action-btn delete"
+                            className="dt-action-btn icon-only danger"
                             title="Hapus Produk"
+                            aria-label="Hapus Produk"
                           >
-                            <Trash2 size={15} />
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </td>
                     </tr>
                   );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
 
         <Pagination
-          position="bottom"
           currentPage={currentPage}
           totalItems={filteredProducts.length}
           itemsPerPage={itemsPerPage}
           onPageChange={setCurrentPage}
+          onItemsPerPageChange={setItemsPerPage}
+          label="produk"
         />
       </div>
 

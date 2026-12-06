@@ -11,7 +11,7 @@ export const PaginationTop = ({
   itemsPerPageOptions = [10, 25, 50, 100],
   label = 'data',
   showItemsPerPage = true,
-  style = {}
+  style = {},
 }) => {
   const startItem = totalItems === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
   const endItem = Math.min(totalItems, currentPage * itemsPerPage);
@@ -33,29 +33,31 @@ export const PaginationTop = ({
         padding: '10px 16px',
         borderBottom: '1px solid var(--border)',
         backgroundColor: 'var(--bg-panel)',
-        ...style
+        ...style,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         {showItemsPerPage && onItemsPerPageChange && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Baris:</span>
+            <span style={{ fontSize: '12.5px', color: 'var(--text-muted)', fontWeight: 500 }}>Baris:</span>
             <CustomSelect
               value={itemsPerPage}
               onChange={handlePerPageChange}
               options={itemsPerPageOptions.map((opt) => ({
                 value: opt,
-                label: `${opt} / hal`
+                label: `${opt} / hal`,
               }))}
-              style={{ width: '112px' }}
+              style={{ width: '108px' }}
             />
           </div>
         )}
       </div>
 
-      <div className="tabular-nums" style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+      <div className="tabular-nums" style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
         {totalItems === 0 ? (
-          <span>Menampilkan <strong style={{ color: 'var(--text-main)' }}>0</strong> {label}</span>
+          <span>
+            Menampilkan <strong style={{ color: 'var(--text-main)' }}>0</strong> {label}
+          </span>
         ) : (
           <span>
             Menampilkan <strong style={{ color: 'var(--text-main)' }}>{startItem}–{endItem}</strong> dari{' '}
@@ -72,11 +74,24 @@ export const PaginationBottom = ({
   totalItems = 0,
   itemsPerPage = 10,
   onPageChange,
-  style = {}
+  onItemsPerPageChange,
+  itemsPerPageOptions = [10, 25, 50],
+  label = 'data',
+  showItemsPerPage = true,
+  style = {},
 }) => {
   const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
+  const startItem = totalItems === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
+  const endItem = Math.min(totalItems, currentPage * itemsPerPage);
 
-  if (totalItems === 0 || totalPages <= 1) return null;
+  if (totalItems === 0) return null;
+  if (!onItemsPerPageChange && totalPages <= 1) return null;
+
+  const handlePerPageChange = (e) => {
+    const newLimit = Number(e.target.value);
+    if (onItemsPerPageChange) onItemsPerPageChange(newLimit);
+    if (onPageChange) onPageChange(1);
+  };
 
   const getPageNumbers = () => {
     if (totalPages <= 4) {
@@ -95,126 +110,144 @@ export const PaginationBottom = ({
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
-    width: '32px',
-    height: '32px',
+    width: '30px',
+    height: '30px',
     borderRadius: '7px',
     border: '1px solid var(--border)',
     backgroundColor: 'var(--bg-panel)',
     cursor: disabled ? 'not-allowed' : 'pointer',
     color: 'var(--text-secondary)',
     opacity: disabled ? 0.4 : 1,
-    transition: 'background-color 140ms ease, color 140ms ease'
+    transition: 'background-color 140ms ease, color 140ms ease',
   });
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '10px',
-        padding: '10px 16px',
-        borderTop: '1px solid var(--border)',
-        backgroundColor: 'var(--bg-panel)',
-        ...style
-      }}
-    >
-      <span className="tabular-nums" style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-        Halaman <strong style={{ color: 'var(--text-main)' }}>{currentPage}</strong> dari{' '}
-        <strong style={{ color: 'var(--text-main)' }}>{totalPages}</strong>
-      </span>
+    <div className="dt-footer" style={style}>
+      {/* Left: Showing range */}
+      <div className="tabular-nums" style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
+        Menampilkan <strong style={{ color: 'var(--text-main)' }}>{startItem}–{endItem}</strong> dari{' '}
+        <strong style={{ color: 'var(--text-main)' }}>{totalItems}</strong> {label}
+      </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          onClick={() => onPageChange(1)}
-          disabled={currentPage === 1}
-          title="Halaman Pertama"
-          style={navBtnStyle(currentPage === 1)}
-        >
-          <ChevronsLeft size={15} />
-        </button>
+      {/* Right: Rows per page + Page X of Y + Nav buttons */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+        {showItemsPerPage && onItemsPerPageChange && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontSize: '12.5px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+              Baris / hal
+            </span>
+            <CustomSelect
+              value={itemsPerPage}
+              onChange={handlePerPageChange}
+              options={itemsPerPageOptions.map((opt) => ({
+                value: opt,
+                label: `${opt}`,
+              }))}
+              style={{ width: '74px' }}
+            />
+          </div>
+        )}
 
-        <button
-          type="button"
-          onClick={() => onPageChange(currentPage - 1)}
-          disabled={currentPage === 1}
-          title="Halaman Sebelumnya"
-          style={navBtnStyle(currentPage === 1)}
-        >
-          <ChevronLeft size={15} />
-        </button>
+        <span className="tabular-nums" style={{ fontSize: '12.5px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+          Hal <strong style={{ color: 'var(--text-main)' }}>{currentPage}</strong> dari{' '}
+          <strong style={{ color: 'var(--text-main)' }}>{totalPages}</strong>
+        </span>
 
-        {pageNumbers.map((item, idx) => {
-          if (item === '...') {
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <button
+            type="button"
+            onClick={() => onPageChange(1)}
+            disabled={currentPage === 1}
+            title="Halaman Pertama"
+            aria-label="Halaman Pertama"
+            style={navBtnStyle(currentPage === 1)}
+          >
+            <ChevronsLeft size={14} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onPageChange(currentPage - 1)}
+            disabled={currentPage === 1}
+            title="Halaman Sebelumnya"
+            aria-label="Halaman Sebelumnya"
+            style={navBtnStyle(currentPage === 1)}
+          >
+            <ChevronLeft size={14} />
+          </button>
+
+          {pageNumbers.map((item, idx) => {
+            if (item === '...') {
+              return (
+                <span
+                  key={`ellipsis-${idx}`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: '22px',
+                    height: '30px',
+                    color: 'var(--text-muted)',
+                    fontSize: '12px',
+                    userSelect: 'none',
+                  }}
+                >
+                  •••
+                </span>
+              );
+            }
+
+            const isActive = item === currentPage;
             return (
-              <span
-                key={`ellipsis-${idx}`}
+              <button
+                key={`page-${item}`}
+                type="button"
+                onClick={() => onPageChange(item)}
+                className="tabular-nums"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  width: '24px',
-                  height: '32px',
-                  color: 'var(--text-muted)',
-                  fontSize: '0.78rem',
-                  userSelect: 'none'
+                  minWidth: '30px',
+                  height: '30px',
+                  padding: '0 7px',
+                  borderRadius: '7px',
+                  fontSize: '12.5px',
+                  fontWeight: isActive ? 700 : 500,
+                  border: isActive ? '1px solid var(--accent)' : '1px solid var(--border)',
+                  backgroundColor: isActive ? 'var(--accent)' : 'var(--bg-panel)',
+                  color: isActive ? 'var(--accent-foreground)' : 'var(--text-main)',
+                  cursor: 'pointer',
+                  transition: 'background-color 140ms ease, border-color 140ms ease',
                 }}
               >
-                •••
-              </span>
+                {item}
+              </button>
             );
-          }
+          })}
 
-          const isActive = item === currentPage;
-          return (
-            <button
-              key={`page-${item}`}
-              type="button"
-              onClick={() => onPageChange(item)}
-              className="tabular-nums"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                minWidth: '32px',
-                height: '32px',
-                padding: '0 8px',
-                borderRadius: '7px',
-                fontSize: '0.8rem',
-                fontWeight: isActive ? 700 : 500,
-                border: isActive ? '1px solid var(--accent)' : '1px solid var(--border)',
-                backgroundColor: isActive ? 'var(--accent)' : 'var(--bg-panel)',
-                color: isActive ? 'var(--accent-foreground)' : 'var(--text-main)',
-                cursor: 'pointer',
-                transition: 'background-color 140ms ease, border-color 140ms ease'
-              }}
-            >
-              {item}
-            </button>
-          );
-        })}
+          <button
+            type="button"
+            onClick={() => onPageChange(currentPage + 1)}
+            disabled={currentPage === totalPages}
+            title="Halaman Berikutnya"
+            aria-label="Halaman Berikutnya"
+            style={navBtnStyle(currentPage === totalPages)}
+          >
+            <ChevronRight size={14} />
+          </button>
 
-        <button
-          type="button"
-          onClick={() => onPageChange(currentPage + 1)}
-          disabled={currentPage === totalPages}
-          title="Halaman Berikutnya"
-          style={navBtnStyle(currentPage === totalPages)}
-        >
-          <ChevronRight size={15} />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onPageChange(totalPages)}
-          disabled={currentPage === totalPages}
-          title="Halaman Terakhir"
-          style={navBtnStyle(currentPage === totalPages)}
-        >
-          <ChevronsRight size={15} />
-        </button>
+          <button
+            type="button"
+            onClick={() => onPageChange(totalPages)}
+            disabled={currentPage === totalPages}
+            title="Halaman Terakhir"
+            aria-label="Halaman Terakhir"
+            style={navBtnStyle(currentPage === totalPages)}
+          >
+            <ChevronsRight size={14} />
+          </button>
+        </div>
       </div>
     </div>
   );

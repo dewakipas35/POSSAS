@@ -2,7 +2,12 @@ import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
 import CustomSelect from '../../components/CustomSelect';
-import { Plus, X, ArrowDownCircle, Search, ArrowDownLeft, ArrowUpRight, RefreshCw, Wallet, Building2, ShieldCheck, ArrowRight, ArrowLeftRight, Check } from 'lucide-react';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
+import {
+    Plus, X, ArrowDownCircle, Search, ArrowDownLeft, ArrowUpRight,
+    RefreshCw, Wallet, Building2, ShieldCheck, ArrowRight, ArrowLeftRight,
+    ArrowUp, ArrowDown, AlertTriangle, Info, Landmark, RotateCcw
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
@@ -221,230 +226,194 @@ const CapitalDeposits = () => {
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
     const paginatedData = filteredDeposits.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-    useEffect(() => { setCurrentPage(1); }, [searchQuery]);
 
     return (
-        <div className="animate-fade-in" style={{ paddingBottom: '3rem', color: 'var(--text-main)' }}>
-            <div style={{ marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
-                <div>
-                    <h1 style={{ fontSize: '24px', fontWeight: 'bold', margin: '0 0 8px 0', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-main)' }}>
-                        <ArrowDownCircle size={28} color="var(--accent)" />
-                        Suntik & Tarik Dana
-                    </h1>
-                    <p style={{ color: 'var(--text-muted)', margin: 0 }}>Kelola suntikan modal bos, penarikan prive pribadi, dan mutasi kas antar laci kasir & rekening bank toko.</p>
-                </div>
-                <button
-                    onClick={handleOpenModal}
-                    className="hover-scale"
-                    style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        padding: '0.75rem 1.5rem',
-                        borderRadius: '12px',
-                        fontWeight: '600',
-                        backgroundColor: 'var(--accent)',
-                        color: '#ffffff',
-                        border: 'none',
-                        cursor: 'pointer',
-                        boxShadow: '0 4px 12px rgba(59, 130, 246, 0.25)'
-                    }}
-                >
-                    <Plus size={20} />
-                    <span>Kelola Modal & Kas</span>
-                </button>
-            </div>
+        <div className="animate-fade-in" style={{ paddingBottom: '2rem', color: 'var(--text-main)' }}>
+            <PageHeader
+                title="Suntik & Tarik Dana"
+                description="Kelola suntikan modal pemilik, penarikan prive pribadi, dan mutasi kas antar laci kasir & rekening bank toko."
+                actions={
+                    <button
+                        type="button"
+                        onClick={handleOpenModal}
+                        className="btn-primary"
+                    >
+                        <Plus size={15} />
+                        <span>Kelola Modal & Kas</span>
+                    </button>
+                }
+            />
 
             {/* 4 Stat Cards Informasi Saldo Kantong Toko */}
-            <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                gap: '16px',
-                marginBottom: '24px'
-            }}>
-                {/* 1. Kas Laci Kasir */}
-                <div style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    padding: '18px 20px',
-                    borderRadius: '14px',
-                    border: '1px solid var(--border)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    boxShadow: 'var(--shadow-sm)'
-                }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-muted)' }}>💵 Kas Fisik di Laci</span>
-                        <div style={{ padding: '6px 8px', borderRadius: '8px', backgroundColor: 'rgba(34, 197, 94, 0.1)', color: 'var(--success)' }}>
-                            <Wallet size={18} />
-                        </div>
+            <div className="kpi-grid" style={{ marginBottom: '1.25rem' }}>
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Kas Fisik di Laci</span>
+                        <Wallet size={16} style={{ color: 'var(--success)' }} />
                     </div>
-                    <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
                         {formatCurrency(kasBalance)}
                     </div>
-                    <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
                         Uang tunai kasir siap pakai / disetor
-                    </span>
+                    </div>
                 </div>
 
-                {/* 2. Rekening Bank Toko */}
-                <div style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    padding: '18px 20px',
-                    borderRadius: '14px',
-                    border: '1px solid var(--border)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    boxShadow: 'var(--shadow-sm)'
-                }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-muted)' }}>🏦 Total Saldo Bank Toko</span>
-                        <div style={{ padding: '6px 8px', borderRadius: '8px', backgroundColor: 'rgba(59, 130, 246, 0.1)', color: 'var(--accent)' }}>
-                            <Building2 size={18} />
-                        </div>
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total Saldo Bank Toko</span>
+                        <Building2 size={16} style={{ color: 'var(--accent)' }} />
                     </div>
-                    <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
                         {formatCurrency(totalBankBalance)}
                     </div>
-                    <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
-                        {bankAccounts.length > 0 ? `${bankAccounts.map(b => b.name).join(', ')}` : 'Tabungan resmi toko di bank'}
-                    </span>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        {bankAccounts.length > 0 ? bankAccounts.map(b => b.name).join(', ') : 'Tabungan resmi toko di bank'}
+                    </div>
                 </div>
 
-                {/* 3. Modal Pemilik Usaha */}
-                <div style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    padding: '18px 20px',
-                    borderRadius: '14px',
-                    border: '1px solid var(--border)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    boxShadow: 'var(--shadow-sm)'
-                }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-muted)' }}>💼 Modal Pemilik Usaha</span>
-                        <div style={{ padding: '6px 8px', borderRadius: '8px', backgroundColor: 'rgba(168, 85, 247, 0.1)', color: '#9333ea' }}>
-                            <ShieldCheck size={18} />
-                        </div>
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Modal Pemilik Usaha</span>
+                        <ShieldCheck size={16} style={{ color: 'var(--purple)' }} />
                     </div>
-                    <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--purple)', letterSpacing: '-0.02em' }}>
                         {formatCurrency(modalBalance)}
                     </div>
-                    <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
                         Modal disetor yang tercatat di toko
-                    </span>
+                    </div>
                 </div>
 
-                {/* 4. Total Transaksi Modal */}
-                <div style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    padding: '18px 20px',
-                    borderRadius: '14px',
-                    border: '1px solid var(--border)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    boxShadow: 'var(--shadow-sm)'
-                }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-muted)' }}>🔄 Total Transaksi</span>
-                        <div style={{ padding: '6px 8px', borderRadius: '8px', backgroundColor: 'rgba(245, 158, 11, 0.1)', color: '#d97706' }}>
-                            <ArrowLeftRight size={18} />
-                        </div>
+                <div className="kpi-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total Transaksi</span>
+                        <ArrowLeftRight size={16} style={{ color: 'var(--warning)' }} />
                     </div>
-                    <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
                         {deposits.length} Transaksi
                     </div>
-                    <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
                         Riwayat mutasi & modal toko
-                    </span>
+                    </div>
                 </div>
             </div>
 
-            <div style={{ marginBottom: '1.5rem', display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                <div style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
-                    <Search size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                    <input
-                        type="text"
-                        placeholder="Cari akun, keterangan, atau penginput..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="premium-input"
-                        style={{ width: '100%', paddingLeft: '2.75rem', padding: '0.75rem 1rem 0.75rem 2.75rem', borderRadius: '12px', backgroundColor: 'var(--bg-input)', color: 'var(--text-main)', border: '1px solid var(--border)', outline: 'none' }}
-                    />
+            {/* DataTable Card */}
+            <div className="dt-card">
+                <div className="dt-toolbar">
+                    <div className="dt-toolbar-left" style={{ flex: '1 1 280px' }}>
+                        <div className="dt-search">
+                            <span className="dt-search-icon"><Search size={14} /></span>
+                            <input
+                                type="text"
+                                placeholder="Cari akun, keterangan, atau penginput..."
+                                value={searchQuery}
+                                onChange={(e) => {
+                                    setSearchQuery(e.target.value);
+                                    setCurrentPage(1);
+                                }}
+                            />
+                        </div>
+                    </div>
+                    <div className="dt-toolbar-right">
+                        {searchQuery && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSearchQuery('');
+                                    setCurrentPage(1);
+                                }}
+                                className="dt-action-btn"
+                                style={{ height: '32px' }}
+                            >
+                                <RotateCcw size={13} />
+                                <span>Reset</span>
+                            </button>
+                        )}
+                    </div>
                 </div>
-            </div>
 
-            <div className="table-card">
-                <Pagination 
-                    position="top"
-                    currentPage={currentPage} 
-                    totalItems={filteredDeposits.length} 
-                    itemsPerPage={itemsPerPage} 
-                    onPageChange={setCurrentPage} 
-                    onItemsPerPageChange={setItemsPerPage}
-                    label="transaksi modal"
-                />
-                <div className="table-responsive">
-                    <table className="modern-table">
+                <div className="dt-table-wrap">
+                    <table className="dt-table">
                         <thead>
                             <tr>
                                 <th>Tanggal</th>
                                 <th>Akun Terkait</th>
-                                <th>Jenis & Nominal</th>
+                                <th>Jenis Transaksi</th>
+                                <th className="dt-num">Nominal</th>
                                 <th>Keterangan</th>
                                 <th>Diinput Oleh</th>
                             </tr>
                         </thead>
                         <tbody>
                             {isLoading ? (
-                                <tr>
-                                    <td colSpan="5" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                        Memuat data...
-                                    </td>
-                                </tr>
+                                <TableSkeleton rows={6} cols={6} />
                             ) : paginatedData.length > 0 ? (
-                                paginatedData.map((deposit) => (
-                                    <tr key={deposit.id}>
-                                        <td style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{formatDate(deposit.created_at || deposit.date)}</td>
-                                        <td>
-                                            <span className="badge badge-neutral" style={{ fontWeight: '600' }}>
-                                                {deposit.account?.name || deposit.account_name || '-'}
-                                            </span>
-                                        </td>
-                                        <td>
-                                            {deposit.type === 'mutasi' ? (
-                                                <span className={`badge ${deposit.amount < 0 ? 'badge-warning' : 'badge-info'}`}>
-                                                    {deposit.amount < 0 ? 'Setor ke Bank: ' : 'Pindah ke Kas: '}{formatCurrency(Math.abs(deposit.amount))}
+                                paginatedData.map((deposit) => {
+                                    const isMutasi = deposit.type === 'mutasi';
+                                    const isNegative = deposit.amount < 0;
+                                    const badgeVariant = isMutasi
+                                        ? (isNegative ? 'warning' : 'info')
+                                        : (isNegative ? 'danger' : 'success');
+                                    const badgeLabel = isMutasi
+                                        ? (isNegative ? 'Setor ke Bank' : 'Pindah ke Kas')
+                                        : (isNegative ? 'Tarik Modal' : 'Suntik Modal');
+                                    const BadgeIcon = isMutasi
+                                        ? ArrowLeftRight
+                                        : (isNegative ? ArrowUpRight : ArrowDownLeft);
+                                    const amountClass = isMutasi
+                                        ? 'dt-num'
+                                        : (isNegative ? 'dt-num dt-num-neg' : 'dt-num dt-num-pos');
+
+                                    return (
+                                        <tr key={deposit.id}>
+                                            <td style={{ color: 'var(--text-muted)', fontSize: '12.5px', whiteSpace: 'nowrap' }}>
+                                                {formatDate(deposit.created_at || deposit.date)}
+                                            </td>
+                                            <td>
+                                                <StatusBadge variant="neutral">
+                                                    {deposit.account?.name || deposit.account_name || '-'}
+                                                </StatusBadge>
+                                            </td>
+                                            <td>
+                                                <StatusBadge variant={badgeVariant} icon={BadgeIcon}>
+                                                    {badgeLabel}
+                                                </StatusBadge>
+                                            </td>
+                                            <td className={amountClass}>
+                                                {!isMutasi && (isNegative ? '-' : '+')}{formatCurrency(Math.abs(deposit.amount))}
+                                            </td>
+                                            <td>
+                                                <span className="dt-cell-title" style={{ fontWeight: 500 }}>
+                                                    {deposit.description || deposit.notes || '-'}
                                                 </span>
-                                            ) : (
-                                                <span className={`badge ${deposit.amount < 0 ? 'badge-danger' : 'badge-success'}`}>
-                                                    {deposit.amount < 0 ? 'Tarik Modal: ' : 'Suntik Modal: '}{formatCurrency(Math.abs(deposit.amount))}
-                                                </span>
-                                            )}
-                                        </td>
-                                        <td style={{ color: 'var(--text-main)', fontWeight: '500' }}>{deposit.description || deposit.notes || '-'}</td>
-                                        <td style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{deposit.user?.name || deposit.created_by || '-'}</td>
-                                    </tr>
-                                ))
+                                            </td>
+                                            <td style={{ color: 'var(--text-muted)', fontSize: '12.5px' }}>
+                                                {deposit.user?.name || deposit.created_by || '-'}
+                                            </td>
+                                        </tr>
+                                    );
+                                })
                             ) : (
-                                <tr>
-                                    <td colSpan="5" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                        {searchQuery ? 'Tidak ada data yang cocok dengan pencarian.' : 'Belum ada data transaksi modal'}
-                                    </td>
-                                </tr>
+                                <EmptyState
+                                    colSpan={6}
+                                    icon={ArrowDownCircle}
+                                    title={searchQuery ? 'Tidak ada data yang cocok' : 'Belum ada transaksi modal'}
+                                    description={searchQuery ? 'Coba kata kunci pencarian lain.' : 'Klik tombol Kelola Modal & Kas untuk mencatat suntikan modal, prive, atau mutasi kas.'}
+                                />
                             )}
                         </tbody>
                     </table>
                 </div>
-                <Pagination 
-                    position="bottom"
-                    currentPage={currentPage} 
-                    totalItems={filteredDeposits.length} 
-                    itemsPerPage={itemsPerPage} 
-                    onPageChange={setCurrentPage} 
+
+                <Pagination
+                    currentPage={currentPage}
+                    totalItems={filteredDeposits.length}
+                    itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage}
+                    onItemsPerPageChange={setItemsPerPage}
+                    label="transaksi modal"
                 />
             </div>
 
@@ -484,18 +453,18 @@ const CapitalDeposits = () => {
                         sourceBalance = kasBalance;
                         destAccountName = activeBank?.name || 'Rekening Bank Toko';
                         destBalance = activeBank?.balance || 0;
-                        modalImpactBadge = '🛡️ Modal TETAP (Tidak Berubah)';
+                        modalImpactBadge = 'Modal TETAP (Tidak Berubah)';
                         modalImpactBadgeColor = 'var(--accent)';
-                        modalImpactBadgeBg = 'rgba(59, 130, 246, 0.12)';
+                        modalImpactBadgeBg = 'var(--accent-soft)';
                         modalImpactText = `Uang fisik dari laci kasir disetor ke rekening bank toko. Ini adalah mutasi kas internal antar kantong toko. Modal pemilik toko TIDAK bertambah dan TIDAK berkurang.`;
                     } else {
                         sourceAccountName = activeBank?.name || 'Rekening Bank Toko';
                         sourceBalance = activeBank?.balance || 0;
                         destAccountName = 'Kas Laci Kasir';
                         destBalance = kasBalance;
-                        modalImpactBadge = '🛡️ Modal TETAP (Tidak Berubah)';
+                        modalImpactBadge = 'Modal TETAP (Tidak Berubah)';
                         modalImpactBadgeColor = 'var(--accent)';
-                        modalImpactBadgeBg = 'rgba(59, 130, 246, 0.12)';
+                        modalImpactBadgeBg = 'var(--accent-soft)';
                         modalImpactText = `Tarik uang tunai di ATM rekening bank untuk modal kembalian kasir. Ini adalah mutasi kas internal antar kantong toko. Modal pemilik toko TIDAK bertambah dan TIDAK berkurang.`;
                     }
                 }
@@ -509,8 +478,7 @@ const CapitalDeposits = () => {
                             left: 0,
                             right: 0,
                             bottom: 0,
-                            backgroundColor: 'rgba(0, 0, 0, 0.65)',
-                            backdropFilter: 'blur(6px)',
+                            backgroundColor: 'rgba(9, 9, 11, 0.55)',
                             display: 'flex',
                             justifyContent: 'center',
                             alignItems: 'flex-start',
@@ -520,7 +488,7 @@ const CapitalDeposits = () => {
                             padding: '16px'
                         }}
                     >
-                        <div className="glass animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
+                        <div className="animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
                             backgroundColor: 'var(--bg-panel)',
                             borderRadius: '16px',
                             width: '100%',
@@ -732,7 +700,7 @@ const CapitalDeposits = () => {
                                                         transition: 'all 0.2s ease'
                                                     }}
                                                 >
-                                                    <span style={{ fontSize: '1.25rem', marginBottom: '2px' }}>💵</span>
+                                                    <Wallet size={18} style={{ color: 'var(--success)', marginBottom: '4px' }} />
                                                     <span style={{ fontWeight: '700', fontSize: '0.8rem', color: String(capitalTargetAccount?.id) === String(kasFisikAccount?.id) ? 'var(--success)' : 'var(--text-main)' }}>
                                                         Kas Laci Kasir
                                                     </span>
@@ -760,7 +728,7 @@ const CapitalDeposits = () => {
                                                             transition: 'all 0.2s ease'
                                                         }}
                                                     >
-                                                        <span style={{ fontSize: '1.25rem', marginBottom: '2px' }}>🏦</span>
+                                                        <Building2 size={18} style={{ color: 'var(--accent)', marginBottom: '4px' }} />
                                                         <span style={{ fontWeight: '700', fontSize: '0.8rem', color: String(capitalTargetAccount?.id) === String(b.id) ? 'var(--success)' : 'var(--text-main)' }}>
                                                             {b.name}
                                                         </span>
@@ -801,7 +769,7 @@ const CapitalDeposits = () => {
                                                         transition: 'all 0.2s ease'
                                                     }}
                                                 >
-                                                    <span style={{ fontSize: '1.25rem', marginBottom: '2px' }}>💵</span>
+                                                    <Wallet size={18} style={{ color: 'var(--danger)', marginBottom: '4px' }} />
                                                     <span style={{ fontWeight: '700', fontSize: '0.8rem', color: String(capitalTargetAccount?.id) === String(kasFisikAccount?.id) ? 'var(--danger)' : 'var(--text-main)' }}>
                                                         Kas Laci Kasir
                                                     </span>
@@ -829,7 +797,7 @@ const CapitalDeposits = () => {
                                                             transition: 'all 0.2s ease'
                                                         }}
                                                     >
-                                                        <span style={{ fontSize: '1.25rem', marginBottom: '2px' }}>🏦</span>
+                                                        <Building2 size={18} style={{ color: 'var(--danger)', marginBottom: '4px' }} />
                                                         <span style={{ fontWeight: '700', fontSize: '0.8rem', color: String(capitalTargetAccount?.id) === String(b.id) ? 'var(--danger)' : 'var(--text-main)' }}>
                                                             {b.name}
                                                         </span>
@@ -866,7 +834,7 @@ const CapitalDeposits = () => {
                                                         }}
                                                     >
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                                                            <span style={{ fontSize: '1rem' }}>⬆️</span>
+                                                            <ArrowUp size={15} style={{ color: 'var(--accent)' }} />
                                                             <span style={{ fontWeight: '700', fontSize: '0.82rem', color: mutasiDirection === 'kas_to_bank' ? 'var(--accent)' : 'var(--text-main)' }}>
                                                                 Setor Laci ke Bank
                                                             </span>
@@ -892,7 +860,7 @@ const CapitalDeposits = () => {
                                                         }}
                                                     >
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                                                            <span style={{ fontSize: '1rem' }}>⬇️</span>
+                                                            <ArrowDown size={15} style={{ color: 'var(--accent)' }} />
                                                             <span style={{ fontWeight: '700', fontSize: '0.82rem', color: mutasiDirection === 'bank_to_kas' ? 'var(--accent)' : 'var(--text-main)' }}>
                                                                 Tarik Bank ke Laci
                                                             </span>
@@ -900,8 +868,13 @@ const CapitalDeposits = () => {
                                                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', lineHeight: '1.3' }}>
                                                             Ambil uang di ATM bank toko untuk modal kembalian kasir.
                                                         </div>
-                                                        <div style={{ fontSize: '0.68rem', fontWeight: '600', color: (activeBank?.balance || 0) <= 0 ? 'var(--danger)' : 'var(--text-muted)', marginTop: '6px', paddingTop: '4px', borderTop: '1px dashed var(--border)' }}>
-                                                            {(activeBank?.balance || 0) <= 0 ? '⚠️ Saldo Bank Rp 0 (Kosong)' : `Dari: Bank (${formatCurrency(activeBank?.balance || 0)})`}
+                                                        <div style={{ fontSize: '0.68rem', fontWeight: '600', color: (activeBank?.balance || 0) <= 0 ? 'var(--danger)' : 'var(--text-muted)', marginTop: '6px', paddingTop: '4px', borderTop: '1px dashed var(--border)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                            {(activeBank?.balance || 0) <= 0 ? (
+                                                                <>
+                                                                    <AlertTriangle size={12} style={{ flexShrink: 0 }} />
+                                                                    <span>Saldo Bank Rp 0 (Kosong)</span>
+                                                                </>
+                                                            ) : `Dari: Bank (${formatCurrency(activeBank?.balance || 0)})`}
                                                         </div>
                                                     </div>
 
@@ -1009,8 +982,11 @@ const CapitalDeposits = () => {
                                             paddingBottom: '8px',
                                             borderBottom: '1px dashed var(--border)'
                                         }}>
-                                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                                                Alur: <strong style={{ color: 'var(--text-main)' }}>{sourceAccountName}</strong> ➔ <strong style={{ color: 'var(--text-main)' }}>{destAccountName}</strong>
+                                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                <span>Alur:</span>
+                                                <strong style={{ color: 'var(--text-main)' }}>{sourceAccountName}</strong>
+                                                <ArrowRight size={13} />
+                                                <strong style={{ color: 'var(--text-main)' }}>{destAccountName}</strong>
                                             </div>
                                             <span style={{
                                                 fontSize: '0.72rem',
@@ -1018,9 +994,13 @@ const CapitalDeposits = () => {
                                                 padding: '3px 8px',
                                                 borderRadius: '8px',
                                                 color: modalImpactBadgeColor,
-                                                backgroundColor: modalImpactBadgeBg
+                                                backgroundColor: modalImpactBadgeBg,
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '4px'
                                             }}>
-                                                {modalImpactBadge}
+                                                {actionType === 'mutasi' && <ShieldCheck size={12} />}
+                                                <span>{modalImpactBadge}</span>
                                             </span>
                                         </div>
 
@@ -1030,26 +1010,31 @@ const CapitalDeposits = () => {
                                                 <>
                                                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                                         <span style={{ color: 'var(--text-muted)' }}>Saldo {sourceAccountName} (Sumber):</span>
-                                                        <span>
+                                                        <span className="tabular-nums">
                                                             {formatCurrency(sourceBalance)}
                                                             {amountNumber > 0 && (
-                                                                <strong style={{ color: 'var(--danger)' }}> ➔ {formatCurrency(Math.max(0, sourceBalance - amountNumber))}</strong>
+                                                                <strong style={{ color: 'var(--danger)' }}> → {formatCurrency(Math.max(0, sourceBalance - amountNumber))}</strong>
                                                             )}
                                                         </span>
                                                     </div>
                                                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                                         <span style={{ color: 'var(--text-muted)' }}>Saldo {destAccountName} (Tujuan):</span>
-                                                        <span>
+                                                        <span className="tabular-nums">
                                                             {formatCurrency(destBalance)}
                                                             {amountNumber > 0 && (
-                                                                <strong style={{ color: 'var(--success)' }}> ➔ {formatCurrency(destBalance + amountNumber)}</strong>
+                                                                <strong style={{ color: 'var(--success)' }}> → {formatCurrency(destBalance + amountNumber)}</strong>
                                                             )}
                                                         </span>
                                                     </div>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                        <span style={{ color: 'var(--text-muted)' }}>💼 Modal Pemilik Toko:</span>
-                                                        <span style={{ fontWeight: '700', color: 'var(--accent)' }}>
-                                                            {formatCurrency(modalBalance)} (🛡️ TETAP TIDAK BERUBAH)
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                        <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                            <Landmark size={13} />
+                                                            <span>Modal Pemilik Toko:</span>
+                                                        </span>
+                                                        <span className="tabular-nums" style={{ fontWeight: '700', color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                            <span>{formatCurrency(modalBalance)}</span>
+                                                            <ShieldCheck size={13} />
+                                                            <span>(TETAP TIDAK BERUBAH)</span>
                                                         </span>
                                                     </div>
                                                 </>
@@ -1057,19 +1042,22 @@ const CapitalDeposits = () => {
                                                 <>
                                                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                                         <span style={{ color: 'var(--text-muted)' }}>Saldo {destAccountName}:</span>
-                                                        <span>
+                                                        <span className="tabular-nums">
                                                             {formatCurrency(destBalance)}
                                                             {amountNumber > 0 && (
-                                                                <strong style={{ color: 'var(--success)' }}> ➔ {formatCurrency(destBalance + amountNumber)}</strong>
+                                                                <strong style={{ color: 'var(--success)' }}> → {formatCurrency(destBalance + amountNumber)}</strong>
                                                             )}
                                                         </span>
                                                     </div>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                        <span style={{ color: 'var(--text-muted)' }}>💼 Modal Pemilik Usaha:</span>
-                                                        <span>
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                        <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                            <Landmark size={13} />
+                                                            <span>Modal Pemilik Usaha:</span>
+                                                        </span>
+                                                        <span className="tabular-nums">
                                                             {formatCurrency(modalBalance)}
                                                             {amountNumber > 0 && (
-                                                                <strong style={{ color: 'var(--success)' }}> ➔ {formatCurrency(modalBalance + amountNumber)}</strong>
+                                                                <strong style={{ color: 'var(--success)' }}> → {formatCurrency(modalBalance + amountNumber)}</strong>
                                                             )}
                                                         </span>
                                                     </div>
@@ -1078,19 +1066,22 @@ const CapitalDeposits = () => {
                                                 <>
                                                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                                         <span style={{ color: 'var(--text-muted)' }}>Saldo {sourceAccountName}:</span>
-                                                        <span>
+                                                        <span className="tabular-nums">
                                                             {formatCurrency(sourceBalance)}
                                                             {amountNumber > 0 && (
-                                                                <strong style={{ color: 'var(--danger)' }}> ➔ {formatCurrency(Math.max(0, sourceBalance - amountNumber))}</strong>
+                                                                <strong style={{ color: 'var(--danger)' }}> → {formatCurrency(Math.max(0, sourceBalance - amountNumber))}</strong>
                                                             )}
                                                         </span>
                                                     </div>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                                        <span style={{ color: 'var(--text-muted)' }}>💼 Modal Pemilik Usaha:</span>
-                                                        <span>
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                        <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                            <Landmark size={13} />
+                                                            <span>Modal Pemilik Usaha:</span>
+                                                        </span>
+                                                        <span className="tabular-nums">
                                                             {formatCurrency(modalBalance)}
                                                             {amountNumber > 0 && (
-                                                                <strong style={{ color: 'var(--danger)' }}> ➔ {formatCurrency(Math.max(0, modalBalance - amountNumber))}</strong>
+                                                                <strong style={{ color: 'var(--danger)' }}> → {formatCurrency(Math.max(0, modalBalance - amountNumber))}</strong>
                                                             )}
                                                         </span>
                                                     </div>
@@ -1105,25 +1096,32 @@ const CapitalDeposits = () => {
                                             marginTop: '8px',
                                             paddingTop: '6px',
                                             borderTop: '1px dashed var(--border)',
-                                            lineHeight: '1.4'
+                                            lineHeight: '1.4',
+                                            display: 'flex',
+                                            alignItems: 'flex-start',
+                                            gap: '6px'
                                         }}>
-                                            💡 {modalImpactText}
+                                            <Info size={13} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--accent)' }} />
+                                            <span>{modalImpactText}</span>
                                         </div>
 
                                         {/* Validation Warning Alert */}
                                         {actionType === 'mutasi' && amountNumber > sourceBalance && (
-                                            <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '6px', fontWeight: '700' }}>
-                                                ⚠️ Saldo {sourceAccountName} tidak mencukupi untuk dipindahkan (Tersedia: {formatCurrency(sourceBalance)})!
+                                            <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '6px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                                <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                                                <span>Saldo {sourceAccountName} tidak mencukupi untuk dipindahkan (Tersedia: {formatCurrency(sourceBalance)})!</span>
                                             </div>
                                         )}
                                         {actionType === 'tarik' && amountNumber > sourceBalance && (
-                                            <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '6px', fontWeight: '700' }}>
-                                                ⚠️ Nominal melebihi saldo {sourceAccountName} yang tersedia ({formatCurrency(sourceBalance)})!
+                                            <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '6px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                                <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                                                <span>Nominal melebihi saldo {sourceAccountName} yang tersedia ({formatCurrency(sourceBalance)})!</span>
                                             </div>
                                         )}
                                         {actionType === 'tarik' && amountNumber > modalBalance && (
-                                            <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '4px', fontWeight: '700' }}>
-                                                ⚠️ Nominal melebihi total modal pemilik yang tercatat di toko ({formatCurrency(modalBalance)})!
+                                            <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '4px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                                <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                                                <span>Nominal melebihi total modal pemilik yang tercatat di toko ({formatCurrency(modalBalance)})!</span>
                                             </div>
                                         )}
                                     </div>

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
-import { Plus, Edit2, Trash2, Search, X, Users as UsersIcon, Shield, ShieldCheck, Building2, Copy, Check, KeyRound } from 'lucide-react';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
+import { Plus, Edit2, Trash2, Search, X, Users as UsersIcon, Shield, ShieldCheck, Building2, Copy, Check, KeyRound, Info } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import { useAuth } from '../../AuthContext';
@@ -207,197 +208,183 @@ const Users = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const paginatedData = filteredUsers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-  useEffect(() => { setCurrentPage(1); }, [search]);
 
   const getRoleBadge = (roles) => {
     const role = (roles && roles[0]) || 'Unknown';
     const isSuperadmin = role === 'Superadmin';
     const isDev = role === 'Developer';
+    const variant = isDev ? 'warning' : isSuperadmin ? 'info' : 'success';
     return (
-      <span style={{
-        background: isDev ? 'rgba(245, 158, 11, 0.12)' : (isSuperadmin ? 'rgba(59, 130, 246, 0.12)' : 'rgba(16, 185, 129, 0.12)'),
-        color: isDev ? '#d97706' : (isSuperadmin ? 'var(--accent)' : '#10b981'),
-        padding: '0.25rem 0.75rem',
-        borderRadius: '12px',
-        fontWeight: 'bold',
-        fontSize: '0.82rem',
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '0.35rem'
-      }}>
-        <Shield size={14} />
+      <StatusBadge variant={variant} icon={Shield}>
         {role}
-      </span>
+      </StatusBadge>
     );
   };
 
   return (
     <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0, color: 'var(--text-main)' }}>Pengguna & Kasir</h1>
-          <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0' }}>Kelola akun kasir dan hak akses pengguna toko Anda.</p>
-        </div>
-        <button
-          onClick={() => handleOpenModal()}
-          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--accent)', color: 'white', border: 'none', padding: '0.75rem 1.25rem', borderRadius: '12px', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)' }}
-          className="hover-scale"
-        >
-          <Plus size={20} />
-          Tambah Kasir / Pengguna
-        </button>
-      </div>
+      <PageHeader
+        title="Pengguna & Kasir"
+        description="Kelola akun kasir dan hak akses pengguna toko Anda."
+        actions={
+          <button type="button" onClick={() => handleOpenModal()} className="btn-primary">
+            <Plus size={16} />
+            <span>Tambah Kasir / Pengguna</span>
+          </button>
+        }
+      />
 
       {/* Store Code Callout Banner */}
-      <div style={{
-        background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.08) 0%, rgba(168, 85, 247, 0.08) 100%)',
-        border: '1px solid rgba(59, 130, 246, 0.25)',
-        borderRadius: '16px',
-        padding: '1.25rem 1.5rem',
-        marginBottom: '1.5rem',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '1rem'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ width: '44px', height: '44px', borderRadius: '12px', background: 'var(--accent)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Building2 size={22} />
+      <div
+        className="ui-card"
+        style={{
+          padding: '1rem 1.25rem',
+          marginBottom: '1.25rem',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '1rem',
+          borderColor: 'var(--accent-border)',
+          background: 'var(--bg-panel)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+          <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'var(--accent-soft)', color: 'var(--accent)', border: '1px solid var(--accent-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Building2 size={18} />
           </div>
           <div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: '600' }}>Kode Toko Anda (Untuk Login Kasir):</div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '2px' }}>
-              <span style={{ fontSize: '1.4rem', fontWeight: '900', letterSpacing: '2px', color: 'var(--accent)', fontFamily: 'monospace' }}>
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>Kode Toko Anda (Untuk Login Kasir):</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '3px' }}>
+              <span className="dt-code" style={{ fontSize: '1rem', padding: '3px 10px', letterSpacing: '0.08em', color: 'var(--accent)', borderColor: 'var(--accent-border)', backgroundColor: 'var(--accent-soft)' }}>
                 {storeCode}
               </span>
-              <button
-                onClick={copyStoreCode}
-                style={{
-                  background: 'var(--bg-panel)',
-                  border: '1px solid var(--border)',
-                  color: 'var(--text-main)',
-                  padding: '4px 10px',
-                  borderRadius: '8px',
-                  fontSize: '0.8rem',
-                  fontWeight: '600',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px'
-                }}
-              >
-                {copiedCode ? <Check size={14} color="#16a34a" /> : <Copy size={14} />}
-                {copiedCode ? 'Tersalin' : 'Salin Kode'}
+              <button type="button" onClick={copyStoreCode} className="dt-action-btn">
+                {copiedCode ? <Check size={13} style={{ color: 'var(--success)' }} /> : <Copy size={13} />}
+                <span>{copiedCode ? 'Tersalin' : 'Salin Kode'}</span>
               </button>
             </div>
           </div>
         </div>
 
-        <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', maxWidth: '380px' }}>
-          💡 Berikan <strong>Kode Toko</strong> ini kepada kasir Anda untuk login di tablet kasir bersama Username dan PIN kasir.
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12.5px', color: 'var(--text-muted)', maxWidth: '380px' }}>
+          <Info size={15} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: '2px' }} />
+          <span>Berikan <strong style={{ color: 'var(--text-main)' }}>Kode Toko</strong> ini kepada kasir Anda untuk login di tablet kasir bersama Username dan PIN kasir.</span>
         </div>
       </div>
 
-      {/* Main Table Container */}
-      <div className="glass" style={{ padding: '1.5rem', borderRadius: '16px', border: '1px solid var(--border)', marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem' }}>
-          <div style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
-            <Search size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-            <input
-              type="text"
-              placeholder="Cari nama, username, atau email..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="premium-input"
-              style={{ paddingLeft: '2.5rem', width: '100%' }}
-            />
+      {/* Main DataTable Card */}
+      <div className="dt-card">
+        <div className="dt-toolbar">
+          <div className="dt-toolbar-left">
+            <div className="dt-search">
+              <span className="dt-search-icon"><Search size={14} /></span>
+              <input
+                type="text"
+                placeholder="Cari nama, username, atau email..."
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
+              />
+            </div>
           </div>
         </div>
 
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>Memuat data...</div>
-        ) : paginatedData.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>
-            <UsersIcon size={48} style={{ opacity: 0.3, marginBottom: '1rem' }} />
-            <p>Tidak ada pengguna yang ditemukan.</p>
-          </div>
-        ) : (
-          <div className="table-responsive">
-            <Pagination 
-              position="top"
-              currentPage={currentPage} 
-              totalItems={filteredUsers.length} 
-              itemsPerPage={itemsPerPage} 
-              onPageChange={setCurrentPage} 
-              onItemsPerPageChange={setItemsPerPage}
-              label="pengguna"
-            />
-            <table className="modern-table">
-              <thead>
-                <tr>
-                  <th>Nama</th>
-                  <th>Username Kasir</th>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Tanggal Dibuat</th>
-                  <th style={{ width: '100px', textAlign: 'center' }}>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedData.map(user => (
+        <div className="dt-table-wrap">
+          <table className="dt-table">
+            <thead>
+              <tr>
+                <th>Nama</th>
+                <th>Username Kasir</th>
+                <th>Email</th>
+                <th style={{ width: '140px' }}>Role</th>
+                <th style={{ width: '140px' }}>Tanggal Dibuat</th>
+                <th className="text-right" style={{ width: '110px' }}>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <TableSkeleton rows={6} cols={6} />
+              ) : paginatedData.length === 0 ? (
+                <EmptyState
+                  icon={UsersIcon}
+                  title="Tidak ada pengguna yang ditemukan"
+                  description={search ? 'Coba kata kunci pencarian lain.' : 'Tambahkan kasir atau pengguna baru.'}
+                  colSpan={6}
+                />
+              ) : (
+                paginatedData.map(user => (
                   <tr key={user.id}>
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                        <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'linear-gradient(135deg, var(--accent) 0%, #a855f7 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 'bold', fontSize: '0.8rem', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div style={{ width: '30px', height: '30px', borderRadius: '9999px', background: 'var(--accent-soft)', color: 'var(--accent)', border: '1px solid var(--accent-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '12px', flexShrink: 0 }}>
                           {user.name?.charAt(0).toUpperCase()}
                         </div>
-                        <span style={{ fontWeight: '600', color: 'var(--text-main)' }}>{user.name}</span>
+                        <span className="dt-cell-title">{user.name}</span>
                       </div>
                     </td>
                     <td>
-                      <span style={{ background: 'var(--bg-hover)', padding: '2px 8px', borderRadius: '6px', fontWeight: '700', fontFamily: 'monospace', fontSize: '0.85rem' }}>
-                        {user.username || '-'}
-                      </span>
+                      <span className="dt-code">{user.username || '-'}</span>
                     </td>
-                    <td style={{ color: 'var(--text-muted)' }}>{user.email}</td>
+                    <td style={{ color: 'var(--text-muted)' }}>{user.email || '-'}</td>
                     <td>{getRoleBadge(user.roles)}</td>
-                    <td style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                    <td style={{ color: 'var(--text-muted)', fontSize: '12.5px' }}>
                       {user.created_at ? new Date(user.created_at).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'}
                     </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
-                        <button onClick={() => handleOpenModal(user)} className="table-action-btn edit" title="Edit"><Edit2 size={15} /></button>
-                        <button onClick={() => handleDelete(user.id, user.name)} className="table-action-btn delete" title="Hapus"><Trash2 size={15} /></button>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="dt-actions">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenModal(user)}
+                          className="dt-action-btn icon-only"
+                          title="Edit Pengguna"
+                          aria-label="Edit Pengguna"
+                        >
+                          <Edit2 size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(user.id, user.name)}
+                          className="dt-action-btn icon-only danger"
+                          title="Hapus Pengguna"
+                          aria-label="Hapus Pengguna"
+                        >
+                          <Trash2 size={14} />
+                        </button>
                       </div>
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <Pagination 
-              position="bottom"
-              currentPage={currentPage} 
-              totalItems={filteredUsers.length} 
-              itemsPerPage={itemsPerPage} 
-              onPageChange={setCurrentPage} 
-            />
-          </div>
-        )}
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <Pagination
+          currentPage={currentPage}
+          totalItems={filteredUsers.length}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={setItemsPerPage}
+          label="pengguna"
+        />
       </div>
 
       {/* Modal Tambah / Edit Pengguna */}
       {isModalOpen && (
-        <div className="modal-overlay" onClick={handleCloseModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', zIndex: 9999, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
-          <div className="modal-content animate-slide-up glass custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ padding: '2rem', borderRadius: '24px', width: '100%', maxWidth: '500px', position: 'relative', maxHeight: '90vh', overflowY: 'auto' }}>
-            <button onClick={handleCloseModal} style={{ position: 'absolute', right: '1.5rem', top: '1.5rem', background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={24} /></button>
-            <h2 style={{ margin: '0 0 1.5rem 0', fontSize: '1.4rem', fontWeight: '800', color: 'var(--text-main)' }}>
+        <div className="modal-overlay" onClick={handleCloseModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 9999, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
+          <div className="modal-content animate-slide-up ui-card custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ padding: '1.5rem', borderRadius: '14px', width: '100%', maxWidth: '500px', position: 'relative', maxHeight: '90vh', overflowY: 'auto' }}>
+            <button type="button" onClick={handleCloseModal} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup">
+              <X size={16} />
+            </button>
+            <h2 style={{ margin: '0 0 1.25rem 0', fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-main)' }}>
               {formData.id ? 'Edit Kasir / Pengguna' : 'Tambah Kasir Baru'}
             </h2>
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: '600', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
                   Nama Kasir / Pengguna <span style={{ color: 'var(--danger)' }}>*</span>
                 </label>
                 <input
@@ -412,7 +399,7 @@ const Users = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: '600', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
                   Username Kasir (Untuk Login di Kasir)
                 </label>
                 <input
@@ -429,7 +416,7 @@ const Users = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: '600', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
                   Email (Opsional untuk Kasir)
                 </label>
                 <input
@@ -443,7 +430,7 @@ const Users = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: '600', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
                   Nomor HP / WhatsApp (Untuk Login & Lupa Sandi)
                 </label>
                 <input
@@ -457,7 +444,7 @@ const Users = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: '600', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Role</label>
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Role</label>
                 <CustomSelect
                   value={formData.role}
                   onChange={e => setFormData({ ...formData, role: e.target.value })}
@@ -472,7 +459,7 @@ const Users = () => {
               {/* Field Password Lama (Khusus Akun Superadmin yang sedang diedit) */}
               {formData.id && (formData.role === 'Superadmin' || selectedUser?.roles?.includes('Superadmin') || selectedUser?.id === currentUser?.id) && (
                 <div>
-                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: '600', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
                     Password Lama <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem', fontWeight: 'normal' }}>(Wajib jika ingin mengganti password Superadmin)</span>
                   </label>
                   <input
@@ -487,8 +474,8 @@ const Users = () => {
               )}
 
               <div>
-                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: '600', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                  {formData.id 
+                <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                  {formData.id
                     ? (formData.role === 'Kasir' ? 'PIN / Password Baru Kasir (Kosongkan jika tidak diubah)' : 'Password Baru Superadmin (Kosongkan jika tidak diubah)')
                     : 'PIN / Password *'
                   }
@@ -505,16 +492,19 @@ const Users = () => {
               </div>
 
               {formData.id && (
-                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0, fontStyle: 'italic' }}>
-                  {formData.role === 'Kasir' 
-                    ? '💡 Superadmin dapat langsung mereset PIN kasir tanpa perlu mengetahui PIN lama kasir.' 
-                    : '💡 Kosongkan kolom password jika tidak ingin mengubah password akun Superadmin.'}
-                </p>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '0.8rem', color: 'var(--text-muted)', background: 'var(--bg-subtle)', padding: '8px 10px', borderRadius: '8px', border: '1px solid var(--border)' }}>
+                  <Info size={14} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: '2px' }} />
+                  <span>
+                    {formData.role === 'Kasir'
+                      ? 'Superadmin dapat langsung mereset PIN kasir tanpa perlu mengetahui PIN lama kasir.'
+                      : 'Kosongkan kolom password jika tidak ingin mengubah password akun Superadmin.'}
+                  </span>
+                </div>
               )}
 
-              <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
-                <button type="button" onClick={handleCloseModal} className="btn-outline" style={{ flex: 1, padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold' }} disabled={isSubmitting}>Batal</button>
-                <button type="submit" style={{ flex: 1, background: 'var(--accent)', color: 'white', border: 'none', padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(59,130,246,0.3)' }} disabled={isSubmitting}>
+              <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem', justifyContent: 'flex-end' }}>
+                <button type="button" onClick={handleCloseModal} className="btn-outline" disabled={isSubmitting}>Batal</button>
+                <button type="submit" className="btn-primary" disabled={isSubmitting}>
                   {isSubmitting ? 'Memproses...' : (formData.id ? 'Simpan Perubahan' : 'Tambah Kasir')}
                 </button>
               </div>
@@ -525,29 +515,31 @@ const Users = () => {
 
       {/* Modal Verifikasi OTP Khusus Superadmin */}
       {isOtpModalOpen && (
-        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.7)', backdropFilter: 'blur(8px)', zIndex: 10000, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
-          <div className="modal-content animate-slide-up glass" style={{ padding: '2rem', borderRadius: '24px', width: '100%', maxWidth: '440px', position: 'relative' }}>
-            <button onClick={() => setIsOtpModalOpen(false)} style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={20} /></button>
-            
+        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 10000, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
+          <div className="modal-content animate-slide-up ui-card" style={{ padding: '1.5rem', borderRadius: '14px', width: '100%', maxWidth: '440px', position: 'relative' }}>
+            <button type="button" onClick={() => setIsOtpModalOpen(false)} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup">
+              <X size={16} />
+            </button>
+
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '1.25rem' }}>
-              <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'rgba(168, 85, 247, 0.12)', color: '#a855f7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <ShieldCheck size={24} />
+              <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'var(--purple-soft)', color: 'var(--purple)', border: '1px solid var(--purple-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <ShieldCheck size={20} />
               </div>
               <div>
-                <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: '800', color: 'var(--text-main)' }}>
+                <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-main)' }}>
                   Verifikasi Pemilik Toko
                 </h3>
                 <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  Kode OTP dikirimkan ke <b>{otpTarget}</b>
+                  Kode OTP dikirimkan ke <strong>{otpTarget}</strong>
                 </span>
               </div>
             </div>
 
-            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', lineHeight: '1.4', marginBottom: '1.2rem' }}>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', lineHeight: '1.5', marginBottom: '1rem' }}>
               Demi keamanan akun Pemilik Toko (Superadmin), mohon masukkan 6 digit kode OTP verifikasi untuk mengonfirmasi perubahan Email atau Nomor HP.
             </p>
 
-            <form onSubmit={handleConfirmOtpAndSave} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
+            <form onSubmit={handleConfirmOtpAndSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
                 <input
                   type="text"
@@ -559,45 +551,35 @@ const Users = () => {
                   placeholder="123456"
                   style={{
                     textAlign: 'center',
-                    fontSize: '1.6rem',
+                    fontSize: '1.5rem',
                     letterSpacing: '8px',
-                    fontWeight: '800',
+                    fontWeight: 700,
                     padding: '0.6rem',
-                    borderRadius: '12px'
                   }}
                   autoFocus
                 />
               </div>
 
               {debugOtp && (
-                <div style={{ padding: '8px 12px', background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '10px', fontSize: '0.82rem', color: '#059669', textAlign: 'center' }}>
-                  🔑 <b>Kode OTP Verifikasi:</b> <span style={{ fontFamily: 'monospace', fontWeight: 'bold', fontSize: '1rem', letterSpacing: '2px' }}>{debugOtp}</span>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '8px 12px', background: 'var(--success-soft)', border: '1px solid var(--success-border)', borderRadius: '8px', fontSize: '0.82rem', color: 'var(--success)' }}>
+                  <KeyRound size={14} />
+                  <span><strong>Kode OTP Verifikasi:</strong></span>
+                  <span className="dt-code" style={{ fontSize: '0.95rem', letterSpacing: '2px' }}>{debugOtp}</span>
                 </div>
               )}
 
-              <div style={{ display: 'flex', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
                 <button
                   type="button"
                   onClick={() => setIsOtpModalOpen(false)}
                   className="btn-outline"
-                  style={{ flex: 1, padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold' }}
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting || otpCode.length < 6}
-                  style={{
-                    flex: 2,
-                    background: 'var(--accent)',
-                    color: 'white',
-                    border: 'none',
-                    padding: '0.75rem',
-                    borderRadius: '12px',
-                    fontWeight: 'bold',
-                    cursor: (isSubmitting || otpCode.length < 6) ? 'not-allowed' : 'pointer',
-                    boxShadow: '0 4px 12px rgba(59,130,246,0.3)'
-                  }}
+                  className="btn-primary"
                 >
                   {isSubmitting ? 'Memverifikasi...' : 'Konfirmasi & Simpan'}
                 </button>

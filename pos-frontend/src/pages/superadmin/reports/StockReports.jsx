@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Package, ArrowDownToLine, Layers, Search } from 'lucide-react';
+import { Package, ArrowDownToLine, Layers, Search, Calendar, Box } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../../api';
 import DatePicker from 'react-datepicker';
@@ -8,13 +8,14 @@ import { id as localeId } from 'date-fns/locale';
 import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import Pagination from '../../../components/Pagination';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
 
 const StockReports = () => {
     const [activeTab, setActiveTab] = useState('summary'); // 'summary' or 'inflow'
     const [searchMaterial, setSearchMaterial] = useState('');
     const [searchProduct, setSearchProduct] = useState('');
     const [searchInflow, setSearchInflow] = useState('');
-    
+
     // Summary State
     const [materials, setMaterials] = useState([]);
     const [products, setProducts] = useState([]);
@@ -34,7 +35,7 @@ const StockReports = () => {
     useEffect(() => {
         const today = new Date();
         const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-        
+
         setStartDate(firstDay.toISOString().split('T')[0]);
         setEndDate(today.toISOString().split('T')[0]);
     }, []);
@@ -70,7 +71,7 @@ const StockReports = () => {
             const params = {};
             if (startDate) params.start_date = startDate;
             if (endDate) params.end_date = endDate;
-            
+
             const response = await api.get('/reports/finished-goods-inflow', { params });
             const data = response.data?.data || response.data || [];
             setInflows(Array.isArray(data) ? data : (data.data || []));
@@ -104,29 +105,17 @@ const StockReports = () => {
         }).format(date);
     };
 
-    useEffect(() => {
-        setMaterialsPage(1);
-    }, [searchMaterial]);
-
-    useEffect(() => {
-        setProductsPage(1);
-    }, [searchProduct]);
-
-    useEffect(() => {
-        setInflowsPage(1);
-    }, [searchInflow, startDate, endDate]);
-
-    const filteredMaterials = materials.filter(item => 
-        item.name?.toLowerCase().includes(searchMaterial.toLowerCase()) || 
+    const filteredMaterials = materials.filter(item =>
+        item.name?.toLowerCase().includes(searchMaterial.toLowerCase()) ||
         item.sku?.toLowerCase().includes(searchMaterial.toLowerCase())
     );
 
-    const filteredProducts = products.filter(item => 
-        item.name?.toLowerCase().includes(searchProduct.toLowerCase()) || 
+    const filteredProducts = products.filter(item =>
+        item.name?.toLowerCase().includes(searchProduct.toLowerCase()) ||
         item.category?.name?.toLowerCase().includes(searchProduct.toLowerCase())
     );
 
-    const filteredInflows = inflows.filter(item => 
+    const filteredInflows = inflows.filter(item =>
         (item.product?.name || item.product_name || '')?.toLowerCase().includes(searchInflow.toLowerCase()) ||
         (item.notes || item.description || '')?.toLowerCase().includes(searchInflow.toLowerCase()) ||
         (item.reference_id || '')?.toLowerCase().includes(searchInflow.toLowerCase())
@@ -136,188 +125,201 @@ const StockReports = () => {
     const paginatedProducts = filteredProducts.slice((productsPage - 1) * itemsPerPage, productsPage * itemsPerPage);
     const paginatedInflows = filteredInflows.slice((inflowsPage - 1) * itemsPerPage, inflowsPage * itemsPerPage);
 
-    return (
-        <div style={{ padding: '24px', backgroundColor: 'var(--bg-app)', minHeight: '100vh', color: 'var(--text-main)' }}>
-            <div style={{ marginBottom: '24px' }}>
-                <h1 style={{ fontSize: '24px', fontWeight: 'bold', margin: '0 0 8px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Layers size={28} color="var(--accent)" />
-                    Laporan Stok
-                </h1>
-                <p style={{ color: 'var(--text-muted)', margin: 0 }}>Pantau ketersediaan bahan baku dan produk jadi.</p>
-            </div>
+    const getStockVariant = (stock) => {
+        if (stock > 10) return 'success';
+        if (stock > 0) return 'warning';
+        return 'danger';
+    };
 
-            {/* Tabs */}
-            <div style={{ display: 'flex', gap: '16px', marginBottom: '24px', borderBottom: '1px solid var(--border)' }}>
-                <button 
-                    onClick={() => setActiveTab('summary')}
-                    style={{ 
-                        padding: '12px 24px', 
-                        backgroundColor: 'transparent', 
-                        border: 'none', 
-                        borderBottom: activeTab === 'summary' ? '3px solid var(--accent)' : '3px solid transparent',
-                        color: activeTab === 'summary' ? 'var(--accent)' : 'var(--text-muted)',
-                        fontWeight: '600',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px'
-                    }}
-                >
-                    <Package size={18} />
-                    Ringkasan Stok
-                </button>
-                <button 
-                    onClick={() => setActiveTab('inflow')}
-                    style={{ 
-                        padding: '12px 24px', 
-                        backgroundColor: 'transparent', 
-                        border: 'none', 
-                        borderBottom: activeTab === 'inflow' ? '3px solid var(--accent)' : '3px solid transparent',
-                        color: activeTab === 'inflow' ? 'var(--accent)' : 'var(--text-muted)',
-                        fontWeight: '600',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px'
-                    }}
-                >
-                    <ArrowDownToLine size={18} />
-                    Barang Masuk
-                </button>
-            </div>
+    return (
+        <div className="animate-fade-in" style={{ color: 'var(--text-main)' }}>
+            <PageHeader
+                title="Laporan Stok"
+                description="Pantau ketersediaan bahan baku, produk jadi, dan histori barang masuk."
+                actions={
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('summary')}
+                            className={`dt-action-btn ${activeTab === 'summary' ? 'primary' : ''}`}
+                            style={{ height: '34px', padding: '0 12px' }}
+                        >
+                            <Package size={14} />
+                            <span>Ringkasan Stok</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('inflow')}
+                            className={`dt-action-btn ${activeTab === 'inflow' ? 'primary' : ''}`}
+                            style={{ height: '34px', padding: '0 12px' }}
+                        >
+                            <ArrowDownToLine size={14} />
+                            <span>Barang Masuk</span>
+                        </button>
+                    </div>
+                }
+            />
 
             {/* Tab 1: Ringkasan Stok */}
             {activeTab === 'summary' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                    <div className="table-card">
-                        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', backgroundColor: 'var(--bg-hover)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-                            <h2 style={{ margin: 0, fontSize: '16px', fontWeight: '700', color: 'var(--text-main)' }}>Bahan Baku</h2>
-                            <div style={{ position: 'relative', width: '100%', maxWidth: '320px' }}>
-                                <Search size={15} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                                <input 
-                                    type="text"
-                                    placeholder="Cari bahan baku, SKU..."
-                                    value={searchMaterial}
-                                    onChange={(e) => setSearchMaterial(e.target.value)}
-                                    className="premium-input"
-                                    style={{ paddingLeft: '36px', width: '100%', height: '36px', fontSize: '13px' }}
-                                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                    {/* Table 1: Bahan Baku */}
+                    <div className="dt-card">
+                        <div className="dt-toolbar">
+                            <div className="dt-toolbar-left">
+                                <Layers size={16} style={{ color: 'var(--accent)' }} />
+                                <h2 className="section-title">Bahan Baku</h2>
+                                <StatusBadge variant="neutral" size="sm">
+                                    {filteredMaterials.length} Item
+                                </StatusBadge>
+                            </div>
+                            <div className="dt-toolbar-right" style={{ flex: '1 1 220px', justifyContent: 'flex-end' }}>
+                                <div className="dt-search">
+                                    <span className="dt-search-icon"><Search size={14} /></span>
+                                    <input
+                                        type="text"
+                                        placeholder="Cari bahan baku, SKU..."
+                                        value={searchMaterial}
+                                        onChange={(e) => {
+                                            setSearchMaterial(e.target.value);
+                                            setMaterialsPage(1);
+                                        }}
+                                    />
+                                </div>
                             </div>
                         </div>
-                        <Pagination 
-                            position="top"
-                            currentPage={materialsPage} 
-                            totalItems={filteredMaterials.length} 
-                            itemsPerPage={itemsPerPage} 
-                            onPageChange={setMaterialsPage} 
+
+                        <div className="dt-table-wrap">
+                            <table className="dt-table">
+                                <thead>
+                                    <tr>
+                                        <th>Nama Bahan</th>
+                                        <th style={{ width: '150px' }}>SKU</th>
+                                        <th className="dt-num" style={{ width: '165px' }}>Stok Saat Ini</th>
+                                        <th className="dt-num" style={{ width: '175px' }}>Nilai (Estimasi)</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {loadingSummary ? (
+                                        <TableSkeleton rows={6} cols={4} />
+                                    ) : paginatedMaterials.length > 0 ? (
+                                        paginatedMaterials.map((item, idx) => (
+                                            <tr key={item.id || idx}>
+                                                <td className="dt-cell-title">{item.name}</td>
+                                                <td>
+                                                    <span className="dt-code">{item.sku || '-'}</span>
+                                                </td>
+                                                <td className="dt-num">
+                                                    <StatusBadge variant={getStockVariant(item.stock)} dot>
+                                                        {formatStock(item.stock)} {item.unit}
+                                                    </StatusBadge>
+                                                </td>
+                                                <td className="dt-num">
+                                                    {formatCurrency((item.cost || item.cost_price || 0) * (item.stock || 0))}
+                                                </td>
+                                            </tr>
+                                        ))
+                                    ) : (
+                                        <EmptyState
+                                            icon={Box}
+                                            colSpan={4}
+                                            title="Tidak ada data bahan baku"
+                                            description="Tidak ada bahan baku yang cocok dengan pencarian Anda."
+                                        />
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <Pagination
+                            position="bottom"
+                            currentPage={materialsPage}
+                            totalItems={filteredMaterials.length}
+                            itemsPerPage={itemsPerPage}
+                            onPageChange={setMaterialsPage}
                             onItemsPerPageChange={setItemsPerPage}
                             label="bahan baku"
                         />
-                        {loadingSummary ? (
-                            <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Memuat data...</div>
-                        ) : (
-                            <div className="table-responsive">
-                                <table className="modern-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Nama Bahan</th>
-                                            <th>SKU</th>
-                                            <th style={{ textAlign: 'right' }}>Stok Saat Ini</th>
-                                            <th style={{ textAlign: 'right' }}>Nilai (Estimasi)</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {paginatedMaterials.length > 0 ? paginatedMaterials.map((item, idx) => (
-                                            <tr key={idx}>
-                                                <td style={{ fontWeight: '600', color: 'var(--text-main)' }}>{item.name}</td>
-                                                <td style={{ color: 'var(--text-muted)' }}>{item.sku || '-'}</td>
-                                                <td style={{ textAlign: 'right' }}>
-                                                    <span className={`badge ${item.stock > 10 ? 'badge-success' : item.stock > 0 ? 'badge-warning' : 'badge-danger'}`}>
-                                                        {formatStock(item.stock)} {item.unit}
-                                                    </span>
-                                                </td>
-                                                <td style={{ textAlign: 'right', fontWeight: '700', color: 'var(--text-main)' }}>{formatCurrency((item.cost || item.cost_price || 0) * (item.stock || 0))}</td>
-                                            </tr>
-                                        )) : (
-                                            <tr><td colSpan="4" style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)' }}>Tidak ada data bahan baku yang cocok</td></tr>
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-                        )}
-                        <Pagination 
-                            position="bottom"
-                            currentPage={materialsPage} 
-                            totalItems={filteredMaterials.length} 
-                            itemsPerPage={itemsPerPage} 
-                            onPageChange={setMaterialsPage} 
-                        />
                     </div>
 
-                    <div className="table-card">
-                        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', backgroundColor: 'var(--bg-hover)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-                            <h2 style={{ margin: 0, fontSize: '16px', fontWeight: '700', color: 'var(--text-main)' }}>Produk Jadi</h2>
-                            <div style={{ position: 'relative', width: '100%', maxWidth: '320px' }}>
-                                <Search size={15} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                                <input 
-                                    type="text"
-                                    placeholder="Cari nama produk, kategori..."
-                                    value={searchProduct}
-                                    onChange={(e) => setSearchProduct(e.target.value)}
-                                    className="premium-input"
-                                    style={{ paddingLeft: '36px', width: '100%', height: '36px', fontSize: '13px' }}
-                                />
+                    {/* Table 2: Produk Jadi */}
+                    <div className="dt-card">
+                        <div className="dt-toolbar">
+                            <div className="dt-toolbar-left">
+                                <Package size={16} style={{ color: 'var(--accent)' }} />
+                                <h2 className="section-title">Produk Jadi</h2>
+                                <StatusBadge variant="neutral" size="sm">
+                                    {filteredProducts.length} Item
+                                </StatusBadge>
+                            </div>
+                            <div className="dt-toolbar-right" style={{ flex: '1 1 220px', justifyContent: 'flex-end' }}>
+                                <div className="dt-search">
+                                    <span className="dt-search-icon"><Search size={14} /></span>
+                                    <input
+                                        type="text"
+                                        placeholder="Cari nama produk, kategori..."
+                                        value={searchProduct}
+                                        onChange={(e) => {
+                                            setSearchProduct(e.target.value);
+                                            setProductsPage(1);
+                                        }}
+                                    />
+                                </div>
                             </div>
                         </div>
-                        <Pagination 
-                            position="top"
-                            currentPage={productsPage} 
-                            totalItems={filteredProducts.length} 
-                            itemsPerPage={itemsPerPage} 
-                            onPageChange={setProductsPage} 
+
+                        <div className="dt-table-wrap">
+                            <table className="dt-table">
+                                <thead>
+                                    <tr>
+                                        <th>Nama Produk</th>
+                                        <th style={{ width: '175px' }}>Kategori</th>
+                                        <th className="dt-num" style={{ width: '165px' }}>Stok Saat Ini</th>
+                                        <th className="dt-num" style={{ width: '175px' }}>Harga Jual</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {loadingSummary ? (
+                                        <TableSkeleton rows={6} cols={4} />
+                                    ) : paginatedProducts.length > 0 ? (
+                                        paginatedProducts.map((item, idx) => (
+                                            <tr key={item.id || idx}>
+                                                <td className="dt-cell-title">{item.name}</td>
+                                                <td>
+                                                    <StatusBadge variant="neutral">
+                                                        {item.category?.name || '-'}
+                                                    </StatusBadge>
+                                                </td>
+                                                <td className="dt-num">
+                                                    <StatusBadge variant={getStockVariant(item.stock)} dot>
+                                                        {formatStock(item.stock)} unit
+                                                    </StatusBadge>
+                                                </td>
+                                                <td className="dt-num">
+                                                    {formatCurrency(item.price)}
+                                                </td>
+                                            </tr>
+                                        ))
+                                    ) : (
+                                        <EmptyState
+                                            icon={Package}
+                                            colSpan={4}
+                                            title="Tidak ada data produk jadi"
+                                            description="Tidak ada produk jadi yang cocok dengan pencarian Anda."
+                                        />
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <Pagination
+                            position="bottom"
+                            currentPage={productsPage}
+                            totalItems={filteredProducts.length}
+                            itemsPerPage={itemsPerPage}
+                            onPageChange={setProductsPage}
                             onItemsPerPageChange={setItemsPerPage}
                             label="produk jadi"
-                        />
-                        {loadingSummary ? (
-                            <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Memuat data...</div>
-                        ) : (
-                            <div className="table-responsive">
-                                <table className="modern-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Nama Produk</th>
-                                            <th>Kategori</th>
-                                            <th style={{ textAlign: 'right' }}>Stok Saat Ini</th>
-                                            <th style={{ textAlign: 'right' }}>Harga Jual</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {paginatedProducts.length > 0 ? paginatedProducts.map((item, idx) => (
-                                            <tr key={idx}>
-                                                <td style={{ fontWeight: '600', color: 'var(--text-main)' }}>{item.name}</td>
-                                                <td>
-                                                    <span className="badge badge-neutral">{item.category?.name || '-'}</span>
-                                                </td>
-                                                <td style={{ textAlign: 'right' }}>
-                                                    <span className={`badge ${item.stock > 10 ? 'badge-success' : item.stock > 0 ? 'badge-warning' : 'badge-danger'}`}>
-                                                        {formatStock(item.stock)} unit
-                                                    </span>
-                                                </td>
-                                                <td style={{ textAlign: 'right', fontWeight: '700', color: 'var(--text-main)' }}>{formatCurrency(item.price)}</td>
-                                            </tr>
-                                        )) : (
-                                            <tr><td colSpan="4" style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)' }}>Tidak ada data produk jadi yang cocok</td></tr>
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-                        )}
-                        <Pagination 
-                            position="bottom"
-                            currentPage={productsPage} 
-                            totalItems={filteredProducts.length} 
-                            itemsPerPage={itemsPerPage} 
-                            onPageChange={setProductsPage} 
                         />
                     </div>
                 </div>
@@ -325,18 +327,22 @@ const StockReports = () => {
 
             {/* Tab 2: Barang Masuk */}
             {activeTab === 'inflow' && (
-                <div>
-                    <div className="glass" style={{ backgroundColor: 'var(--bg-panel)', borderRadius: 'var(--radius-lg)', padding: '24px', boxShadow: 'var(--shadow-md)', marginBottom: '24px', position: 'relative', zIndex: 50 }}>
-                        <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                <label style={{ fontSize: '14px', fontWeight: '500' }}>Tanggal Mulai</label>
+                <div className="dt-card" style={{ overflow: 'visible' }}>
+                    <div className="dt-toolbar" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '10px', borderRadius: '12px 12px 0 0' }}>
+                        <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                            <div style={{ minWidth: '170px' }}>
+                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>
+                                    Tanggal Mulai
+                                </label>
                                 <div style={{ position: 'relative', display: 'flex' }}>
+                                    <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                                     <DatePicker
                                         selected={startDate ? new Date(startDate) : null}
                                         onChange={(date) => {
-                                             if (date) {
+                                            if (date) {
                                                 const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
                                                 setStartDate(localDate);
+                                                setInflowsPage(1);
                                             }
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -344,19 +350,23 @@ const StockReports = () => {
                                         className="premium-input"
                                         wrapperClassName="w-full"
                                         popperPlacement="bottom-start"
-                                        style={{ padding: '10px 16px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', backgroundColor: 'var(--bg-input)', width: '100%' }}
                                     />
                                 </div>
                             </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                <label style={{ fontSize: '14px', fontWeight: '500' }}>Tanggal Akhir</label>
+
+                            <div style={{ minWidth: '170px' }}>
+                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>
+                                    Tanggal Akhir
+                                </label>
                                 <div style={{ position: 'relative', display: 'flex' }}>
+                                    <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                                     <DatePicker
                                         selected={endDate ? new Date(endDate) : null}
                                         onChange={(date) => {
                                             if (date) {
                                                 const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
                                                 setEndDate(localDate);
+                                                setInflowsPage(1);
                                             }
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -364,88 +374,98 @@ const StockReports = () => {
                                         className="premium-input"
                                         wrapperClassName="w-full"
                                         popperPlacement="bottom-start"
-                                        style={{ padding: '10px 16px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', backgroundColor: 'var(--bg-input)', width: '100%' }}
                                     />
                                 </div>
                             </div>
-                            <div style={{ flex: '1', minWidth: '220px' }}>
-                                <label style={{ fontSize: '14px', fontWeight: '500', display: 'block', marginBottom: '8px' }}>Cari Barang / Keterangan</label>
-                                <div style={{ position: 'relative', display: 'flex' }}>
-                                    <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                                    <input 
+
+                            <div style={{ flex: '1 1 220px', maxWidth: '340px' }}>
+                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>
+                                    Cari Barang / Keterangan
+                                </label>
+                                <div className="dt-search" style={{ maxWidth: '100%', width: '100%' }}>
+                                    <span className="dt-search-icon"><Search size={14} /></span>
+                                    <input
                                         type="text"
                                         placeholder="Cari produk atau catatan..."
                                         value={searchInflow}
-                                        onChange={(e) => setSearchInflow(e.target.value)}
-                                        className="premium-input"
-                                        style={{ paddingLeft: '40px', width: '100%', height: '42px' }}
+                                        onChange={(e) => {
+                                            setSearchInflow(e.target.value);
+                                            setInflowsPage(1);
+                                        }}
+                                        style={{ height: '38px', minHeight: '38px' }}
                                     />
                                 </div>
                             </div>
                         </div>
 
-                        <DateShortcutButtons 
-                            startDate={startDate} 
-                            endDate={endDate} 
+                        <DateShortcutButtons
+                            startDate={startDate}
+                            endDate={endDate}
                             onSelectRange={(start, end) => {
                                 setStartDate(start);
                                 setEndDate(end);
-                            }} 
+                                setInflowsPage(1);
+                            }}
                         />
                     </div>
 
-                    <div className="table-card">
-                        <Pagination 
-                            position="top"
-                            currentPage={inflowsPage} 
-                            totalItems={filteredInflows.length} 
-                            itemsPerPage={itemsPerPage} 
-                            onPageChange={setInflowsPage} 
-                            onItemsPerPageChange={setItemsPerPage}
-                            label="riwayat masuk"
-                        />
-                        {loadingInflow ? (
-                            <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Memuat data...</div>
-                        ) : (
-                            <div className="table-responsive">
-                                <table className="modern-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Tanggal</th>
-                                            <th>Produk</th>
-                                            <th style={{ textAlign: 'right' }}>Jumlah Masuk</th>
-                                            <th>Keterangan</th>
+                    <div className="dt-table-wrap">
+                        <table className="dt-table">
+                            <thead>
+                                <tr>
+                                    <th style={{ width: '165px' }}>Tanggal</th>
+                                    <th>Produk</th>
+                                    <th className="dt-num" style={{ width: '150px' }}>Jumlah Masuk</th>
+                                    <th>Keterangan</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {loadingInflow ? (
+                                    <TableSkeleton rows={6} cols={4} />
+                                ) : paginatedInflows.length > 0 ? (
+                                    paginatedInflows.map((item, idx) => (
+                                        <tr key={item.id || idx}>
+                                            <td style={{ color: 'var(--text-muted)', fontSize: '12.5px', whiteSpace: 'nowrap' }}>
+                                                {formatDateTime(item.created_at || item.date)}
+                                            </td>
+                                            <td className="dt-cell-title">
+                                                {item.product?.name || item.product_name || '-'}
+                                            </td>
+                                            <td className="dt-num">
+                                                <StatusBadge variant="success" icon={ArrowDownToLine}>
+                                                    +{formatStock(item.quantity)}
+                                                </StatusBadge>
+                                            </td>
+                                            <td style={{ color: 'var(--text-muted)' }}>
+                                                {item.notes || item.description || '-'}
+                                            </td>
                                         </tr>
-                                    </thead>
-                                    <tbody>
-                                        {paginatedInflows.length > 0 ? paginatedInflows.map((item, idx) => (
-                                            <tr key={idx}>
-                                                <td style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{formatDateTime(item.created_at || item.date)}</td>
-                                                <td style={{ fontWeight: '600', color: 'var(--text-main)' }}>{item.product?.name || item.product_name || '-'}</td>
-                                                <td style={{ textAlign: 'right' }}>
-                                                    <span className="badge badge-success">+{formatStock(item.quantity)}</span>
-                                                </td>
-                                                <td style={{ color: 'var(--text-muted)' }}>{item.notes || item.description || '-'}</td>
-                                            </tr>
-                                        )) : (
-                                            <tr>
-                                                <td colSpan="4" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                                    {searchInflow ? 'Tidak ada data yang cocok dengan pencarian.' : 'Tidak ada data barang masuk untuk periode ini.'}
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-                        )}
-                        <Pagination 
-                            position="bottom"
-                            currentPage={inflowsPage} 
-                            totalItems={filteredInflows.length} 
-                            itemsPerPage={itemsPerPage} 
-                            onPageChange={setInflowsPage} 
-                        />
+                                    ))
+                                ) : (
+                                    <EmptyState
+                                        icon={ArrowDownToLine}
+                                        colSpan={4}
+                                        title="Tidak ada data barang masuk"
+                                        description={
+                                            searchInflow
+                                                ? 'Tidak ada riwayat barang masuk yang cocok dengan pencarian Anda.'
+                                                : 'Tidak ada data barang masuk untuk periode tanggal yang dipilih.'
+                                        }
+                                    />
+                                )}
+                            </tbody>
+                        </table>
                     </div>
+
+                    <Pagination
+                        position="bottom"
+                        currentPage={inflowsPage}
+                        totalItems={filteredInflows.length}
+                        itemsPerPage={itemsPerPage}
+                        onPageChange={setInflowsPage}
+                        onItemsPerPageChange={setItemsPerPage}
+                        label="riwayat masuk"
+                    />
                 </div>
             )}
         </div>

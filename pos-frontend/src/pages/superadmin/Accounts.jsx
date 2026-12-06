@@ -2,12 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Pagination from '../../components/Pagination';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
-import { 
-    BookOpen, Plus, Search, Edit2, Trash2, FileText, X, Lock, Info, 
-    HelpCircle, Calendar, Eye, ArrowUpRight, ArrowDownLeft, TrendingUp, 
-    TrendingDown, Loader2, DollarSign, Wallet, RotateCcw, Landmark, Receipt,
-    Package, Boxes, ShieldCheck, ChevronDown, ChevronUp, Layers, CreditCard,
-    CheckCircle, AlertCircle
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
+import {
+    BookOpen, Plus, Search, Edit2, Trash2, FileText, X, Lock, Info,
+    Calendar, TrendingUp, TrendingDown, Loader2, Wallet, RotateCcw,
+    Landmark, Receipt, Package, Scale, ChevronDown, ChevronUp, Layers,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
@@ -328,105 +327,68 @@ const Accounts = () => {
     const [itemsPerPage, setItemsPerPage] = useState(10);
     const paginatedData = filteredAccounts.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
-    useEffect(() => { 
-        setCurrentPage(1); 
-    }, [searchQuery, activeTab, startDate, endDate]);
-
     const handleResetDateFilter = () => {
         setStartDate('');
         setEndDate('');
         setShowDateFilter(false);
+        setCurrentPage(1);
     };
 
     const renderAccountTypeBadge = (account) => {
         if (String(account.code) === '1103') {
-            return (
-                <span className="badge" style={{ backgroundColor: 'rgba(59, 130, 246, 0.12)', color: 'var(--accent)', border: '1px solid rgba(59, 130, 246, 0.25)', fontWeight: '700', fontSize: '11px' }}>
-                    📦 Stok Barang
-                </span>
-            );
+            return <StatusBadge variant="info" icon={Package}>Stok Barang</StatusBadge>;
         }
         if (account.type === 'Aset') {
-            return (
-                <span className="badge" style={{ backgroundColor: 'rgba(16, 185, 129, 0.12)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.25)', fontWeight: '700', fontSize: '11px' }}>
-                    💵 Kas & Bank
-                </span>
-            );
+            return <StatusBadge variant="success" icon={Wallet}>Kas & Bank</StatusBadge>;
         }
         if (account.type === 'Liabilitas') {
-            return (
-                <span className="badge" style={{ backgroundColor: 'rgba(245, 158, 11, 0.12)', color: '#f59e0b', border: '1px solid rgba(245, 158, 11, 0.25)', fontWeight: '700', fontSize: '11px' }}>
-                    ⚖️ Hutang / Titipan
-                </span>
-            );
+            return <StatusBadge variant="warning" icon={Scale}>Hutang / Titipan</StatusBadge>;
         }
         if (account.type === 'Ekuitas') {
-            return (
-                <span className="badge" style={{ backgroundColor: 'rgba(139, 92, 246, 0.12)', color: '#8b5cf6', border: '1px solid rgba(139, 92, 246, 0.25)', fontWeight: '700', fontSize: '11px' }}>
-                    🏛️ Modal Pemilik
-                </span>
-            );
+            return <StatusBadge variant="purple" icon={Landmark}>Modal Pemilik</StatusBadge>;
         }
         if (account.type === 'Pendapatan') {
-            return (
-                <span className="badge" style={{ backgroundColor: 'rgba(6, 182, 212, 0.12)', color: '#06b6d4', border: '1px solid rgba(6, 182, 212, 0.25)', fontWeight: '700', fontSize: '11px' }}>
-                    💰 Pemasukan Toko
-                </span>
-            );
+            return <StatusBadge variant="info" icon={TrendingUp}>Pemasukan Toko</StatusBadge>;
         }
         if (account.type === 'Biaya') {
-            return (
-                <span className="badge" style={{ backgroundColor: 'rgba(244, 63, 94, 0.12)', color: '#f43f5e', border: '1px solid rgba(244, 63, 94, 0.25)', fontWeight: '700', fontSize: '11px' }}>
-                    🏷️ Biaya Operasional
-                </span>
-            );
+            return <StatusBadge variant="danger" icon={Receipt}>Biaya Operasional</StatusBadge>;
         }
-        return (
-            <span className="badge badge-neutral">{typeLabels[account.type] || account.type}</span>
-        );
+        return <StatusBadge variant="neutral">{typeLabels[account.type] || account.type}</StatusBadge>;
     };
 
     const showChartOfAccountsInfo = () => {
         toast.custom((t) => (
             <div style={{
                 background: 'var(--bg-panel)',
-                padding: '24px',
-                borderRadius: '16px',
-                boxShadow: '0 10px 40px -10px rgba(0,0,0,0.2)',
+                padding: '22px',
+                borderRadius: '14px',
+                boxShadow: 'var(--shadow-xl)',
                 border: '1px solid var(--border)',
                 maxWidth: '460px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '16px',
-                animation: t.visible ? 'fade-in 0.3s ease-out' : 'fade-out 0.3s ease-in forwards'
+                gap: '14px',
+                animation: t.visible ? 'fadeIn 0.2s ease-out' : 'fadeIn 0.2s ease-in reverse'
             }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <div style={{ background: 'rgba(59, 130, 246, 0.1)', padding: '8px', borderRadius: '50%', color: '#3b82f6', display: 'flex' }}>
-                        <Info size={24} />
+                    <div style={{ background: 'var(--accent-soft)', padding: '8px', borderRadius: '10px', color: 'var(--accent)', display: 'flex' }}>
+                        <Info size={20} />
                     </div>
-                    <h4 style={{ margin: 0, fontWeight: '800', fontSize: '1.2rem', color: 'var(--text-main)' }}>Apa itu Daftar Kas & Akun?</h4>
+                    <h4 style={{ margin: 0, fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-main)' }}>Apa itu Daftar Kas & Akun?</h4>
                 </div>
-                <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: '1.6', color: 'var(--text-muted)' }}>
-                    Daftar Kas & Akun adalah tempat memisahkan seluruh kantong uang dan aset bisnis Anda:
+                <p style={{ margin: 0, fontSize: '0.86rem', lineHeight: '1.6', color: 'var(--text-muted)' }}>
+                    Daftar Kas & Akun memisahkan seluruh kantong uang dan aset bisnis Anda:
                     <br /><br />
-                    • <strong>💵 Kas & Bank:</strong> Uang tunai yang ada di kasir & saldo rekening bank yang siap dipakai.<br />
-                    • <strong>📦 Stok Barang:</strong> Modal toko yang saat ini masih berupa barang dagangan.<br />
-                    • <strong>⚖️ Hutang & Titipan:</strong> Kewajiban yang harus dibayarkan (seperti hutang suplier & titipan PPN kasir).<br />
-                    • <strong>🏛️ Modal & Keuntungan:</strong> Uang modal yang Anda tanam serta akumulasi laba toko.
+                    • <strong style={{ color: 'var(--text-main)' }}>Kas & Bank:</strong> Uang tunai di kasir & saldo rekening bank yang siap dipakai.<br />
+                    • <strong style={{ color: 'var(--text-main)' }}>Stok Barang:</strong> Modal toko yang saat ini berupa persediaan barang dagangan.<br />
+                    • <strong style={{ color: 'var(--text-main)' }}>Hutang & Titipan:</strong> Kewajiban yang harus dibayarkan (hutang supplier & titipan PPN kasir).<br />
+                    • <strong style={{ color: 'var(--text-main)' }}>Modal & Keuntungan:</strong> Modal yang ditanam serta akumulasi laba toko.
                 </p>
-                <button 
+                <button
+                    type="button"
                     onClick={() => toast.dismiss(t.id)}
-                    style={{
-                        padding: '10px 20px',
-                        backgroundColor: 'var(--accent)',
-                        color: '#fff',
-                        border: 'none',
-                        borderRadius: '10px',
-                        fontWeight: '600',
-                        cursor: 'pointer',
-                        alignSelf: 'flex-end',
-                        boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)'
-                    }}
+                    className="btn-primary"
+                    style={{ alignSelf: 'flex-end' }}
                 >
                     Oke, Saya Paham
                 </button>
@@ -437,613 +399,386 @@ const Accounts = () => {
         });
     };
 
-    return (
-        <div className="animate-fade-in" style={{ paddingBottom: '3rem', color: 'var(--text-main)' }}>
-            {/* Header Halaman & Aksi Cepat */}
-            <div style={{ marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
-                <div>
-                    <h1 style={{ fontSize: '24px', fontWeight: 'bold', margin: '0 0 6px 0', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        Daftar Kas & Akun
-                        <button 
-                            onClick={showChartOfAccountsInfo}
-                            style={{
-                                background: 'rgba(59, 130, 246, 0.1)', border: 'none', 
-                                padding: '6px', borderRadius: '50%',
-                                color: '#3b82f6', cursor: 'pointer', display: 'flex',
-                                transition: 'all 0.2s'
-                            }}
-                            title="Penjelasan Daftar Kas & Akun"
-                        >
-                            <Info size={18} />
-                        </button>
-                    </h1>
-                    <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: '13.5px' }}>
-                        Pantau posisi uang tunai, rekening bank, nilai stok barang, hutang, dan modal toko Anda secara real-time.
-                    </p>
-                </div>
+    const categoryTabs = [
+        { id: 'all', label: 'Semua', count: accounts.length, icon: Layers },
+        { id: 'cash_bank', label: 'Kas & Bank', count: cashBankAccounts.length, icon: Wallet },
+        { id: 'inventory', label: 'Stok Barang', count: inventoryAccounts.length, icon: Package },
+        { id: 'liabilities', label: 'Hutang & Pajak', count: liabilityAccounts.length, icon: Scale },
+        { id: 'equity', label: 'Modal & Laba', count: equityAccounts.length, icon: Landmark },
+        { id: 'income_expense', label: 'Penjualan & Biaya', count: incomeExpenseAccounts.length, icon: TrendingUp },
+    ];
 
-                {/* Tombol Aksi Cepat Finansial */}
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+    return (
+        <div className="animate-fade-in" style={{ color: 'var(--text-main)' }}>
+            {/* Header Halaman & Aksi Cepat */}
+            <PageHeader
+                title="Daftar Kas & Akun"
+                description="Pantau posisi uang tunai, rekening bank, nilai stok barang, hutang, dan modal toko Anda secara real-time."
+                badge={
                     <button
-                        onClick={() => handleOpenModal()}
-                        className="btn-primary"
-                        style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '9px 16px',
-                            borderRadius: '10px',
-                            fontWeight: '700',
-                            fontSize: '13px'
-                        }}
+                        type="button"
+                        onClick={showChartOfAccountsInfo}
+                        className="btn-icon"
+                        style={{ width: '28px', height: '28px', borderRadius: '9999px' }}
+                        title="Penjelasan Daftar Kas & Akun"
+                        aria-label="Penjelasan Daftar Kas & Akun"
                     >
-                        <Plus size={16} />
-                        <span>+ Tambah Rekening / Kas</span>
+                        <Info size={14} />
                     </button>
-                    <button
-                        onClick={() => navigate('/superadmin/capital-deposits')}
-                        className="btn-outline"
-                        style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '8px 14px',
-                            borderRadius: '10px',
-                            fontWeight: '600',
-                            fontSize: '13px'
-                        }}
-                    >
-                        <Wallet size={15} color="var(--accent)" />
-                        <span>Suntik & Tarik Modal</span>
-                    </button>
-                    <button
-                        onClick={() => navigate('/superadmin/tax-payments')}
-                        className="btn-outline"
-                        style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '8px 14px',
-                            borderRadius: '10px',
-                            fontWeight: '600',
-                            fontSize: '13px'
-                        }}
-                    >
-                        <Landmark size={15} color="#10b981" />
-                        <span>Setor Pajak (PPN)</span>
-                    </button>
-                </div>
-            </div>
+                }
+                actions={
+                    <>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/superadmin/capital-deposits')}
+                            className="btn-outline"
+                        >
+                            <Wallet size={15} style={{ color: 'var(--accent)' }} />
+                            <span>Suntik & Tarik Modal</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/superadmin/tax-payments')}
+                            className="btn-outline"
+                        >
+                            <Landmark size={15} style={{ color: 'var(--success)' }} />
+                            <span>Setor Pajak (PPN)</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleOpenModal()}
+                            className="btn-primary"
+                        >
+                            <Plus size={15} />
+                            <span>Tambah Akun</span>
+                        </button>
+                    </>
+                }
+            />
 
             {/* 4 Kartu Ringkasan Finansial Utama (KPI) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px', marginBottom: '20px' }}>
-                {/* Card 1: Kas & Bank Siap Pakai */}
-                <div 
-                    onClick={() => { setActiveTab('cash_bank'); setCurrentPage(1); }}
-                    className="glass hover-scale" 
-                    style={{
-                        backgroundColor: 'var(--bg-panel)',
-                        borderRadius: '16px',
-                        padding: '16px 18px',
-                        border: activeTab === 'cash_bank' ? '2px solid #10b981' : '1px solid var(--border)',
-                        boxShadow: 'var(--shadow-sm)',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '14px',
-                        transition: 'all 0.2s'
-                    }}
-                >
-                    <div style={{
-                        width: '46px',
-                        height: '46px',
-                        borderRadius: '12px',
-                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                        color: '#10b981',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                    }}>
-                        <Wallet size={22} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Uang Kas & Bank (Cair)
-                        </div>
-                        <div style={{ fontSize: '19px', fontWeight: '800', color: '#10b981', margin: '2px 0 2px 0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {formatCurrency(totalCashBank)}
-                        </div>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            Laci kasir + bank ({cashBankAccounts.length} akun)
-                        </div>
-                    </div>
-                </div>
-
-                {/* Card 2: Nilai Barang Gudang */}
-                <div 
-                    onClick={() => { setActiveTab('inventory'); setCurrentPage(1); }}
-                    className="glass hover-scale" 
-                    style={{
-                        backgroundColor: 'var(--bg-panel)',
-                        borderRadius: '16px',
-                        padding: '16px 18px',
-                        border: activeTab === 'inventory' ? '2px solid var(--accent)' : '1px solid var(--border)',
-                        boxShadow: 'var(--shadow-sm)',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '14px',
-                        transition: 'all 0.2s'
-                    }}
-                >
-                    <div style={{
-                        width: '46px',
-                        height: '46px',
-                        borderRadius: '12px',
-                        backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                        color: 'var(--accent)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                    }}>
-                        <Package size={22} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Nilai Stok Barang
-                        </div>
-                        <div style={{ fontSize: '19px', fontWeight: '800', color: 'var(--text-main)', margin: '2px 0 2px 0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {formatCurrency(totalInventory)}
-                        </div>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            Modal di etalase & gudang (Akun 1103)
-                        </div>
-                    </div>
-                </div>
-
-                {/* Card 3: Hutang & Titipan Pajak */}
-                <div 
-                    onClick={() => { setActiveTab('liabilities'); setCurrentPage(1); }}
-                    className="glass hover-scale" 
-                    style={{
-                        backgroundColor: 'var(--bg-panel)',
-                        borderRadius: '16px',
-                        padding: '16px 18px',
-                        border: activeTab === 'liabilities' ? '2px solid #f59e0b' : '1px solid var(--border)',
-                        boxShadow: 'var(--shadow-sm)',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '14px',
-                        transition: 'all 0.2s'
-                    }}
-                >
-                    <div style={{
-                        width: '46px',
-                        height: '46px',
-                        borderRadius: '12px',
-                        backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                        color: '#f59e0b',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                    }}>
-                        <Receipt size={22} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Hutang & Titipan PPN
-                        </div>
-                        <div style={{ fontSize: '19px', fontWeight: '800', color: totalLiabilities > 0 ? '#f59e0b' : '#10b981', margin: '2px 0 2px 0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {formatCurrency(totalLiabilities)}
-                        </div>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            {totalLiabilities > 0 ? 'Kewajiban suplier & DJP' : 'Tidak ada tunggakan / Lunas'}
-                        </div>
-                    </div>
-                </div>
-
-                {/* Card 4: Modal & Keuntungan */}
-                <div 
-                    onClick={() => { setActiveTab('equity'); setCurrentPage(1); }}
-                    className="glass hover-scale" 
-                    style={{
-                        backgroundColor: 'var(--bg-panel)',
-                        borderRadius: '16px',
-                        padding: '16px 18px',
-                        border: activeTab === 'equity' ? '2px solid #8b5cf6' : '1px solid var(--border)',
-                        boxShadow: 'var(--shadow-sm)',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '14px',
-                        transition: 'all 0.2s'
-                    }}
-                >
-                    <div style={{
-                        width: '46px',
-                        height: '46px',
-                        borderRadius: '12px',
-                        backgroundColor: 'rgba(139, 92, 246, 0.12)',
-                        color: '#8b5cf6',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                    }}>
-                        <Landmark size={22} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Modal & Keuntungan
-                        </div>
-                        <div style={{ fontSize: '19px', fontWeight: '800', color: '#8b5cf6', margin: '2px 0 2px 0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {formatCurrency(totalEquity)}
-                        </div>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            Modal disetor + laba ditahan
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* Filter Tabs Kategori (Bahasa Awam) */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '16px' }}>
-                <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px', flex: '1 1 auto' }}>
-                    <button
-                        type="button"
-                        onClick={() => { setActiveTab('all'); setCurrentPage(1); }}
-                        style={{
-                            padding: '7px 13px',
-                            borderRadius: '10px',
-                            fontSize: '12.5px',
-                            fontWeight: '600',
-                            border: activeTab === 'all' ? 'none' : '1px solid var(--border)',
-                            backgroundColor: activeTab === 'all' ? 'var(--accent)' : 'var(--bg-panel)',
-                            color: activeTab === 'all' ? '#ffffff' : 'var(--text-main)',
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap'
-                        }}
-                    >
-                        🌟 Semua ({accounts.length})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => { setActiveTab('cash_bank'); setCurrentPage(1); }}
-                        style={{
-                            padding: '7px 13px',
-                            borderRadius: '10px',
-                            fontSize: '12.5px',
-                            fontWeight: '600',
-                            border: activeTab === 'cash_bank' ? 'none' : '1px solid var(--border)',
-                            backgroundColor: activeTab === 'cash_bank' ? '#10b981' : 'var(--bg-panel)',
-                            color: activeTab === 'cash_bank' ? '#ffffff' : 'var(--text-main)',
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap'
-                        }}
-                    >
-                        💵 Kas & Bank ({cashBankAccounts.length})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => { setActiveTab('inventory'); setCurrentPage(1); }}
-                        style={{
-                            padding: '7px 13px',
-                            borderRadius: '10px',
-                            fontSize: '12.5px',
-                            fontWeight: '600',
-                            border: activeTab === 'inventory' ? 'none' : '1px solid var(--border)',
-                            backgroundColor: activeTab === 'inventory' ? 'var(--accent)' : 'var(--bg-panel)',
-                            color: activeTab === 'inventory' ? '#ffffff' : 'var(--text-main)',
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap'
-                        }}
-                    >
-                        📦 Stok Barang ({inventoryAccounts.length})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => { setActiveTab('liabilities'); setCurrentPage(1); }}
-                        style={{
-                            padding: '7px 13px',
-                            borderRadius: '10px',
-                            fontSize: '12.5px',
-                            fontWeight: '600',
-                            border: activeTab === 'liabilities' ? 'none' : '1px solid var(--border)',
-                            backgroundColor: activeTab === 'liabilities' ? '#f59e0b' : 'var(--bg-panel)',
-                            color: activeTab === 'liabilities' ? '#ffffff' : 'var(--text-main)',
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap'
-                        }}
-                    >
-                        ⚖️ Hutang & Pajak ({liabilityAccounts.length})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => { setActiveTab('equity'); setCurrentPage(1); }}
-                        style={{
-                            padding: '7px 13px',
-                            borderRadius: '10px',
-                            fontSize: '12.5px',
-                            fontWeight: '600',
-                            border: activeTab === 'equity' ? 'none' : '1px solid var(--border)',
-                            backgroundColor: activeTab === 'equity' ? '#8b5cf6' : 'var(--bg-panel)',
-                            color: activeTab === 'equity' ? '#ffffff' : 'var(--text-main)',
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap'
-                        }}
-                    >
-                        🏛️ Modal & Laba ({equityAccounts.length})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => { setActiveTab('income_expense'); setCurrentPage(1); }}
-                        style={{
-                            padding: '7px 13px',
-                            borderRadius: '10px',
-                            fontSize: '12.5px',
-                            fontWeight: '600',
-                            border: activeTab === 'income_expense' ? 'none' : '1px solid var(--border)',
-                            backgroundColor: activeTab === 'income_expense' ? '#06b6d4' : 'var(--bg-panel)',
-                            color: activeTab === 'income_expense' ? '#ffffff' : 'var(--text-main)',
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap'
-                        }}
-                    >
-                        📊 Penjualan & Biaya ({incomeExpenseAccounts.length})
-                    </button>
-                </div>
-
-                {/* Tombol Toggle Filter Tanggal Periode */}
+            <div className="kpi-grid" style={{ marginBottom: '1.25rem' }}>
                 <button
                     type="button"
-                    onClick={() => setShowDateFilter(!showDateFilter)}
-                    className="btn-outline"
+                    onClick={() => { setActiveTab('cash_bank'); setCurrentPage(1); }}
+                    className="kpi-card"
                     style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '6px 12px',
-                        borderRadius: '9px',
-                        fontSize: '12px',
-                        backgroundColor: (startDate || endDate || showDateFilter) ? 'rgba(59, 130, 246, 0.08)' : 'transparent',
-                        borderColor: (startDate || endDate) ? 'var(--accent)' : 'var(--border)',
-                        color: (startDate || endDate) ? 'var(--accent)' : 'var(--text-main)',
-                        fontWeight: (startDate || endDate) ? '700' : '500',
-                        cursor: 'pointer'
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        borderColor: activeTab === 'cash_bank' ? 'var(--success)' : 'var(--border)',
+                        boxShadow: activeTab === 'cash_bank' ? '0 0 0 1px var(--success)' : 'var(--shadow-sm)',
                     }}
                 >
-                    <Calendar size={14} />
-                    <span>Filter Periode {startDate && endDate ? `(${startDate} s/d ${endDate})` : ''}</span>
-                    {showDateFilter ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Uang Kas & Bank (Cair)</span>
+                        <Wallet size={16} style={{ color: 'var(--success)' }} />
+                    </div>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--success)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(totalCashBank)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        Laci kasir & bank ({cashBankAccounts.length} akun)
+                    </div>
+                </button>
+
+                <button
+                    type="button"
+                    onClick={() => { setActiveTab('inventory'); setCurrentPage(1); }}
+                    className="kpi-card"
+                    style={{
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        borderColor: activeTab === 'inventory' ? 'var(--accent)' : 'var(--border)',
+                        boxShadow: activeTab === 'inventory' ? '0 0 0 1px var(--accent)' : 'var(--shadow-sm)',
+                    }}
+                >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Nilai Stok Barang</span>
+                        <Package size={16} style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(totalInventory)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        Modal di etalase & gudang (1103)
+                    </div>
+                </button>
+
+                <button
+                    type="button"
+                    onClick={() => { setActiveTab('liabilities'); setCurrentPage(1); }}
+                    className="kpi-card"
+                    style={{
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        borderColor: activeTab === 'liabilities' ? 'var(--warning)' : 'var(--border)',
+                        boxShadow: activeTab === 'liabilities' ? '0 0 0 1px var(--warning)' : 'var(--shadow-sm)',
+                    }}
+                >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Hutang & Titipan PPN</span>
+                        <Scale size={16} style={{ color: 'var(--warning)' }} />
+                    </div>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: totalLiabilities > 0 ? 'var(--warning)' : 'var(--success)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(totalLiabilities)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        {totalLiabilities > 0 ? 'Kewajiban supplier & DJP' : 'Tidak ada tunggakan'}
+                    </div>
+                </button>
+
+                <button
+                    type="button"
+                    onClick={() => { setActiveTab('equity'); setCurrentPage(1); }}
+                    className="kpi-card"
+                    style={{
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        borderColor: activeTab === 'equity' ? 'var(--purple)' : 'var(--border)',
+                        boxShadow: activeTab === 'equity' ? '0 0 0 1px var(--purple)' : 'var(--shadow-sm)',
+                    }}
+                >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Modal & Keuntungan</span>
+                        <Landmark size={16} style={{ color: 'var(--purple)' }} />
+                    </div>
+                    <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--purple)', letterSpacing: '-0.02em' }}>
+                        {formatCurrency(totalEquity)}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        Modal disetor & laba ditahan
+                    </div>
                 </button>
             </div>
 
-            {/* Dropdown Filter Tanggal (Opsional) */}
-            {showDateFilter && (
-                <div className="glass animate-slide-up" style={{
-                    backgroundColor: 'var(--bg-panel)',
-                    borderRadius: '16px',
-                    padding: '1.25rem',
-                    marginBottom: '1.25rem',
-                    border: '1px solid var(--border)',
-                    boxShadow: 'var(--shadow-sm)'
-                }}>
-                    <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                        <div style={{ flex: '1', minWidth: '170px' }}>
-                            <label style={{ display: 'block', marginBottom: '6px', color: 'var(--text-main)', fontSize: '13px', fontWeight: '600' }}>Tanggal Mulai</label>
-                            <div style={{ position: 'relative', display: 'flex' }}>
-                                <Calendar size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
-                                <DatePicker
-                                    selected={startDate ? new Date(startDate) : null}
-                                    onChange={(date) => {
-                                        if (date) {
-                                            const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                            setStartDate(localDate);
-                                        } else {
-                                            setStartDate('');
-                                        }
-                                    }}
-                                    dateFormat="dd/MM/yyyy"
-                                    locale={id}
-                                    isClearable
-                                    placeholderText="Pilih tanggal mulai..."
-                                    className="premium-input"
-                                    wrapperClassName="w-full"
-                                    popperPlacement="bottom-start"
-                                />
-                            </div>
+            {/* Tabel Akun & Saldo (tablecn DataTable Card) */}
+            <div className="dt-card">
+                {/* Toolbar Utama: Search + Filter Kategori + Filter Periode */}
+                <div className="dt-toolbar">
+                    <div className="dt-toolbar-left" style={{ flex: '1 1 320px' }}>
+                        <div className="dt-search">
+                            <span className="dt-search-icon"><Search size={14} /></span>
+                            <input
+                                type="text"
+                                placeholder="Cari nama akun, kode, atau keterangan..."
+                                value={searchQuery}
+                                onChange={(e) => {
+                                    setSearchQuery(e.target.value);
+                                    setCurrentPage(1);
+                                }}
+                            />
                         </div>
 
-                        <div style={{ flex: '1', minWidth: '170px' }}>
-                            <label style={{ display: 'block', marginBottom: '6px', color: 'var(--text-main)', fontSize: '13px', fontWeight: '600' }}>Tanggal Akhir</label>
-                            <div style={{ position: 'relative', display: 'flex' }}>
-                                <Calendar size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
-                                <DatePicker
-                                    selected={endDate ? new Date(endDate) : null}
-                                    onChange={(date) => {
-                                        if (date) {
-                                            const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                            setEndDate(localDate);
-                                        } else {
-                                            setEndDate('');
-                                        }
-                                    }}
-                                    dateFormat="dd/MM/yyyy"
-                                    locale={id}
-                                    isClearable
-                                    placeholderText="Pilih tanggal akhir..."
-                                    className="premium-input"
-                                    wrapperClassName="w-full"
-                                    popperPlacement="bottom-start"
-                                />
-                            </div>
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                            {categoryTabs.map((tab) => {
+                                const TabIcon = tab.icon;
+                                const isSelected = activeTab === tab.id;
+                                return (
+                                    <button
+                                        key={tab.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setActiveTab(tab.id);
+                                            setCurrentPage(1);
+                                        }}
+                                        className={`dt-action-btn ${isSelected ? 'primary' : ''}`}
+                                        style={{ height: '32px', padding: '0 10px', fontSize: '12px' }}
+                                    >
+                                        <TabIcon size={13} />
+                                        <span>{tab.label}</span>
+                                        <span className="tabular-nums" style={{ opacity: 0.75, fontSize: '11px' }}>
+                                            ({tab.count})
+                                        </span>
+                                    </button>
+                                );
+                            })}
                         </div>
+                    </div>
 
-                        {(startDate || endDate) && (
+                    <div className="dt-toolbar-right">
+                        {(searchQuery || activeTab !== 'all' || startDate || endDate) && (
                             <button
                                 type="button"
-                                onClick={handleResetDateFilter}
-                                className="btn-outline"
-                                style={{ height: '40px', padding: '0 14px', borderRadius: '10px', fontSize: '12.5px', fontWeight: '600' }}
+                                onClick={() => {
+                                    setSearchQuery('');
+                                    setActiveTab('all');
+                                    setStartDate('');
+                                    setEndDate('');
+                                    setShowDateFilter(false);
+                                    setCurrentPage(1);
+                                }}
+                                className="dt-action-btn"
+                                style={{ height: '32px' }}
                             >
-                                Reset Tanggal
+                                <RotateCcw size={13} />
+                                <span>Reset</span>
                             </button>
                         )}
+                        <button
+                            type="button"
+                            onClick={() => setShowDateFilter(!showDateFilter)}
+                            className={`dt-action-btn ${startDate || endDate ? 'primary' : ''}`}
+                            style={{ height: '32px' }}
+                        >
+                            <Calendar size={13} />
+                            <span>{startDate && endDate ? `${startDate} s/d ${endDate}` : 'Periode'}</span>
+                            {showDateFilter ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                        </button>
                     </div>
+                </div>
 
-                    <div style={{ marginTop: '10px' }}>
-                        <DateShortcutButtons 
-                            startDate={startDate} 
-                            endDate={endDate} 
-                            onSelectRange={(start, end) => {
-                                setStartDate(start);
-                                setEndDate(end);
-                            }} 
-                        />
+                {/* Panel Filter Tanggal Opsional */}
+                {showDateFilter && (
+                    <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', backgroundColor: 'var(--bg-subtle)' }}>
+                        <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                            <div style={{ flex: '1', minWidth: '170px', maxWidth: '220px' }}>
+                                <label style={{ display: 'block', marginBottom: '4px', color: 'var(--text-muted)', fontSize: '12px', fontWeight: 600 }}>Tanggal Mulai</label>
+                                <div style={{ position: 'relative', display: 'flex' }}>
+                                    <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                                    <DatePicker
+                                        selected={startDate ? new Date(startDate) : null}
+                                        onChange={(date) => {
+                                            if (date) {
+                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                                                setStartDate(localDate);
+                                            } else {
+                                                setStartDate('');
+                                            }
+                                            setCurrentPage(1);
+                                        }}
+                                        dateFormat="dd/MM/yyyy"
+                                        locale={id}
+                                        isClearable
+                                        placeholderText="Pilih tanggal mulai..."
+                                        className="premium-input"
+                                        wrapperClassName="w-full"
+                                        popperPlacement="bottom-start"
+                                    />
+                                </div>
+                            </div>
+
+                            <div style={{ flex: '1', minWidth: '170px', maxWidth: '220px' }}>
+                                <label style={{ display: 'block', marginBottom: '4px', color: 'var(--text-muted)', fontSize: '12px', fontWeight: 600 }}>Tanggal Akhir</label>
+                                <div style={{ position: 'relative', display: 'flex' }}>
+                                    <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                                    <DatePicker
+                                        selected={endDate ? new Date(endDate) : null}
+                                        onChange={(date) => {
+                                            if (date) {
+                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                                                setEndDate(localDate);
+                                            } else {
+                                                setEndDate('');
+                                            }
+                                            setCurrentPage(1);
+                                        }}
+                                        dateFormat="dd/MM/yyyy"
+                                        locale={id}
+                                        isClearable
+                                        placeholderText="Pilih tanggal akhir..."
+                                        className="premium-input"
+                                        wrapperClassName="w-full"
+                                        popperPlacement="bottom-start"
+                                    />
+                                </div>
+                            </div>
+
+                            {(startDate || endDate) && (
+                                <button type="button" onClick={handleResetDateFilter} className="btn-outline" style={{ minHeight: '36px' }}>
+                                    Reset Tanggal
+                                </button>
+                            )}
+                        </div>
+
+                        <div style={{ marginTop: '10px' }}>
+                            <DateShortcutButtons
+                                startDate={startDate}
+                                endDate={endDate}
+                                onSelectRange={(start, end) => {
+                                    setStartDate(start);
+                                    setEndDate(end);
+                                    setCurrentPage(1);
+                                }}
+                            />
+                        </div>
                     </div>
-                </div>
-            )}
+                )}
 
-            {/* Search Bar & Informasi Rincian */}
-            <div className="glass" style={{
-                backgroundColor: 'var(--bg-panel)',
-                borderRadius: '16px',
-                padding: '14px 18px',
-                marginBottom: '16px',
-                border: '1px solid var(--border)',
-                boxShadow: 'var(--shadow-sm)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '12px'
-            }}>
-                <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '420px' }}>
-                    <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                    <input
-                        type="text"
-                        placeholder="Cari nama akun, kode, atau keterangan..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="premium-input"
-                        style={{ width: '100%', paddingLeft: '38px', height: '38px', fontSize: '13px' }}
-                    />
-                </div>
-                <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Info size={15} color="var(--accent)" />
-                    <span>Klik pada baris akun mana saja untuk melihat buku mutasi kas masuk/keluar.</span>
-                </div>
-            </div>
-
-            {/* Tabel Akun & Saldo */}
-            <div className="table-card">
-                <Pagination 
-                    position="top"
-                    currentPage={currentPage} 
-                    totalItems={filteredAccounts.length} 
-                    itemsPerPage={itemsPerPage} 
-                    onPageChange={setCurrentPage} 
-                    onItemsPerPageChange={setItemsPerPage}
-                    label="akun"
-                />
-                <div className="table-responsive">
-                    <table className="modern-table">
+                <div className="dt-table-wrap">
+                    <table className="dt-table">
                         <thead>
                             <tr>
-                                <th style={{ width: '80px' }}>Kode</th>
+                                <th style={{ width: '90px' }}>Kode</th>
                                 <th>Nama Akun & Fungsi</th>
-                                <th style={{ width: '160px' }}>Kategori Bisnis</th>
-                                <th style={{ textAlign: 'right', width: '170px' }}>Saldo Saat Ini</th>
-                                <th style={{ textAlign: 'center', width: '130px' }}>Aksi</th>
+                                <th style={{ width: '175px' }}>Kategori Bisnis</th>
+                                <th className="dt-num" style={{ width: '170px' }}>Saldo Saat Ini</th>
+                                <th className="text-right" style={{ width: '170px' }}>Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
                             {isLoading ? (
-                                <tr>
-                                    <td colSpan="5" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                        <Loader2 size={24} className="animate-spin" style={{ margin: '0 auto 8px auto' }} />
-                                        <div>Memuat data akun...</div>
-                                    </td>
-                                </tr>
+                                <TableSkeleton rows={8} cols={5} />
                             ) : paginatedData.length > 0 ? (
                                 paginatedData.map((account) => {
-                                    const currentBal = account.calculated_balance !== undefined ? account.calculated_balance : account.balance;
+                                    const currentBal = Number(account.calculated_balance !== undefined ? account.calculated_balance : account.balance) || 0;
                                     const subtitle = accountSubtitles[account.code] || account.description || 'Akun pembukuan operasional toko';
+                                    const balClass =
+                                        currentBal < 0
+                                            ? 'dt-num dt-num-neg'
+                                            : currentBal === 0
+                                            ? 'dt-num dt-num-muted'
+                                            : account.type === 'Aset' && String(account.code) !== '1103'
+                                            ? 'dt-num dt-num-pos'
+                                            : 'dt-num';
 
                                     return (
-                                        <tr 
+                                        <tr
                                             key={account.id}
                                             onClick={() => handleOpenLedger(account)}
-                                            style={{ cursor: 'pointer', transition: 'background-color 0.15s' }}
-                                            className="hover-bg-muted"
+                                            style={{ cursor: 'pointer' }}
                                             title="Klik untuk melihat histori mutasi saldo akun ini"
                                         >
-                                            <td style={{ fontWeight: '800', color: 'var(--text-muted)', fontSize: '13px' }}>
-                                                {account.code}
+                                            <td>
+                                                <span className="dt-code">{account.code}</span>
                                             </td>
-                                            <td style={{ minWidth: '240px' }}>
-                                                <div style={{ fontWeight: '700', color: 'var(--text-main)', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                    {account.name}
+                                            <td style={{ minWidth: '240px', maxWidth: '400px' }}>
+                                                <div className="dt-cell-title" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                                    <span>{account.name}</span>
+                                                    {account.is_system && (
+                                                        <StatusBadge
+                                                            variant="neutral"
+                                                            icon={Lock}
+                                                            size="sm"
+                                                            title="Akun inti pembukuan toko otomatis (tidak bisa dihapus)"
+                                                        >
+                                                            Sistem
+                                                        </StatusBadge>
+                                                    )}
                                                 </div>
-                                                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px', lineHeight: '1.4' }}>
+                                                <div className="dt-cell-sub" title={subtitle}>
                                                     {subtitle}
                                                 </div>
                                             </td>
-                                            <td>
-                                                {renderAccountTypeBadge(account)}
+                                            <td>{renderAccountTypeBadge(account)}</td>
+                                            <td className={balClass}>
+                                                {formatCurrency(currentBal)}
                                             </td>
-                                            <td 
-                                                style={{ textAlign: 'right', fontWeight: '800', fontSize: '14px' }}
-                                                title="Klik untuk melihat histori pembentuk saldo ini"
-                                            >
-                                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
-                                                    <span style={{ 
-                                                        color: currentBal < 0 
-                                                            ? 'var(--danger)' 
-                                                            : (account.type === 'Aset' && String(account.code) !== '1103') 
-                                                                ? '#10b981' 
-                                                                : 'var(--text-main)' 
-                                                    }}>
-                                                        {formatCurrency(currentBal)}
-                                                    </span>
-                                                    <Eye size={13} style={{ color: 'var(--accent)', opacity: 0.7 }} />
-                                                </div>
-                                            </td>
-                                            <td>
-                                                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '6px' }}>
-                                                    {/* Tombol Lihat Mutasi Buku Besar */}
+                                            <td style={{ textAlign: 'right' }}>
+                                                <div className="dt-actions">
                                                     <button
                                                         type="button"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             handleOpenLedger(account);
                                                         }}
-                                                        style={{
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: '4px',
-                                                            padding: '5px 10px',
-                                                            borderRadius: '8px',
-                                                            fontSize: '11.5px',
-                                                            fontWeight: '700',
-                                                            backgroundColor: 'rgba(59, 130, 246, 0.08)',
-                                                            color: 'var(--accent)',
-                                                            border: '1px solid rgba(59, 130, 246, 0.25)',
-                                                            cursor: 'pointer',
-                                                            transition: 'all 0.15s ease'
-                                                        }}
-                                                        className="hover-scale"
+                                                        className="dt-action-btn primary"
                                                         title="Lihat Histori Mutasi Transaksi (Buku Besar)"
                                                     >
                                                         <BookOpen size={13} />
                                                         <span>Mutasi</span>
                                                     </button>
 
-                                                    {!account.is_system ? (
+                                                    {!account.is_system && (
                                                         <>
                                                             <button
                                                                 type="button"
@@ -1051,8 +786,9 @@ const Accounts = () => {
                                                                     e.stopPropagation();
                                                                     handleOpenModal(account);
                                                                 }}
-                                                                className="table-action-btn edit"
+                                                                className="dt-action-btn icon-only"
                                                                 title="Edit Nama Akun"
+                                                                aria-label="Edit Nama Akun"
                                                             >
                                                                 <Edit2 size={13} />
                                                             </button>
@@ -1062,20 +798,13 @@ const Accounts = () => {
                                                                     e.stopPropagation();
                                                                     handleDelete(account.id);
                                                                 }}
-                                                                className="table-action-btn delete"
+                                                                className="dt-action-btn icon-only danger"
                                                                 title="Hapus Akun"
+                                                                aria-label="Hapus Akun"
                                                             >
                                                                 <Trash2 size={13} />
                                                             </button>
                                                         </>
-                                                    ) : (
-                                                        <span 
-                                                            className="badge badge-neutral" 
-                                                            style={{ fontSize: '10.5px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
-                                                            title="Akun inti pembukuan toko otomatis (tidak bisa dihapus)"
-                                                        >
-                                                            <Lock size={10} /> Sistem
-                                                        </span>
                                                     )}
                                                 </div>
                                             </td>
@@ -1083,21 +812,28 @@ const Accounts = () => {
                                     );
                                 })
                             ) : (
-                                <tr>
-                                    <td colSpan="5" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                        {searchQuery || startDate || endDate ? 'Tidak ada akun yang cocok dengan pencarian atau filter.' : 'Belum ada akun di kategori ini.'}
-                                    </td>
-                                </tr>
+                                <EmptyState
+                                    icon={Wallet}
+                                    colSpan={5}
+                                    title={searchQuery || startDate || endDate ? 'Akun tidak ditemukan' : 'Belum ada akun di kategori ini'}
+                                    description={
+                                        searchQuery || startDate || endDate
+                                            ? 'Coba ubah kata kunci pencarian atau reset filter periode.'
+                                            : 'Tambahkan akun kas atau bank baru untuk mulai mencatat saldo.'
+                                    }
+                                />
                             )}
                         </tbody>
                     </table>
                 </div>
-                <Pagination 
-                    position="bottom"
-                    currentPage={currentPage} 
-                    totalItems={filteredAccounts.length} 
-                    itemsPerPage={itemsPerPage} 
-                    onPageChange={setCurrentPage} 
+
+                <Pagination
+                    currentPage={currentPage}
+                    totalItems={filteredAccounts.length}
+                    itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage}
+                    onItemsPerPageChange={setItemsPerPage}
+                    label="akun"
                 />
             </div>
 
@@ -1109,8 +845,7 @@ const Accounts = () => {
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-                    backdropFilter: 'blur(4px)',
+                    backgroundColor: 'rgba(9, 9, 11, 0.55)',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'flex-start',
@@ -1254,8 +989,7 @@ const Accounts = () => {
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    backgroundColor: 'rgba(15, 23, 42, 0.7)',
-                    backdropFilter: 'blur(8px)',
+                    backgroundColor: 'rgba(9, 9, 11, 0.6)',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'flex-start',
@@ -1746,8 +1480,7 @@ const Accounts = () => {
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    backgroundColor: 'rgba(15, 23, 42, 0.75)',
-                    backdropFilter: 'blur(8px)',
+                    backgroundColor: 'rgba(9, 9, 11, 0.6)',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'flex-start',
@@ -1882,7 +1615,7 @@ const Accounts = () => {
                                             .filter(acc => acc.type === 'Aset' && !['1102', '1103'].includes(String(acc.code)))
                                             .map(acc => (
                                                 <option key={acc.id} value={acc.id}>
-                                                    {String(acc.code) === '1101' ? '💵' : '🏦'} {acc.code} - {acc.name} (Saldo: {formatCurrency(acc.balance)})
+                                                    [{acc.code}] {acc.name} (Saldo: {formatCurrency(acc.balance)})
                                                 </option>
                                             ))
                                         }

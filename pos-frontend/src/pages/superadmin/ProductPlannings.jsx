@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
 import CustomSelect from '../../components/CustomSelect';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import api from '../../api';
 import toast from 'react-hot-toast';
-import { ShoppingCart, Plus, CheckCircle, X, Trash2, CreditCard, Search, Calendar, Wallet, Check, AlertCircle, Package, RotateCcw } from 'lucide-react';
+import { ShoppingCart, Plus, CheckCircle, X, Trash2, CreditCard, Search, Calendar, Wallet, Check, AlertCircle, Package, RotateCcw, Clock, Info, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
@@ -400,156 +401,180 @@ const ProductPlannings = () => {
 
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+  const [showDateFilter, setShowDateFilter] = useState(false);
   const paginatedData = filteredPlannings.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-  useEffect(() => { setCurrentPage(1); }, [searchQuery, startDate, endDate]);
 
   return (
-    <div className="animate-fade-in">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <ShoppingCart size={28} style={{ color: 'var(--accent)' }} /> Pembelian (PO)
-          </h1>
-          <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0' }}>Kelola daftar pembelian barang ke supplier.</p>
-        </div>
-        <button 
-          onClick={() => setShowModal(true)} 
-          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--accent)', color: 'white', border: 'none', padding: '0.75rem 1.25rem', borderRadius: '12px', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)' }}
-          className="hover-scale"
-        >
-          <Plus size={20} /> Buat PO Baru
-        </button>
-      </div>
+    <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
+      <PageHeader
+        title="Pembelian (PO)"
+        description="Kelola daftar pembelian barang dan bahan baku ke supplier."
+        actions={
+          <button type="button" onClick={() => setShowModal(true)} className="btn-primary">
+            <Plus size={16} />
+            <span>Buat PO Baru</span>
+          </button>
+        }
+      />
 
-      {/* Date Filter & Search Card */}
-      <div className="glass" style={{
-        padding: '1.5rem',
-        borderRadius: '16px',
-        border: '1px solid var(--border-color)',
-        marginBottom: '1.5rem',
-        backgroundColor: 'var(--bg-panel)',
-        boxShadow: 'var(--shadow-sm)',
-        position: 'relative',
-        zIndex: 50
-      }}>
-        <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <div style={{ flex: '1', minWidth: '180px' }}>
-            <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontSize: '14px', fontWeight: '500' }}>Tanggal Mulai</label>
-            <div style={{ position: 'relative', display: 'flex' }}>
-              <Calendar size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
-              <DatePicker
-                selected={startDate ? new Date(startDate) : null}
-                onChange={(date) => {
-                  if (date) {
-                    const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                    setStartDate(localDate);
-                  } else {
-                    setStartDate('');
-                  }
-                }}
-                dateFormat="dd/MM/yyyy"
-                locale={id}
-                isClearable
-                placeholderText="Pilih tanggal mulai..."
-                className="premium-input"
-                wrapperClassName="w-full"
-                popperPlacement="bottom-start"
-                style={{ paddingLeft: '40px', width: '100%', height: '42px' }}
-              />
-            </div>
-          </div>
-
-          <div style={{ flex: '1', minWidth: '180px' }}>
-            <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontSize: '14px', fontWeight: '500' }}>Tanggal Akhir</label>
-            <div style={{ position: 'relative', display: 'flex' }}>
-              <Calendar size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
-              <DatePicker
-                selected={endDate ? new Date(endDate) : null}
-                onChange={(date) => {
-                  if (date) {
-                    const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                    setEndDate(localDate);
-                  } else {
-                    setEndDate('');
-                  }
-                }}
-                dateFormat="dd/MM/yyyy"
-                locale={id}
-                isClearable
-                placeholderText="Pilih tanggal akhir..."
-                className="premium-input"
-                wrapperClassName="w-full"
-                popperPlacement="bottom-start"
-                style={{ paddingLeft: '40px', width: '100%', height: '42px' }}
-              />
-            </div>
-          </div>
-
-          <div style={{ flex: '1.5', minWidth: '240px' }}>
-            <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontSize: '14px', fontWeight: '500' }}>Cari Pembelian</label>
-            <div style={{ position: 'relative', display: 'flex' }}>
-              <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+      <div className="dt-card">
+        <div className="dt-toolbar">
+          <div className="dt-toolbar-left" style={{ flex: '1 1 300px' }}>
+            <div className="dt-search">
+              <span className="dt-search-icon"><Search size={14} /></span>
               <input
                 type="text"
                 placeholder="Cari nomor PO, supplier, catatan..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="premium-input"
-                style={{ width: '100%', paddingLeft: '40px', height: '42px' }}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
               />
             </div>
           </div>
+
+          <div className="dt-toolbar-right">
+            {(searchQuery || startDate || endDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setStartDate('');
+                  setEndDate('');
+                  setShowDateFilter(false);
+                  setCurrentPage(1);
+                }}
+                className="dt-action-btn"
+                style={{ height: '32px' }}
+              >
+                <RotateCcw size={13} />
+                <span>Reset</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowDateFilter(!showDateFilter)}
+              className={`dt-action-btn ${startDate || endDate ? 'primary' : ''}`}
+              style={{ height: '32px' }}
+            >
+              <Calendar size={13} />
+              <span>{startDate && endDate ? `${startDate} s/d ${endDate}` : 'Periode'}</span>
+              {showDateFilter ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+          </div>
         </div>
 
-        <DateShortcutButtons 
-          startDate={startDate} 
-          endDate={endDate} 
-          onSelectRange={(start, end) => {
-            setStartDate(start);
-            setEndDate(end);
-          }} 
-        />
-      </div>
+        {showDateFilter && (
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', backgroundColor: 'var(--bg-subtle)' }}>
+            <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <div style={{ flex: '1', minWidth: '170px', maxWidth: '220px' }}>
+                <label style={{ display: 'block', marginBottom: '4px', color: 'var(--text-muted)', fontSize: '12px', fontWeight: 600 }}>Tanggal Mulai</label>
+                <div style={{ position: 'relative', display: 'flex' }}>
+                  <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                  <DatePicker
+                    selected={startDate ? new Date(startDate) : null}
+                    onChange={(date) => {
+                      if (date) {
+                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                        setStartDate(localDate);
+                      } else {
+                        setStartDate('');
+                      }
+                      setCurrentPage(1);
+                    }}
+                    dateFormat="dd/MM/yyyy"
+                    locale={id}
+                    isClearable
+                    placeholderText="Pilih tanggal mulai..."
+                    className="premium-input"
+                    wrapperClassName="w-full"
+                    popperPlacement="bottom-start"
+                  />
+                </div>
+              </div>
 
-      <div className="glass" style={{ padding: '1.5rem', borderRadius: '16px', border: '1px solid var(--border-color)', marginBottom: '2rem' }}>
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>Memuat data...</div>
-        ) : (
-          <div className="table-responsive">
-            <Pagination 
-              position="top"
-              currentPage={currentPage} 
-              totalItems={filteredPlannings.length} 
-              itemsPerPage={itemsPerPage} 
-              onPageChange={setCurrentPage} 
-              onItemsPerPageChange={setItemsPerPage}
-              label="pembelian"
-            />
-            <table className="modern-table">
-              <thead>
-                <tr>
-                  <th>Nomor PO</th>
-                  <th>Supplier</th>
-                  <th>Item Pembelian</th>
-                  <th>Tanggal</th>
-                  <th>Catatan</th>
-                  <th>Total Biaya</th>
-                  <th>Status</th>
-                  <th style={{ width: '120px', textAlign: 'center' }}>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedData.map(po => (
+              <div style={{ flex: '1', minWidth: '170px', maxWidth: '220px' }}>
+                <label style={{ display: 'block', marginBottom: '4px', color: 'var(--text-muted)', fontSize: '12px', fontWeight: 600 }}>Tanggal Akhir</label>
+                <div style={{ position: 'relative', display: 'flex' }}>
+                  <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                  <DatePicker
+                    selected={endDate ? new Date(endDate) : null}
+                    onChange={(date) => {
+                      if (date) {
+                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                        setEndDate(localDate);
+                      } else {
+                        setEndDate('');
+                      }
+                      setCurrentPage(1);
+                    }}
+                    dateFormat="dd/MM/yyyy"
+                    locale={id}
+                    isClearable
+                    placeholderText="Pilih tanggal akhir..."
+                    className="premium-input"
+                    wrapperClassName="w-full"
+                    popperPlacement="bottom-start"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div style={{ marginTop: '10px' }}>
+              <DateShortcutButtons
+                startDate={startDate}
+                endDate={endDate}
+                onSelectRange={(start, end) => {
+                  setStartDate(start);
+                  setEndDate(end);
+                  setCurrentPage(1);
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="dt-table-wrap">
+          <table className="dt-table" style={{ minWidth: '940px' }}>
+            <thead>
+              <tr>
+                <th style={{ width: '140px' }}>Nomor PO</th>
+                <th>Supplier</th>
+                <th>Item Pembelian</th>
+                <th style={{ width: '145px' }}>Tanggal</th>
+                <th>Catatan</th>
+                <th className="dt-num" style={{ width: '150px' }}>Total Biaya</th>
+                <th style={{ width: '125px' }}>Status</th>
+                <th className="text-right" style={{ width: '175px' }}>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <TableSkeleton rows={6} cols={8} />
+              ) : paginatedData.length === 0 ? (
+                <EmptyState
+                  icon={ShoppingCart}
+                  title="Tidak ada data pembelian"
+                  description={searchQuery || startDate || endDate ? 'Tidak ada pembelian yang cocok dengan filter / pencarian.' : 'Buat Purchase Order baru untuk mencatat pembelian barang.'}
+                  colSpan={8}
+                />
+              ) : (
+                paginatedData.map(po => (
                   <tr key={po.id}>
-                    <td style={{ fontWeight: '600', color: 'var(--text-main)' }}>{po.planning_number}</td>
-                    <td style={{ color: 'var(--text-main)', fontWeight: '500' }}>{po.supplier?.name || '-'}</td>
-                    <td style={{ maxWidth: '240px' }}>
+                    <td>
+                      <span className="dt-code">{po.planning_number}</span>
+                    </td>
+                    <td>
+                      <div className="dt-cell-title">{po.supplier?.name || '-'}</div>
+                    </td>
+                    <td style={{ maxWidth: '250px' }}>
                       {(po.details || []).length > 0 ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                           {(po.details || []).map((detail, idx) => {
                             const detailReturnedQty = (po.returns || []).reduce((sum, ret) => {
-                              const retDetail = (ret.details || []).find(d => 
-                                String(d.returnable_id) === String(detail.purchasable_id) && 
+                              const retDetail = (ret.details || []).find(d =>
+                                String(d.returnable_id) === String(detail.purchasable_id) &&
                                 d.returnable_type === detail.purchasable_type
                               );
                               return sum + (parseFloat(retDetail?.quantity) || 0);
@@ -557,16 +582,16 @@ const ProductPlannings = () => {
 
                             return (
                               <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                <span style={{ background: 'rgba(99,102,241,0.1)', color: 'var(--accent)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: '6px', padding: '2px 8px', fontSize: '12px', fontWeight: '600', whiteSpace: 'nowrap' }}>
+                                <StatusBadge variant="info" size="sm">
                                   {detail.purchasable?.name || '-'}
-                                </span>
-                                <span style={{ fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                </StatusBadge>
+                                <span className="tabular-nums" style={{ fontSize: '12px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                                   ×{Number(detail.quantity).toLocaleString('id-ID')} {detail.purchasable?.unit || ''}
                                 </span>
                                 {detailReturnedQty > 0 && (
-                                  <span style={{ fontSize: '10.5px', color: '#ea580c', fontWeight: '700', background: 'rgba(234, 88, 12, 0.1)', padding: '1px 5px', borderRadius: '4px' }}>
-                                    ({detailReturnedQty} diretur)
-                                  </span>
+                                  <StatusBadge variant="warning" size="sm">
+                                    {detailReturnedQty} diretur
+                                  </StatusBadge>
                                 )}
                               </div>
                             );
@@ -576,9 +601,11 @@ const ProductPlannings = () => {
                         <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>-</span>
                       )}
                     </td>
-                    <td style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{formatDateTime(po.created_at)}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>{po.notes || '-'}</td>
-                    <td>
+                    <td style={{ color: 'var(--text-muted)', fontSize: '12.5px', whiteSpace: 'nowrap' }}>{formatDateTime(po.created_at)}</td>
+                    <td style={{ color: 'var(--text-muted)', maxWidth: '180px' }}>
+                      <div className="dt-cell-sub" title={po.notes || ''}>{po.notes || '-'}</div>
+                    </td>
+                    <td className="dt-num">
                       {(() => {
                         const totalReturned = parseFloat(po.total_returned_amount || (po.returns || []).reduce((sum, r) => sum + (parseFloat(r.total_amount) || 0), 0) || 0);
                         const netTotal = Math.max(0, parseFloat(po.total_amount) - totalReturned);
@@ -586,113 +613,115 @@ const ProductPlannings = () => {
                         if (totalReturned > 0) {
                           return (
                             <div>
-                              <div style={{ fontWeight: '700', color: 'var(--text-main)' }}>
-                                Rp {netTotal.toLocaleString('id-ID')}
-                              </div>
-                              <div style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px', flexWrap: 'wrap' }}>
+                              <div>Rp {netTotal.toLocaleString('id-ID')}</div>
+                              <div style={{ fontSize: '11px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '4px', marginTop: '2px', flexWrap: 'wrap', fontWeight: 500 }}>
                                 <span style={{ textDecoration: 'line-through', color: 'var(--text-muted)' }}>
                                   Rp {parseFloat(po.total_amount).toLocaleString('id-ID')}
                                 </span>
-                                <span style={{ color: '#ea580c', fontWeight: '700', background: 'rgba(234, 88, 12, 0.1)', padding: '1px 5px', borderRadius: '4px' }}>
-                                  -Rp {totalReturned.toLocaleString('id-ID')} retur
+                                <span style={{ color: 'var(--warning)', fontWeight: 600 }}>
+                                  (-Rp {totalReturned.toLocaleString('id-ID')})
                                 </span>
                               </div>
                             </div>
                           );
                         }
 
-                        return (
-                          <span style={{ fontWeight: '700', color: 'var(--text-main)' }}>
-                            Rp {parseFloat(po.total_amount).toLocaleString('id-ID')}
-                          </span>
-                        );
+                        return <span>Rp {parseFloat(po.total_amount).toLocaleString('id-ID')}</span>;
                       })()}
                     </td>
                     <td>
-                      <span className={`badge ${po.status?.toLowerCase() === 'completed' ? 'badge-success' : po.status?.toLowerCase() === 'pending' ? 'badge-warning' : 'badge-neutral'}`} style={{ textTransform: 'capitalize' }}>
+                      <StatusBadge
+                        variant={po.status?.toLowerCase() === 'completed' ? 'success' : po.status?.toLowerCase() === 'pending' ? 'warning' : 'neutral'}
+                        icon={po.status?.toLowerCase() === 'completed' ? CheckCircle : Clock}
+                        style={{ textTransform: 'capitalize' }}
+                      >
                         {po.status}
-                      </span>
+                      </StatusBadge>
                     </td>
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'center', width: '100%' }}>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="dt-actions" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                         {po.status?.toLowerCase() === 'pending' && (
                           <>
-                            <button 
+                            <button
+                              type="button"
                               onClick={() => handleReceive(po.id)}
                               title="Terima Barang"
-                              className="badge badge-success"
-                              style={{ border: 'none', padding: '6px 12px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontWeight: 'bold', width: '100%', borderRadius: '8px' }}
+                              className="dt-action-btn primary"
                             >
-                              <CheckCircle size={14} /> Terima
+                              <CheckCircle size={13} />
+                              <span>Terima</span>
                             </button>
-                            <button 
+                            <button
+                              type="button"
                               onClick={() => handleDelete(po.id)}
                               title="Batal / Hapus PO"
-                              style={{ background: 'rgba(239, 68, 68, 0.08)', color: 'var(--danger)', border: '1px solid rgba(239, 68, 68, 0.2)', padding: '4px 10px', borderRadius: '8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontWeight: '600', fontSize: '11.5px', width: '100%', transition: 'all 0.2s' }}
-                              className="hover-scale"
+                              className="dt-action-btn danger"
                             >
-                              <X size={13} /> Batal PO
+                              <X size={13} />
+                              <span>Batal</span>
                             </button>
                           </>
                         )}
                         {po.status?.toLowerCase() === 'completed' && po.payment_status !== 'paid' && (
-                          <button 
+                          <button
+                            type="button"
                             onClick={() => handleOpenPayModal(po)}
                             title="Bayar PO"
-                            className="badge badge-info"
-                            style={{ border: 'none', padding: '6px 12px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontWeight: 'bold', width: '100%', borderRadius: '8px' }}
+                            className="dt-action-btn primary"
                           >
-                            <CreditCard size={14} /> Bayar
+                            <CreditCard size={13} />
+                            <span>Bayar</span>
                           </button>
                         )}
                         {po.payment_status === 'paid' && (
-                          <span className="badge badge-success">
-                             <CheckCircle size={13} /> Lunas
-                          </span>
+                          <StatusBadge variant="success" icon={CheckCircle} size="sm">
+                            Lunas
+                          </StatusBadge>
                         )}
                         {po.status?.toLowerCase() === 'completed' && (
                           <button
+                            type="button"
                             onClick={() => handleOpenReturnModal(po)}
                             title="Retur Pembelian"
-                            style={{ background: 'rgba(251, 146, 60, 0.1)', color: '#f97316', border: '1px solid rgba(251, 146, 60, 0.3)', padding: '4px 10px', borderRadius: '8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontWeight: '600', fontSize: '11.5px', width: '100%', transition: 'all 0.2s' }}
+                            className="dt-action-btn"
                           >
-                            <RotateCcw size={13} /> Retur
+                            <RotateCcw size={13} />
+                            <span>Retur</span>
                           </button>
                         )}
                       </div>
                     </td>
                   </tr>
-                ))}
-                {paginatedData.length === 0 && (
-                  <tr>
-                    <td colSpan="7" style={{ padding: '3rem 0', textAlign: 'center', color: 'var(--text-muted)' }}>{searchQuery ? 'Tidak ada pembelian yang cocok dengan pencarian.' : 'Tidak ada data pembelian.'}</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-            <Pagination 
-              position="bottom"
-              currentPage={currentPage} 
-              totalItems={filteredPlannings.length} 
-              itemsPerPage={itemsPerPage} 
-              onPageChange={setCurrentPage} 
-            />
-          </div>
-        )}
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <Pagination
+          currentPage={currentPage}
+          totalItems={filteredPlannings.length}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={setItemsPerPage}
+          label="pembelian"
+        />
       </div>
 
       {showModal && (
-        <div className="modal-overlay" onClick={() => { if (!submitting) setShowModal(false); }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
-          <div className="modal-content glass animate-slide-up custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '800px', maxHeight: '90vh', overflowY: 'auto', padding: '2rem', borderRadius: '24px', position: 'relative' }}>
-            <button 
+        <div className="modal-overlay" onClick={() => { if (!submitting) setShowModal(false); }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
+          <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '800px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
+            <button
               type="button"
               disabled={submitting}
-              onClick={() => { if (!submitting) setShowModal(false); }} 
-              style={{ position: 'absolute', right: '1.5rem', top: '1.5rem', background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.5 : 1 }}
+              onClick={() => { if (!submitting) setShowModal(false); }}
+              className="btn-icon"
+              style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px', opacity: submitting ? 0.5 : 1 }}
+              aria-label="Tutup"
             >
-              <X size={24} />
+              <X size={16} />
             </button>
-            <h2 style={{ margin: '0 0 1.5rem 0', fontSize: '1.4rem', fontWeight: '800', color: 'var(--text-main)' }}>Buat PO Baru</h2>
+            <h2 style={{ margin: '0 0 1.25rem 0', fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-main)' }}>Buat PO Baru</h2>
             
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
               <div>
@@ -834,8 +863,7 @@ const ProductPlannings = () => {
               left: 0, 
               right: 0, 
               bottom: 0, 
-              background: 'rgba(15, 23, 42, 0.65)', 
-              backdropFilter: 'blur(8px)', 
+              backgroundColor: 'rgba(9, 9, 11, 0.55)', 
               display: 'flex', 
               justifyContent: 'center', 
               alignItems: 'flex-start', 
@@ -846,15 +874,15 @@ const ProductPlannings = () => {
             }}
           >
             <div 
-              className="modal-content glass animate-slide-up" 
+              className="modal-content ui-card animate-slide-up" 
               onClick={(e) => e.stopPropagation()} 
               style={{ 
                 width: '100%', 
                 maxWidth: '520px', 
                 maxHeight: '92vh',
                 overflowY: 'auto',
-                padding: '1.75rem', 
-                borderRadius: '24px', 
+                padding: '1.5rem', 
+                borderRadius: '14px', 
                 position: 'relative' 
               }}
             >
@@ -1106,16 +1134,13 @@ const ProductPlannings = () => {
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                              <span style={{
-                                fontSize: '0.66rem',
-                                fontWeight: '700',
-                                padding: '1px 6px',
-                                borderRadius: '6px',
-                                backgroundColor: hasEnough ? 'rgba(34, 197, 94, 0.12)' : 'rgba(239, 68, 68, 0.12)',
-                                color: hasEnough ? 'var(--success)' : 'var(--danger)'
-                              }}>
-                                {hasEnough ? '✅ Saldo Cukup' : '⚠️ Saldo Kurang'}
-                              </span>
+                              <StatusBadge
+                                variant={hasEnough ? 'success' : 'danger'}
+                                icon={hasEnough ? CheckCircle : AlertTriangle}
+                                size="sm"
+                              >
+                                {hasEnough ? 'Saldo Cukup' : 'Saldo Kurang'}
+                              </StatusBadge>
                             </div>
                           </div>
                         );
@@ -1129,14 +1154,14 @@ const ProductPlannings = () => {
                   <div style={{
                     padding: '12px 14px',
                     borderRadius: '12px',
-                    backgroundColor: isSufficient ? 'rgba(34, 197, 94, 0.06)' : 'rgba(239, 68, 68, 0.06)',
-                    border: `1px solid ${isSufficient ? 'rgba(34, 197, 94, 0.25)' : 'rgba(239, 68, 68, 0.25)'}`
+                    backgroundColor: isSufficient ? 'var(--success-soft)' : 'var(--danger-bg)',
+                    border: `1px solid ${isSufficient ? 'var(--success-border)' : 'var(--danger-border)'}`
                   }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', marginBottom: '8px' }}>
                       <span style={{ color: 'var(--text-muted)' }}>
-                        Alur: <strong>{selectedAccount.name}</strong> ➔ <strong>Pelunasan Tagihan PO</strong>
+                        Alur: <strong>{selectedAccount.name}</strong> → <strong>Pelunasan Tagihan PO</strong>
                       </span>
-                      <span style={{ color: isSufficient ? 'var(--success)' : 'var(--danger)', fontWeight: '700' }}>
+                      <span style={{ color: isSufficient ? 'var(--success)' : 'var(--danger)', fontWeight: 700 }}>
                         {isSufficient ? 'Kas Terpotong Sah' : 'Saldo Tidak Cukup'}
                       </span>
                     </div>
@@ -1144,19 +1169,19 @@ const ProductPlannings = () => {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
                         <span style={{ color: 'var(--text-muted)' }}>Saldo {selectedAccount.name} Sekarang:</span>
-                        <span style={{ fontWeight: '600' }}>{formatCurrency(accBalance)}</span>
+                        <span className="tabular-nums" style={{ fontWeight: 600 }}>{formatCurrency(accBalance)}</span>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
                         <span style={{ color: 'var(--text-muted)' }}>Nominal Tagihan PO:</span>
-                        <span style={{ color: 'var(--danger)', fontWeight: '600' }}>- {formatCurrency(poAmount)}</span>
+                        <span className="tabular-nums" style={{ color: 'var(--danger)', fontWeight: 600 }}>- {formatCurrency(poAmount)}</span>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', paddingTop: '6px', borderTop: '1px dashed var(--border)', marginTop: '2px' }}>
-                        <span style={{ fontWeight: '600', color: isSufficient ? 'var(--text-main)' : 'var(--danger)' }}>
+                        <span style={{ fontWeight: 600, color: isSufficient ? 'var(--text-main)' : 'var(--danger)' }}>
                           {isSufficient ? 'Sisa Saldo Setelah Bayar:' : 'Kekurangan Uang:'}
                         </span>
-                        <strong style={{ fontSize: '0.95rem', color: isSufficient ? 'var(--success)' : 'var(--danger)' }}>
-                          {isSufficient 
-                            ? `➔ ${formatCurrency(remainingBalance)}` 
+                        <strong className="tabular-nums" style={{ fontSize: '0.95rem', color: isSufficient ? 'var(--success)' : 'var(--danger)' }}>
+                          {isSufficient
+                            ? formatCurrency(remainingBalance)
                             : `- ${formatCurrency(poAmount - accBalance)}`
                           }
                         </strong>
@@ -1164,12 +1189,14 @@ const ProductPlannings = () => {
                     </div>
 
                     {isSufficient ? (
-                      <div style={{ fontSize: '0.74rem', color: 'var(--success)', marginTop: '8px', paddingTop: '6px', borderTop: '1px dashed rgba(34, 197, 94, 0.3)', lineHeight: '1.4' }}>
-                        💡 Saldo <strong>{selectedAccount.name}</strong> akan otomatis terpotong <strong>{formatCurrency(poAmount)}</strong> dan status tagihan PO ini berubah menjadi <strong>Lunas</strong>.
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '0.75rem', color: 'var(--success)', marginTop: '8px', paddingTop: '6px', borderTop: '1px dashed var(--success-border)', lineHeight: '1.4' }}>
+                        <Info size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                        <span>Saldo <strong>{selectedAccount.name}</strong> akan otomatis terpotong <strong>{formatCurrency(poAmount)}</strong> dan status tagihan PO ini berubah menjadi <strong>Lunas</strong>.</span>
                       </div>
                     ) : (
-                      <div style={{ fontSize: '0.74rem', color: 'var(--danger)', marginTop: '8px', paddingTop: '6px', borderTop: '1px dashed rgba(239, 68, 68, 0.3)', lineHeight: '1.4', fontWeight: '500' }}>
-                        ⚠️ Saldo di <strong>{selectedAccount.name}</strong> tidak mencukupi untuk melunasi tagihan ini. Silakan pilih rekening lain yang saldonya cukup atau lakukan suntik modal terlebih dahulu.
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '0.75rem', color: 'var(--danger)', marginTop: '8px', paddingTop: '6px', borderTop: '1px dashed var(--danger-border)', lineHeight: '1.4', fontWeight: 500 }}>
+                        <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                        <span>Saldo di <strong>{selectedAccount.name}</strong> tidak mencukupi untuk melunasi tagihan ini. Silakan pilih rekening lain yang saldonya cukup atau lakukan suntik modal terlebih dahulu.</span>
                       </div>
                     )}
                   </div>
@@ -1177,43 +1204,33 @@ const ProductPlannings = () => {
 
                 {/* 4. Action Buttons */}
                 <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
-                  <button 
-                    type="button" 
-                    onClick={handleClosePayModal} 
-                    className="btn-outline" 
-                    style={{ flex: 1, padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold' }}
+                  <button
+                    type="button"
+                    onClick={handleClosePayModal}
+                    className="btn-outline"
+                    style={{ flex: 1 }}
                   >
                     Batal
                   </button>
-                  <button 
-                    type="submit" 
-                    disabled={submitting || !payAccountId || !isSufficient} 
-                    style={{ 
-                      flex: 2, 
-                      background: !payAccountId ? 'var(--bg-input)' : isSufficient ? 'var(--accent)' : 'var(--bg-input)', 
-                      color: !payAccountId ? 'var(--text-muted)' : isSufficient ? 'white' : 'var(--text-muted)', 
-                      border: 'none', 
-                      padding: '0.75rem', 
-                      borderRadius: '12px', 
-                      fontWeight: 'bold', 
-                      cursor: payAccountId && isSufficient && !submitting ? 'pointer' : 'not-allowed', 
-                      transition: 'all 0.2s', 
-                      boxShadow: payAccountId && isSufficient ? '0 4px 12px rgba(59,130,246,0.3)' : 'none',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px'
-                    }}
+                  <button
+                    type="submit"
+                    disabled={submitting || !payAccountId || !isSufficient}
+                    className="btn-primary"
+                    style={{ flex: 2 }}
                   >
                     {submitting ? (
                       'Memproses...'
                     ) : !payAccountId ? (
                       'Pilih Rekening / Sumber Dana'
                     ) : !isSufficient ? (
-                      '⚠️ Saldo Tidak Cukup'
+                      <>
+                        <AlertTriangle size={15} />
+                        <span>Saldo Tidak Cukup</span>
+                      </>
                     ) : (
                       <>
-                        <Check size={16} /> Konfirmasi Bayar ({formatCurrency(poAmount)})
+                        <Check size={15} />
+                        <span>Konfirmasi Bayar ({formatCurrency(poAmount)})</span>
                       </>
                     )}
                   </button>
@@ -1230,18 +1247,18 @@ const ProductPlannings = () => {
         const totalRetur = returnItems.reduce((sum, item) => sum + (parseFloat(item.quantity) || 0) * item.price_per_unit, 0);
         const hasItems = returnItems.some(i => parseFloat(i.quantity) > 0);
         return (
-          <div className="modal-overlay" onClick={handleCloseReturnModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.7)', backdropFilter: 'blur(8px)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
-            <div className="modal-content glass animate-slide-up custom-scrollbar" onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '620px', maxHeight: '90vh', overflowY: 'auto', padding: '2rem', borderRadius: '24px', position: 'relative' }}>
-              <button onClick={handleCloseReturnModal} style={{ position: 'absolute', right: '1.5rem', top: '1.5rem', background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={22} /></button>
+          <div className="modal-overlay" onClick={handleCloseReturnModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
+            <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '620px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
+              <button type="button" onClick={handleCloseReturnModal} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup"><X size={16} /></button>
 
               {/* Header */}
               <div style={{ marginBottom: '1.25rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-                  <div style={{ background: 'rgba(249, 115, 22, 0.12)', borderRadius: '10px', padding: '8px', display: 'flex' }}>
-                    <RotateCcw size={20} style={{ color: '#f97316' }} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
+                  <div style={{ background: 'var(--warning-soft)', border: '1px solid var(--warning-border)', borderRadius: '10px', padding: '8px', display: 'flex' }}>
+                    <RotateCcw size={18} style={{ color: 'var(--warning)' }} />
                   </div>
                   <div>
-                    <h2 style={{ margin: 0, fontSize: '1.35rem', fontWeight: '800', color: 'var(--text-main)' }}>Retur Pembelian (PO)</h2>
+                    <h2 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-main)' }}>Retur Pembelian (PO)</h2>
                     <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                       Kembalikan barang rusak / cacat / salah kirim ke pihak supplier
                     </p>
@@ -1250,24 +1267,24 @@ const ProductPlannings = () => {
 
                 <div style={{
                   padding: '10px 14px',
-                  borderRadius: '12px',
-                  backgroundColor: returnPo.payment_status === 'paid' ? 'rgba(34, 197, 94, 0.08)' : 'rgba(245, 158, 11, 0.08)',
-                  border: `1px solid ${returnPo.payment_status === 'paid' ? 'rgba(34, 197, 94, 0.25)' : 'rgba(245, 158, 11, 0.25)'}`,
+                  borderRadius: '10px',
+                  backgroundColor: returnPo.payment_status === 'paid' ? 'var(--success-soft)' : 'var(--warning-soft)',
+                  border: `1px solid ${returnPo.payment_status === 'paid' ? 'var(--success-border)' : 'var(--warning-border)'}`,
                   fontSize: '0.82rem'
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                     <span style={{ color: 'var(--text-muted)' }}>No. Faktur PO:</span>
-                    <strong style={{ color: 'var(--text-main)' }}>{returnPo.planning_number}</strong>
+                    <span className="dt-code">{returnPo.planning_number}</span>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span style={{ color: 'var(--text-muted)' }}>Status Tagihan:</span>
                     {returnPo.payment_status === 'paid' ? (
-                      <span style={{ color: '#16a34a', fontWeight: '700' }}>
-                        ✓ Sudah Dibayar — dana retur otomatis masuk kembali ke Kas Toko
+                      <span style={{ color: 'var(--success)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <CheckCircle size={13} /> Sudah Dibayar — dana retur otomatis masuk kembali ke Kas Toko
                       </span>
                     ) : (
-                      <span style={{ color: '#d97706', fontWeight: '700' }}>
-                        ⏳ Belum Dibayar — sisa tagihan PO ke supplier otomatis berkurang
+                      <span style={{ color: 'var(--warning)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <Clock size={13} /> Belum Dibayar — sisa tagihan PO ke supplier otomatis berkurang
                       </span>
                     )}
                   </div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { BookOpen, Calendar, Search, Filter, ArrowDownRight, ArrowUpRight, Scale, FileText, Printer, RefreshCw } from 'lucide-react';
+import { BookOpen, Calendar, Search, Filter, ArrowDownRight, ArrowUpRight, Scale, FileText, Printer, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import DatePicker from 'react-datepicker';
@@ -8,6 +8,7 @@ import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
 import Pagination from '../../components/Pagination';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 
 const GeneralLedger = () => {
   const [data, setData] = useState([]);
@@ -121,13 +122,15 @@ const GeneralLedger = () => {
     
     // Aset dan Biaya: Debit bertambah (+), Kredit berkurang (-)
     if (['aset', 'asset', 'biaya', 'expense'].includes(type)) {
-      return isDebit ? { label: 'Bertambah (+)', color: '#10b981', bg: 'rgba(16, 185, 129, 0.15)' } 
-                     : { label: 'Berkurang (-)', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.15)' };
+      return isDebit
+        ? { label: 'Bertambah (+)', variant: 'success', icon: ArrowDownRight }
+        : { label: 'Berkurang (-)', variant: 'danger', icon: ArrowUpRight };
     } 
     // Liabilitas, Ekuitas, Pendapatan: Debit berkurang (-), Kredit bertambah (+)
     else {
-      return isDebit ? { label: 'Berkurang (-)', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.15)' } 
-                     : { label: 'Bertambah (+)', color: '#10b981', bg: 'rgba(16, 185, 129, 0.15)' };
+      return isDebit
+        ? { label: 'Berkurang (-)', variant: 'danger', icon: ArrowUpRight }
+        : { label: 'Bertambah (+)', variant: 'success', icon: ArrowDownRight };
     }
   };
 
@@ -136,153 +139,99 @@ const GeneralLedger = () => {
   };
 
   const selectedAccountInfo = accounts.find(a => String(a.id) === String(selectedAccountId));
+  const hasActiveFilters = Boolean(searchQuery || selectedAccountId);
 
   return (
-    <div className="animate-fade-in" style={{ padding: '24px', backgroundColor: 'var(--bg-app)', minHeight: '100vh', color: 'var(--text-main)' }}>
+    <div className="animate-fade-in" style={{ paddingBottom: '2rem', color: 'var(--text-main)' }}>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', marginBottom: '24px' }}>
-        <div>
-          <h1 style={{ fontSize: '24px', fontWeight: 'bold', color: 'var(--text-main)', margin: '0 0 6px 0', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <BookOpen size={28} style={{ color: 'var(--accent)' }} />
-            Buku Besar / Jurnal Umum
-          </h1>
-          <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: '14px' }}>
-            Laporan rincian mutasi transaksi keuangan debit &amp; kredit per akun.
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <button 
+      <PageHeader
+        title="Buku Besar / Jurnal Umum"
+        description="Laporan rincian mutasi transaksi keuangan debit & kredit per akun."
+        actions={
+          <button
+            type="button"
             onClick={handlePrint}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '9px 16px', borderRadius: '10px', border: 'none', background: 'var(--accent)', color: 'white', cursor: 'pointer', fontWeight: 'bold', fontSize: '13px', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.25)' }}
+            className="btn-primary"
           >
             <Printer size={15} />
-            Cetak Laporan
+            <span>Cetak Laporan</span>
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* KPI Overview Summary Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-        <div className="glass" style={{ padding: '18px 20px', borderRadius: '16px', background: 'var(--bg-panel)', border: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-muted)' }}>Total Mutasi Debit</span>
-            <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(16, 185, 129, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981' }}>
-              <ArrowDownRight size={20} />
-            </div>
+      <div className="kpi-grid" style={{ marginBottom: '1.25rem' }}>
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total Mutasi Debit</span>
+            <ArrowDownRight size={16} style={{ color: 'var(--success)' }} />
           </div>
-          <div style={{ fontSize: '20px', fontWeight: '800', color: '#10b981' }}>{formatCurrency(totalDebit)}</div>
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>Pemasukan / Penambahan nilai</div>
+          <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--success)', letterSpacing: '-0.02em' }}>
+            {formatCurrency(totalDebit)}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Pemasukan / Penambahan nilai</div>
         </div>
 
-        <div className="glass" style={{ padding: '18px 20px', borderRadius: '16px', background: 'var(--bg-panel)', border: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-muted)' }}>Total Mutasi Kredit</span>
-            <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--danger)' }}>
-              <ArrowUpRight size={20} />
-            </div>
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total Mutasi Kredit</span>
+            <ArrowUpRight size={16} style={{ color: 'var(--danger)' }} />
           </div>
-          <div style={{ fontSize: '20px', fontWeight: '800', color: 'var(--danger)' }}>{formatCurrency(totalKredit)}</div>
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>Pengeluaran / Pengurangan nilai</div>
+          <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--danger)', letterSpacing: '-0.02em' }}>
+            {formatCurrency(totalKredit)}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Pengeluaran / Pengurangan nilai</div>
         </div>
 
-        <div className="glass" style={{ padding: '18px 20px', borderRadius: '16px', background: 'var(--bg-panel)', border: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-muted)' }}>Status Keseimbangan</span>
-            <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(59, 130, 246, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>
-              <Scale size={20} />
-            </div>
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Status Keseimbangan</span>
+            <Scale size={16} style={{ color: 'var(--accent)' }} />
           </div>
-          <div style={{ fontSize: '18px', fontWeight: '800', color: isBalanced ? '#10b981' : 'var(--accent)' }}>
+          <div className="kpi-value" style={{ fontSize: '1.25rem', fontWeight: 700, color: isBalanced ? 'var(--success)' : 'var(--accent)', letterSpacing: '-0.02em' }}>
             {isBalanced ? 'Seimbang (Balanced)' : formatCurrency(netDifference)}
           </div>
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
             {isBalanced ? 'Total Debit & Kredit sama' : 'Selisih Net (Debit - Kredit)'}
           </div>
         </div>
 
-        <div className="glass" style={{ padding: '18px 20px', borderRadius: '16px', background: 'var(--bg-panel)', border: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-muted)' }}>Total Catatan Jurnal</span>
-            <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: 'rgba(168, 85, 247, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#a855f7' }}>
-              <FileText size={20} />
-            </div>
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total Catatan Jurnal</span>
+            <FileText size={16} style={{ color: 'var(--purple)' }} />
           </div>
-          <div style={{ fontSize: '20px', fontWeight: '800', color: 'var(--text-main)' }}>{pagination.total || 0}</div>
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+          <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+            {pagination.total || 0}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
             {selectedAccountInfo ? `Akun: ${selectedAccountInfo.code ? selectedAccountInfo.code + ' - ' : ''}${selectedAccountInfo.name}` : 'Semua Akun Keuangan'}
           </div>
         </div>
       </div>
 
-      {/* Filter Card */}
-      <div className="glass" style={{
-        backgroundColor: 'var(--bg-panel)',
-        borderRadius: 'var(--radius-lg)',
-        padding: '24px',
-        marginBottom: '24px',
-        border: '1px solid var(--border)',
-        boxShadow: 'var(--shadow-sm)',
-        position: 'relative',
-        zIndex: 50
-      }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', alignItems: 'flex-end', marginBottom: '16px' }}>
-          
-          {/* Tanggal Mulai */}
-          <div>
-            <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontWeight: '600', fontSize: '13px' }}>Tanggal Mulai</label>
-            <div style={{ position: 'relative', display: 'flex' }}>
-              <Calendar size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
-              <DatePicker
-                selected={dateRange.start_date ? new Date(dateRange.start_date) : null}
-                onChange={(date) => {
-                  if (date) {
-                    const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                    setDateRange({...dateRange, start_date: localDate});
-                  }
-                }}
-                dateFormat="dd/MM/yyyy"
-                locale={id}
-                className="premium-input"
-                wrapperClassName="w-full"
-                popperPlacement="bottom-start"
-                style={{ width: '100%', paddingLeft: '44px' }}
+      {/* DataTable Card */}
+      <div className="dt-card">
+        {/* Toolbar: Search + Account Filter + Reset */}
+        <div className="dt-toolbar">
+          <div className="dt-toolbar-left" style={{ flex: '1 1 320px' }}>
+            <div className="dt-search">
+              <span className="dt-search-icon"><Search size={14} /></span>
+              <input
+                type="text"
+                placeholder="Cari keterangan, akun, kode, nominal..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
-          </div>
-          
-          {/* Tanggal Akhir */}
-          <div>
-            <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontWeight: '600', fontSize: '13px' }}>Tanggal Akhir</label>
-            <div style={{ position: 'relative', display: 'flex' }}>
-              <Calendar size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
-              <DatePicker
-                selected={dateRange.end_date ? new Date(dateRange.end_date) : null}
-                onChange={(date) => {
-                  if (date) {
-                    const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                    setDateRange({...dateRange, end_date: localDate});
-                  }
-                }}
-                dateFormat="dd/MM/yyyy"
-                locale={id}
-                className="premium-input"
-                wrapperClassName="w-full"
-                popperPlacement="bottom-start"
-                style={{ width: '100%', paddingLeft: '44px' }}
-              />
-            </div>
-          </div>
 
-          {/* Filter Akun Spesifik */}
-          <div>
-            <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontWeight: '600', fontSize: '13px' }}>Filter Akun Spesifik</label>
-            <div style={{ position: 'relative', display: 'flex' }}>
-              <Filter size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+            <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: '220px', maxWidth: '300px', flex: '1 1 220px' }}>
+              <Filter size={14} style={{ position: 'absolute', left: '10px', color: 'var(--text-muted)', pointerEvents: 'none', zIndex: 2 }} />
               <select
                 value={selectedAccountId}
                 onChange={(e) => setSelectedAccountId(e.target.value)}
                 className="premium-input"
-                style={{ width: '100%', paddingLeft: '44px', height: '42px', appearance: 'auto' }}
+                style={{ width: '100%', paddingLeft: '32px', height: '34px', minHeight: '34px', fontSize: '13px', appearance: 'auto' }}
               >
                 <option value="">Semua Akun (Jurnal Umum)</option>
                 {accounts.map(acc => (
@@ -294,166 +243,190 @@ const GeneralLedger = () => {
             </div>
           </div>
 
-          {/* Cari Transaksi */}
-          <div>
-            <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontWeight: '600', fontSize: '13px' }}>Cari Transaksi</label>
-            <div style={{ position: 'relative', display: 'flex' }}>
-              <Search size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
-              <input
-                type="text"
-                placeholder="Cari keterangan, ref, nominal..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="premium-input"
-                style={{ width: '100%', paddingLeft: '44px', height: '42px' }}
+          <div className="dt-toolbar-right">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedAccountId('');
+                }}
+                className="dt-action-btn"
+                style={{ height: '32px' }}
+              >
+                <RotateCcw size={13} />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Date Filter Sub-bar */}
+        <div style={{
+          padding: '12px 16px',
+          borderBottom: '1px solid var(--border)',
+          backgroundColor: 'var(--bg-subtle)',
+          position: 'relative',
+          zIndex: 20
+        }}>
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 170px', maxWidth: '210px' }}>
+              <label style={{ display: 'block', marginBottom: '4px', color: 'var(--text-muted)', fontWeight: 600, fontSize: '12px' }}>Tanggal Mulai</label>
+              <div style={{ position: 'relative', display: 'flex' }}>
+                <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                <DatePicker
+                  selected={dateRange.start_date ? new Date(dateRange.start_date) : null}
+                  onChange={(date) => {
+                    if (date) {
+                      const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                      setDateRange({...dateRange, start_date: localDate});
+                    }
+                  }}
+                  dateFormat="dd/MM/yyyy"
+                  locale={id}
+                  className="premium-input"
+                  wrapperClassName="w-full"
+                  popperPlacement="bottom-start"
+                  style={{ width: '100%', paddingLeft: '34px', height: '36px' }}
+                />
+              </div>
+            </div>
+
+            <div style={{ flex: '1 1 170px', maxWidth: '210px' }}>
+              <label style={{ display: 'block', marginBottom: '4px', color: 'var(--text-muted)', fontWeight: 600, fontSize: '12px' }}>Tanggal Akhir</label>
+              <div style={{ position: 'relative', display: 'flex' }}>
+                <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                <DatePicker
+                  selected={dateRange.end_date ? new Date(dateRange.end_date) : null}
+                  onChange={(date) => {
+                    if (date) {
+                      const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                      setDateRange({...dateRange, end_date: localDate});
+                    }
+                  }}
+                  dateFormat="dd/MM/yyyy"
+                  locale={id}
+                  className="premium-input"
+                  wrapperClassName="w-full"
+                  popperPlacement="bottom-start"
+                  style={{ width: '100%', paddingLeft: '34px', height: '36px' }}
+                />
+              </div>
+            </div>
+
+            <div style={{ flex: '2 1 280px' }}>
+              <DateShortcutButtons
+                startDate={dateRange.start_date}
+                endDate={dateRange.end_date}
+                onSelectRange={(start, end) => {
+                  setDateRange({ start_date: start, end_date: end });
+                }}
               />
             </div>
           </div>
-
         </div>
 
-        <DateShortcutButtons 
-          startDate={dateRange.start_date} 
-          endDate={dateRange.end_date} 
-          onSelectRange={(start, end) => {
-            setDateRange({ start_date: start, end_date: end });
-          }} 
-        />
-      </div>
+        {/* Table */}
+        <div className="dt-table-wrap">
+          <table className="dt-table" style={{ minWidth: '880px' }}>
+            <thead>
+              <tr>
+                <th style={{ width: '160px' }}>Tanggal &amp; Waktu</th>
+                <th>Keterangan Transaksi</th>
+                <th>Akun Terkait</th>
+                <th style={{ textAlign: 'center', width: '150px' }}>Efek Mutasi</th>
+                <th className="dt-num" style={{ width: '140px' }}>Debit</th>
+                <th className="dt-num" style={{ width: '140px' }}>Kredit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <TableSkeleton rows={8} cols={6} />
+              ) : filteredData.length > 0 ? (
+                filteredData.map((item, index) => {
+                  const isDebitActive = item.debit > 0;
+                  const impactInfo = getImpact(item, isDebitActive);
+                  const accName = item.account?.name || item.account_name || '-';
+                  const accCode = item.account?.code || '';
+                  const accType = item.account?.type || '';
 
-      {/* Table Card */}
-      <div className="table-card">
+                  return (
+                    <tr key={item.id || index}>
+                      <td style={{ fontSize: '12.5px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                        {formatDateTime(item.created_at || item.date)}
+                      </td>
+                      <td>
+                        <div className="dt-cell-title" style={{ fontWeight: 500 }}>
+                          {item.description || item.reference || '-'}
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          {accCode && <span className="dt-code">{accCode}</span>}
+                          <div>
+                            <div className="dt-cell-title" style={{ fontSize: '13px' }}>{accName}</div>
+                            {accType && (
+                              <div className="dt-cell-sub" style={{ marginTop: 0 }}>
+                                {accType}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        {impactInfo ? (
+                          <StatusBadge variant={impactInfo.variant} icon={impactInfo.icon}>
+                            {impactInfo.label}
+                          </StatusBadge>
+                        ) : (
+                          <span className="dt-num-muted">-</span>
+                        )}
+                      </td>
+                      <td className={item.debit > 0 ? 'dt-num dt-num-pos' : 'dt-num dt-num-muted'}>
+                        {item.debit > 0 ? formatCurrency(item.debit) : '-'}
+                      </td>
+                      <td className={item.credit > 0 ? 'dt-num dt-num-neg' : 'dt-num dt-num-muted'}>
+                        {item.credit > 0 ? formatCurrency(item.credit) : '-'}
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <EmptyState
+                  colSpan={6}
+                  icon={BookOpen}
+                  title={searchQuery ? 'Tidak ada transaksi yang cocok' : 'Tidak ada transaksi pada periode ini'}
+                  description={searchQuery ? 'Coba kata kunci pencarian lain.' : 'Sesuaikan rentang tanggal atau filter akun untuk melihat catatan jurnal.'}
+                />
+              )}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan="4" style={{ textAlign: 'right', fontSize: '13px', color: 'var(--text-main)' }}>
+                  TOTAL PERIODE
+                </td>
+                <td className="dt-num dt-num-pos" style={{ fontSize: '14px' }}>
+                  {formatCurrency(totalDebit)}
+                </td>
+                <td className="dt-num dt-num-neg" style={{ fontSize: '14px' }}>
+                  {formatCurrency(totalKredit)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
         {!loading && (
-          <Pagination 
-            position="top"
-            currentPage={pagination.current_page} 
-            totalItems={pagination.total} 
-            itemsPerPage={itemsPerPage} 
-            onPageChange={(page) => fetchData(page)} 
+          <Pagination
+            currentPage={pagination.current_page}
+            totalItems={pagination.total}
+            itemsPerPage={itemsPerPage}
+            onPageChange={(page) => fetchData(page)}
             onItemsPerPageChange={(limit) => {
               setItemsPerPage(limit);
               fetchData(1, false, limit);
             }}
             label="jurnal"
-          />
-        )}
-
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '50px', color: 'var(--text-muted)' }}>Memuat data laporan buku besar...</div>
-        ) : (
-          <div className="table-responsive">
-            <table className="modern-table" style={{ minWidth: '900px' }}>
-              <thead>
-                <tr>
-                  <th style={{ width: '160px' }}>Tanggal &amp; Waktu</th>
-                  <th>Keterangan Transaksi</th>
-                  <th>Akun Terkait</th>
-                  <th style={{ textAlign: 'center', width: '150px' }}>Efek Mutasi</th>
-                  <th style={{ textAlign: 'right', width: '140px' }}>Debit</th>
-                  <th style={{ textAlign: 'right', width: '140px' }}>Kredit</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredData.length > 0 ? (
-                  filteredData.map((item, index) => {
-                    const isDebitActive = item.debit > 0;
-                    const impactInfo = getImpact(item, isDebitActive);
-                    const accName = item.account?.name || item.account_name || '-';
-                    const accCode = item.account?.code ? `${item.account.code} - ` : '';
-                    const accType = item.account?.type || '';
-
-                    return (
-                      <tr key={index}>
-                        <td style={{ fontSize: '13px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                          {formatDateTime(item.created_at || item.date)}
-                        </td>
-                        <td>
-                          <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>
-                            {item.description || item.reference || '-'}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                            <span style={{ fontWeight: '600', fontSize: '13px', color: 'var(--text-main)' }}>
-                              {accCode}{accName}
-                            </span>
-                            {accType && (
-                              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                                Kategori: <strong>{accType}</strong>
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          {impactInfo ? (
-                            <span style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              fontSize: '11.5px',
-                              padding: '4px 10px',
-                              borderRadius: '20px',
-                              background: impactInfo.bg,
-                              color: impactInfo.color,
-                              fontWeight: '700'
-                            }}>
-                              {impactInfo.label}
-                            </span>
-                          ) : '-'}
-                        </td>
-                        <td style={{ textAlign: 'right' }}>
-                          {item.debit > 0 ? (
-                            <span style={{ fontWeight: '700', color: '#10b981', fontSize: '14px' }}>
-                              {formatCurrency(item.debit)}
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted)' }}>-</span>
-                          )}
-                        </td>
-                        <td style={{ textAlign: 'right' }}>
-                          {item.credit > 0 ? (
-                            <span style={{ fontWeight: '700', color: 'var(--danger)', fontSize: '14px' }}>
-                              {formatCurrency(item.credit)}
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted)' }}>-</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                ) : (
-                  <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)' }}>
-                      {searchQuery ? 'Tidak ada transaksi yang cocok dengan kata kunci pencarian.' : 'Tidak ada transaksi pada periode ini'}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-              <tfoot>
-                <tr style={{ backgroundColor: 'var(--bg-hover)', fontWeight: 'bold' }}>
-                  <td colSpan="4" style={{ textAlign: 'right', fontSize: '14px', color: 'var(--text-main)' }}>
-                    TOTAL PERIODE:
-                  </td>
-                  <td style={{ textAlign: 'right', color: '#10b981', fontSize: '15px', fontWeight: '800' }}>
-                    {formatCurrency(totalDebit)}
-                  </td>
-                  <td style={{ textAlign: 'right', color: 'var(--danger)', fontSize: '15px', fontWeight: '800' }}>
-                    {formatCurrency(totalKredit)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        )}
-
-        {!loading && (
-          <Pagination 
-            position="bottom"
-            currentPage={pagination.current_page} 
-            totalItems={pagination.total} 
-            itemsPerPage={itemsPerPage} 
-            onPageChange={(page) => fetchData(page)} 
           />
         )}
       </div>

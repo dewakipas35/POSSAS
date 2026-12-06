@@ -49,6 +49,9 @@ html {
   --danger: #dc2626;
   --danger-bg: rgba(220, 38, 38, 0.08);
   --danger-border: rgba(220, 38, 38, 0.24);
+  --purple: #7c3aed;
+  --purple-soft: rgba(124, 58, 237, 0.1);
+  --purple-border: rgba(124, 58, 237, 0.25);
 
   /* Shadows — crisp & lightweight (60fps on low-spec POS hardware) */
   --shadow-sm: 0 1px 2px rgba(9, 9, 11, 0.04);
@@ -100,6 +103,9 @@ html {
   --danger: #ef4444;
   --danger-bg: rgba(239, 68, 68, 0.14);
   --danger-border: rgba(239, 68, 68, 0.3);
+  --purple: #a78bfa;
+  --purple-soft: rgba(167, 139, 250, 0.14);
+  --purple-border: rgba(167, 139, 250, 0.3);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.45);
@@ -754,6 +760,396 @@ table.modern-table,
 }
 
 /* ==========================================================================
+   5B. DATATABLE SYSTEM (tablecn + shadcn-admin Enterprise Standard)
+   ========================================================================== */
+.dt-card {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.dt-toolbar {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  background-color: var(--bg-panel);
+}
+
+.dt-toolbar-left,
+.dt-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dt-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 220px;
+  max-width: 340px;
+  flex: 1 1 220px;
+}
+
+.dt-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--text-muted);
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.dt-search input {
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px 0 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--bg-input);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.dt-search input::placeholder {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.dt-search input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.dt-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+table.dt-table,
+.dt-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dt-table thead {
+  background-color: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.dt-table thead th {
+  padding: 10px 14px;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  white-space: nowrap;
+  vertical-align: middle;
+  user-select: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.dt-table thead th.dt-num,
+.dt-table thead th.text-right {
+  text-align: right;
+}
+
+.dt-table tbody tr {
+  border-bottom: 1px solid var(--border);
+  color: var(--text-main);
+  transition: background-color 120ms ease;
+}
+
+.dt-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.dt-table tbody tr:hover {
+  background-color: var(--bg-hover);
+}
+
+.dt-table tbody td {
+  padding: 10px 14px;
+  vertical-align: middle;
+  line-height: 1.4;
+}
+
+.dt-table tfoot {
+  background-color: var(--bg-subtle);
+  border-top: 1px solid var(--border);
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.dt-table tfoot td {
+  padding: 10px 14px;
+  vertical-align: middle;
+}
+
+.dt-cell-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--text-main);
+  line-height: 1.35;
+}
+
+.dt-cell-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340px;
+}
+
+.dt-code {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background-color: var(--bg-hover);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+
+.dt-num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.dt-num-pos {
+  color: var(--success);
+}
+
+.dt-num-neg {
+  color: var(--danger);
+}
+
+.dt-num-muted {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+/* Soft-Outline Semantic Badges (Zero Emoji) */
+.dt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.dt-badge-sm {
+  font-size: 11px;
+  padding: 1px 7px;
+  gap: 4px;
+}
+
+.dt-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.dt-badge-neutral {
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-color: var(--border);
+}
+
+.dt-badge-info {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.dt-badge-success {
+  background-color: var(--success-soft);
+  color: #047857;
+  border-color: var(--success-border);
+}
+[data-theme='dark'] .dt-badge-success {
+  color: #34d399;
+}
+
+.dt-badge-warning {
+  background-color: var(--warning-soft);
+  color: #b45309;
+  border-color: var(--warning-border);
+}
+[data-theme='dark'] .dt-badge-warning {
+  color: #fbbf24;
+}
+
+.dt-badge-danger {
+  background-color: var(--danger-bg);
+  color: #b91c1c;
+  border-color: var(--danger-border);
+}
+[data-theme='dark'] .dt-badge-danger {
+  color: #f87171;
+}
+
+.dt-badge-purple {
+  background-color: var(--purple-soft);
+  color: #6d28d9;
+  border-color: var(--purple-border);
+}
+[data-theme='dark'] .dt-badge-purple {
+  color: #c4b5fd;
+}
+
+/* Compact Table Row Actions */
+.dt-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.dt-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.dt-action-btn:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  border-color: var(--border-hover);
+  color: var(--text-main);
+}
+
+.dt-action-btn.icon-only {
+  width: 30px;
+  padding: 0;
+}
+
+.dt-action-btn.primary {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background-color: var(--accent-soft);
+}
+.dt-action-btn.primary:hover:not(:disabled) {
+  background-color: var(--accent);
+  color: var(--accent-foreground);
+  border-color: var(--accent);
+}
+
+.dt-action-btn.danger:hover:not(:disabled) {
+  background-color: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.dt-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dt-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  background-color: var(--bg-panel);
+}
+
+/* Table Skeleton Loader */
+@keyframes dtPulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+.dt-skeleton-bar {
+  height: 14px;
+  border-radius: 6px;
+  background-color: var(--bg-hover);
+  animation: dtPulse 1.4s ease-in-out infinite;
+}
+
+/* Financial Statement Hierarchy (Neraca / Laba Rugi / Arus Kas) */
+.fin-section-row td {
+  background-color: var(--bg-subtle);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  padding: 8px 14px !important;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.fin-sub-row td:first-child {
+  padding-left: 26px !important;
+}
+
+.fin-subtotal-row td {
+  background-color: var(--bg-panel);
+  border-top: 1px solid var(--border-hover);
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.fin-grandtotal-row td {
+  background-color: var(--bg-subtle);
+  border-top: 2px solid var(--text-main);
+  border-bottom: 2px solid var(--text-main);
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+/* ==========================================================================
    6. SUPERADMIN SHELL (Shadcn-Admin Collapsible Sidebar + Topbar)
    ========================================================================== */
 .sa-shell {
@@ -908,7 +1304,7 @@ table.modern-table,
 .sa-content {
   flex: 1;
   overflow-y: auto;
-  padding: 1.5rem;
+  padding: 1.5rem 1.5rem 5.5rem 1.5rem;
 }
 
 .sa-mobile-backdrop {
@@ -992,7 +1388,7 @@ table.modern-table,
     padding: 0 1rem;
   }
   .sa-content {
-    padding: 1rem;
+    padding: 1rem 1rem 5.5rem 1rem;
   }
   .sa-cmd-trigger {
     min-width: auto;

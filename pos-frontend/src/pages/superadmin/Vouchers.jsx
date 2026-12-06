@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
-import { Plus, Edit2, Trash2, Search, X, Ticket } from 'lucide-react';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
+import { Plus, Edit2, Trash2, Search, X, Ticket, Percent, Banknote, CheckCircle, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
@@ -182,121 +183,83 @@ export default function Vouchers() {
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const paginatedData = filteredVouchers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-  useEffect(() => { setCurrentPage(1); }, [searchQuery]);
-
 
   return (
-    <div className="animate-fade-in" style={{ padding: '24px', maxWidth: '1200px', margin: '0 auto' }}>
-      {/* Header & Actions */}
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: '24px',
-        gap: '16px',
-        flexWrap: 'wrap'
-      }}>
-        <div>
-          <h1 style={{ fontSize: '24px', fontWeight: 600, color: 'var(--text-main)', marginBottom: '4px' }}>
-            Manajemen Voucher
-          </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '14px' }}>
-            Kelola kode diskon dan promosi
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
-          <div style={{ position: 'relative' }}>
-            <Search 
-              size={18} 
-              style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
-            />
-            <input
-              type="text"
-              placeholder="Cari voucher..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="premium-input"
-              style={{ paddingLeft: '36px', width: '250px' }}
-            />
-          </div>
-          <button 
-            className="btn-outline"
-            onClick={() => handleOpenModal()}
-            style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              gap: '8px',
-              background: 'var(--accent)',
-              color: 'white',
-              border: 'none',
-              padding: '10px 16px',
-              borderRadius: 'var(--radius-md)',
-              fontWeight: 500,
-              cursor: 'pointer'
-            }}
-          >
-            <Plus size={18} />
-            Tambah Voucher
+    <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
+      <PageHeader
+        title="Manajemen Voucher"
+        description="Kelola kode diskon, potongan harga, dan promosi toko."
+        actions={
+          <button type="button" className="btn-primary" onClick={() => handleOpenModal()}>
+            <Plus size={16} />
+            <span>Tambah Voucher</span>
           </button>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Table Card */}
-      <div className="table-card animate-slide-up">
-        <Pagination 
-          position="top"
-          currentPage={currentPage} 
-          totalItems={filteredVouchers.length} 
-          itemsPerPage={itemsPerPage} 
-          onPageChange={setCurrentPage} 
-          onItemsPerPageChange={setItemsPerPage}
-          label="voucher"
-        />
-        <div className="table-responsive">
-          <table className="modern-table">
+      {/* DataTable Card */}
+      <div className="dt-card">
+        <div className="dt-toolbar">
+          <div className="dt-toolbar-left">
+            <div className="dt-search">
+              <span className="dt-search-icon"><Search size={14} /></span>
+              <input
+                type="text"
+                placeholder="Cari kode voucher..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="dt-table-wrap">
+          <table className="dt-table">
             <thead>
               <tr>
                 <th>Kode Voucher</th>
-                <th>Tipe</th>
-                <th>Potongan</th>
-                <th>Penggunaan</th>
+                <th style={{ width: '140px' }}>Tipe</th>
+                <th className="dt-num" style={{ width: '140px' }}>Potongan</th>
+                <th className="dt-num" style={{ width: '130px' }}>Penggunaan</th>
                 <th>Masa Berlaku</th>
-                <th>Status</th>
-                <th style={{ width: '100px', textAlign: 'center' }}>Aksi</th>
+                <th style={{ width: '120px' }}>Status</th>
+                <th className="text-right" style={{ width: '110px' }}>Aksi</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr>
-                  <td colSpan="7" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    Memuat data...
-                  </td>
-                </tr>
+                <TableSkeleton rows={6} cols={7} />
               ) : paginatedData.length === 0 ? (
-                <tr>
-                  <td colSpan="7" style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    Tidak ada voucher ditemukan
-                  </td>
-                </tr>
+                <EmptyState
+                  icon={Ticket}
+                  title="Tidak ada voucher ditemukan"
+                  description={searchQuery ? 'Coba kata kunci pencarian lain.' : 'Tambahkan kode voucher baru untuk mulai promo.'}
+                  colSpan={7}
+                />
               ) : (
                 paginatedData.map((voucher) => (
                   <tr key={voucher.id}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <Ticket size={15} style={{ color: 'var(--accent)' }} />
-                        <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{voucher.code}</span>
+                        <Ticket size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                        <span className="dt-code">{voucher.code}</span>
                       </div>
                     </td>
                     <td>
-                      <span className={`badge ${voucher.type === 'percent' ? 'badge-info' : 'badge-success'}`}>
+                      <StatusBadge
+                        variant={voucher.type === 'percent' ? 'info' : 'success'}
+                        icon={voucher.type === 'percent' ? Percent : Banknote}
+                      >
                         {voucher.type === 'percent' ? 'Persentase' : 'Nominal'}
-                      </span>
+                      </StatusBadge>
                     </td>
-                    <td style={{ fontWeight: 600, color: 'var(--text-main)' }}>
+                    <td className="dt-num">
                       {voucher.type === 'percent' ? `${voucher.value}%` : formatCurrency(voucher.value)}
                     </td>
-                    <td style={{ color: 'var(--text-main)', fontSize: '13px' }}>
+                    <td className="dt-num dt-num-muted">
                       {voucher.used_count || 0} / {voucher.max_uses ? voucher.max_uses : '∞'}
                     </td>
                     <td style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
@@ -308,25 +271,32 @@ export default function Vouchers() {
                       )}
                     </td>
                     <td>
-                      <span className={`badge ${voucher.is_active ? 'badge-success' : 'badge-danger'}`}>
+                      <StatusBadge
+                        variant={voucher.is_active ? 'success' : 'danger'}
+                        icon={voucher.is_active ? CheckCircle : XCircle}
+                      >
                         {voucher.is_active ? 'Aktif' : 'Nonaktif'}
-                      </span>
+                      </StatusBadge>
                     </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="dt-actions">
                         <button
+                          type="button"
                           onClick={() => handleOpenModal(voucher)}
-                          className="table-action-btn edit"
-                          title="Edit"
+                          className="dt-action-btn icon-only"
+                          title="Edit Voucher"
+                          aria-label="Edit Voucher"
                         >
-                          <Edit2 size={15} />
+                          <Edit2 size={14} />
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleDelete(voucher.id)}
-                          className="table-action-btn delete"
-                          title="Hapus"
+                          className="dt-action-btn icon-only danger"
+                          title="Hapus Voucher"
+                          aria-label="Hapus Voucher"
                         >
-                          <Trash2 size={15} />
+                          <Trash2 size={14} />
                         </button>
                       </div>
                     </td>
@@ -336,18 +306,20 @@ export default function Vouchers() {
             </tbody>
           </table>
         </div>
-        <Pagination 
-          position="bottom"
-          currentPage={currentPage} 
-          totalItems={filteredVouchers.length} 
-          itemsPerPage={itemsPerPage} 
-          onPageChange={setCurrentPage} 
+
+        <Pagination
+          currentPage={currentPage}
+          totalItems={filteredVouchers.length}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={setItemsPerPage}
+          label="voucher"
         />
       </div>
 
       {/* Modal Form */}
       {isModalOpen && (
-        <div 
+        <div
           onClick={() => { if (!saving) handleCloseModal(); }}
           style={{
             position: 'fixed',
@@ -355,8 +327,7 @@ export default function Vouchers() {
             left: 0,
             right: 0,
             bottom: 0,
-            background: 'rgba(0, 0, 0, 0.4)',
-            backdropFilter: 'blur(4px)',
+            backgroundColor: 'rgba(9, 9, 11, 0.55)',
             display: 'flex',
             alignItems: 'flex-start',
             justifyContent: 'center',
@@ -366,32 +337,34 @@ export default function Vouchers() {
             padding: '16px'
           }}
         >
-          <div className="glass animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
+          <div className="ui-card animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
             background: 'var(--bg-panel)',
-            padding: '24px',
-            borderRadius: 'var(--radius-lg)',
+            padding: '22px',
+            borderRadius: '14px',
             width: '100%',
             maxWidth: '500px',
             boxShadow: 'var(--shadow-lg)'
           }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-              <h2 style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text-main)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h2 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-main)', margin: 0 }}>
                 {editingVoucher ? 'Edit Voucher' : 'Tambah Voucher'}
               </h2>
-              <button 
+              <button
                 type="button"
                 disabled={saving}
                 onClick={() => { if (!saving) handleCloseModal(); }}
-                style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.5 : 1 }}
+                className="btn-icon"
+                style={{ width: '32px', height: '32px', opacity: saving ? 0.5 : 1 }}
+                aria-label="Tutup"
               >
-                <X size={20} />
+                <X size={16} />
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
-                <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: 500, color: 'var(--text-main)' }}>
-                  Kode Voucher *
+                <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  Kode Voucher <span style={{ color: 'var(--danger)' }}>*</span>
                 </label>
                 <input
                   type="text"
@@ -399,15 +372,14 @@ export default function Vouchers() {
                   value={formData.code}
                   onChange={(e) => setFormData({...formData, code: e.target.value.toUpperCase()})}
                   className="premium-input"
-                  style={{ width: '100%' }}
                   placeholder="Contoh: DISKON10"
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                 <div>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: 500, color: 'var(--text-main)' }}>
-                    Tipe Diskon *
+                  <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                    Tipe Diskon <span style={{ color: 'var(--danger)' }}>*</span>
                   </label>
                   <CustomSelect
                     value={formData.type}
@@ -420,8 +392,8 @@ export default function Vouchers() {
                   />
                 </div>
                 <div>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: 500, color: 'var(--text-main)' }}>
-                    Nilai *
+                  <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                    Nilai <span style={{ color: 'var(--danger)' }}>*</span>
                   </label>
                   <input
                     type="number"
@@ -431,14 +403,13 @@ export default function Vouchers() {
                     value={formData.value}
                     onChange={(e) => setFormData({...formData, value: e.target.value})}
                     className="premium-input"
-                    style={{ width: '100%' }}
                     placeholder={formData.type === 'percent' ? 'Maks 100' : 'Rp 10.000'}
                   />
                 </div>
               </div>
 
               <div>
-                <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: 500, color: 'var(--text-main)' }}>
+                <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                   Maksimal Pakai (Opsional)
                 </label>
                 <input
@@ -447,14 +418,13 @@ export default function Vouchers() {
                   value={formData.max_uses}
                   onChange={(e) => setFormData({...formData, max_uses: e.target.value})}
                   className="premium-input"
-                  style={{ width: '100%' }}
                   placeholder="Kosongkan untuk tanpa batas"
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                 <div>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: 500, color: 'var(--text-main)' }}>
+                  <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                     Berlaku Dari (Opsional)
                   </label>
                   <input
@@ -462,11 +432,10 @@ export default function Vouchers() {
                     value={formData.valid_from}
                     onChange={(e) => setFormData({...formData, valid_from: e.target.value})}
                     className="premium-input"
-                    style={{ width: '100%' }}
                   />
                 </div>
                 <div>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: 500, color: 'var(--text-main)' }}>
+                  <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                     Berlaku Sampai (Opsional)
                   </label>
                   <input
@@ -474,44 +443,33 @@ export default function Vouchers() {
                     value={formData.valid_to}
                     onChange={(e) => setFormData({...formData, valid_to: e.target.value})}
                     className="premium-input"
-                    style={{ width: '100%' }}
                   />
                 </div>
               </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '8px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '4px' }}>
                 <input
                   type="checkbox"
                   checked={formData.is_active}
                   onChange={(e) => setFormData({...formData, is_active: e.target.checked})}
                   style={{ width: '16px', height: '16px', accentColor: 'var(--accent)' }}
                 />
-                <span style={{ fontSize: '14px', color: 'var(--text-main)', fontWeight: 500 }}>Voucher Aktif</span>
+                <span style={{ fontSize: '13.5px', color: 'var(--text-main)', fontWeight: 500 }}>Voucher Aktif</span>
               </label>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '24px' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '14px' }}>
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => { if (!saving) handleCloseModal(); }}
                   className="btn-outline"
-                  style={{ padding: '10px 16px', borderRadius: 'var(--radius-md)', cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.6 : 1 }}
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  style={{
-                    background: 'var(--accent)',
-                    color: 'white',
-                    border: 'none',
-                    padding: '10px 16px',
-                    borderRadius: 'var(--radius-md)',
-                    fontWeight: 500,
-                    cursor: saving ? 'not-allowed' : 'pointer',
-                    opacity: saving ? 0.7 : 1
-                  }}
+                  className="btn-primary"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan'}
                 </button>

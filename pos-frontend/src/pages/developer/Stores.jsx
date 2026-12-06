@@ -1,28 +1,27 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Building2, 
-  Users, 
-  Plus, 
-  Edit, 
-  Trash2, 
-  Search, 
-  CreditCard, 
-  CheckCircle2, 
-  AlertCircle, 
-  Coins, 
-  TrendingUp, 
-  Store, 
-  Key, 
-  X, 
-  Save, 
+import {
+  Building2,
+  Users,
+  Plus,
+  Edit,
+  Trash2,
+  Search,
+  CreditCard,
+  CheckCircle2,
+  TrendingUp,
+  Store,
+  X,
   Loader2,
   Shield,
-  UserCheck
+  UserCheck,
+  RotateCcw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import CustomSelect from '../../components/CustomSelect';
+import Pagination from '../../components/Pagination';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 
 const Stores = () => {
   const [activeTab, setActiveTab] = useState('stores'); // 'stores' | 'users'
@@ -36,6 +35,12 @@ const Stores = () => {
 
   // Users State
   const [users, setUsers] = useState([]);
+
+  // Pagination State
+  const [storesPage, setStoresPage] = useState(1);
+  const [storesPerPage, setStoresPerPage] = useState(10);
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersPerPage, setUsersPerPage] = useState(10);
 
   // Modals State
   const [isStoreModalOpen, setIsStoreModalOpen] = useState(false);
@@ -69,7 +74,7 @@ const Stores = () => {
     try {
       const [storesRes, usersRes] = await Promise.all([
         api.get('/developer/stores'),
-        api.get('/users')
+        api.get('/users'),
       ]);
 
       if (storesRes.data) {
@@ -183,436 +188,526 @@ const Stores = () => {
     }
   };
 
-  const filteredStores = stores.filter(s => 
-    s.store_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    s.owner_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    s.owner_email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    s.payout_bank_name?.toLowerCase().includes(searchQuery.toLowerCase())
+  const q = searchQuery.toLowerCase();
+  const filteredStores = stores.filter(
+    (s) =>
+      s.store_name?.toLowerCase().includes(q) ||
+      s.code?.toLowerCase().includes(q) ||
+      s.owner_name?.toLowerCase().includes(q) ||
+      s.owner_email?.toLowerCase().includes(q) ||
+      s.payout_bank_name?.toLowerCase().includes(q)
   );
 
-  const filteredUsers = users.filter(u => 
-    u.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    u.email?.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredUsers = users.filter(
+    (u) =>
+      u.name?.toLowerCase().includes(q) ||
+      u.email?.toLowerCase().includes(q)
   );
 
-  const cardStyle = {
-    background: 'var(--bg-panel, #ffffff)',
-    border: '1px solid var(--border, #e2e8f0)',
-    borderRadius: '16px',
-    padding: '1.5rem',
-    boxShadow: 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,0.1))',
-  };
+  const paginatedStores = filteredStores.slice(
+    (storesPage - 1) * storesPerPage,
+    storesPage * storesPerPage
+  );
 
-  const statCardStyle = {
-    ...cardStyle,
-    display: 'flex',
-    alignItems: 'center',
-    gap: '1.25rem',
-    flex: 1,
-    minWidth: '220px',
+  const paginatedUsers = filteredUsers.slice(
+    (usersPage - 1) * usersPerPage,
+    usersPage * usersPerPage
+  );
+
+  const labelStyle = {
+    fontSize: '0.82rem',
+    fontWeight: 600,
+    color: 'var(--text-secondary)',
+    display: 'block',
+    marginBottom: '5px',
   };
 
   return (
-    <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
+    <div className="animate-fade-in" style={{ paddingBottom: '2.5rem', color: 'var(--text-main)' }}>
       {/* Header */}
-      <div style={{ marginBottom: '1.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0, color: 'var(--text-main)' }}>
-            Kelola Toko & Pengguna
-          </h1>
-          <p style={{ color: 'var(--text-muted)', margin: '0.3rem 0 0 0', fontSize: '0.95rem' }}>
-            Daftar seluruh toko / merchant terdaftar, rekening pencairan bank, dan akun pengguna platform.
-          </p>
-        </div>
-
-        {activeTab === 'stores' ? (
-          <button
-            onClick={openCreateStore}
-            style={{
-              background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
-              color: 'white',
-              border: 'none',
-              padding: '0.75rem 1.25rem',
-              borderRadius: '12px',
-              fontWeight: '700',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              boxShadow: '0 4px 12px rgba(245, 158, 11, 0.3)'
-            }}
-          >
-            <Plus size={18} />
-            Tambah Toko Baru
-          </button>
-        ) : (
-          <button
-            onClick={() => {
-              setEditingUser(null);
-              setUserForm({ name: '', email: '', password: '', roles: ['Kasir'] });
-              setIsUserModalOpen(true);
-            }}
-            style={{
-              background: 'var(--accent)',
-              color: 'white',
-              border: 'none',
-              padding: '0.75rem 1.25rem',
-              borderRadius: '12px',
-              fontWeight: '700',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem'
-            }}
-          >
-            <Plus size={18} />
-            Tambah Pengguna
-          </button>
-        )}
-      </div>
+      <PageHeader
+        title="Kelola Toko & Pengguna"
+        description="Daftar seluruh toko / merchant terdaftar, rekening pencairan bank, dan akun pengguna platform."
+        actions={
+          activeTab === 'stores' ? (
+            <button type="button" onClick={openCreateStore} className="btn-primary">
+              <Plus size={15} />
+              <span>Tambah Toko Baru</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingUser(null);
+                setUserForm({ name: '', email: '', password: '', roles: ['Kasir'] });
+                setIsUserModalOpen(true);
+              }}
+              className="btn-primary"
+            >
+              <Plus size={15} />
+              <span>Tambah Pengguna</span>
+            </button>
+          )
+        }
+      />
 
       {/* Top Metrics Cards */}
-      <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '1.5rem' }}>
-        <div style={statCardStyle}>
-          <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(245, 158, 11, 0.12)', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Building2 size={24} />
+      <div className="kpi-grid" style={{ marginBottom: '1.25rem' }}>
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+              Total Toko Terdaftar
+            </span>
+            <Building2 size={16} style={{ color: 'var(--warning)' }} />
           </div>
-          <div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Total Toko Terdaftar</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: '800', color: 'var(--text-main)' }}>{totalStores}</div>
-            <div style={{ fontSize: '0.75rem', color: '#16a34a', fontWeight: '600' }}>● Semua Terhubung ke QRIS</div>
+          <div className="kpi-value" style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+            {totalStores}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--success)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <CheckCircle2 size={12} />
+            <span>Semua Terhubung ke QRIS</span>
           </div>
         </div>
 
-        <div style={statCardStyle}>
-          <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(99, 102, 241, 0.1)', color: '#6366f1', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <TrendingUp size={24} />
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+              Total Omzet Seluruh Toko
+            </span>
+            <TrendingUp size={16} style={{ color: 'var(--purple)' }} />
           </div>
-          <div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Total Omzet Seluruh Toko</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: '800', color: 'var(--text-main)' }}>
-              Rp {(totalVolume || 0).toLocaleString('id-ID')}
+          <div className="kpi-value" style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+            Rp {(totalVolume || 0).toLocaleString('id-ID')}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+            Akumulasi Penjualan Kasir
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+              Total Pengguna Platform
+            </span>
+            <Users size={16} style={{ color: 'var(--accent)' }} />
+          </div>
+          <div className="kpi-value" style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
+            {users.length}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+            Superadmin, Kasir, Developer
+          </div>
+        </div>
+      </div>
+
+      {/* Main DataTable Card */}
+      <div className="dt-card">
+        {/* Toolbar: Tabs + Search */}
+        <div className="dt-toolbar">
+          <div className="dt-toolbar-left" style={{ flex: '1 1 320px' }}>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('stores');
+                  setStoresPage(1);
+                }}
+                className={`dt-action-btn ${activeTab === 'stores' ? 'primary' : ''}`}
+                style={{ height: '34px', padding: '0 12px', fontSize: '12.5px' }}
+              >
+                <Building2 size={14} />
+                <span>Daftar Toko & Merchant</span>
+                <span className="tabular-nums" style={{ opacity: 0.75, fontSize: '11.5px' }}>
+                  ({stores.length})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('users');
+                  setUsersPage(1);
+                }}
+                className={`dt-action-btn ${activeTab === 'users' ? 'primary' : ''}`}
+                style={{ height: '34px', padding: '0 12px', fontSize: '12.5px' }}
+              >
+                <Users size={14} />
+                <span>Semua Pengguna</span>
+                <span className="tabular-nums" style={{ opacity: 0.75, fontSize: '11.5px' }}>
+                  ({users.length})
+                </span>
+              </button>
             </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Akumulasi Penjualan Kasir</div>
+          </div>
+
+          <div className="dt-toolbar-right" style={{ flex: '1 1 260px', justifyContent: 'flex-end' }}>
+            <div className="dt-search">
+              <span className="dt-search-icon">
+                <Search size={14} />
+              </span>
+              <input
+                type="text"
+                placeholder={
+                  activeTab === 'stores'
+                    ? 'Cari nama toko, kode, pemilik, atau bank...'
+                    : 'Cari nama atau email pengguna...'
+                }
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setStoresPage(1);
+                  setUsersPage(1);
+                }}
+              />
+            </div>
+
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setStoresPage(1);
+                  setUsersPage(1);
+                }}
+                className="dt-action-btn"
+                style={{ height: '34px' }}
+              >
+                <RotateCcw size={13} />
+                <span>Reset</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div style={statCardStyle}>
-          <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(2, 132, 199, 0.1)', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Users size={24} />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Total Pengguna Platform</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: '800', color: 'var(--text-main)' }}>{users.length}</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Superadmin, Kasir, Developer</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Tab Switcher & Search Bar */}
-      <div style={{ ...cardStyle, padding: '1rem 1.25rem', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <div style={{ display: 'flex', gap: '0.5rem', background: 'var(--bg-hover)', padding: '4px', borderRadius: '12px', border: '1px solid var(--border)' }}>
-          <button
-            onClick={() => setActiveTab('stores')}
-            style={{
-              padding: '8px 16px',
-              borderRadius: '8px',
-              border: 'none',
-              background: activeTab === 'stores' ? 'var(--bg-panel)' : 'transparent',
-              color: activeTab === 'stores' ? 'var(--text-main)' : 'var(--text-muted)',
-              fontWeight: activeTab === 'stores' ? '700' : '600',
-              boxShadow: activeTab === 'stores' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              fontSize: '0.9rem'
-            }}
-          >
-            <Building2 size={16} />
-            Daftar Toko & Merchant ({stores.length})
-          </button>
-
-          <button
-            onClick={() => setActiveTab('users')}
-            style={{
-              padding: '8px 16px',
-              borderRadius: '8px',
-              border: 'none',
-              background: activeTab === 'users' ? 'var(--bg-panel)' : 'transparent',
-              color: activeTab === 'users' ? 'var(--text-main)' : 'var(--text-muted)',
-              fontWeight: activeTab === 'users' ? '700' : '600',
-              boxShadow: activeTab === 'users' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              fontSize: '0.9rem'
-            }}
-          >
-            <Users size={16} />
-            Semua Pengguna ({users.length})
-          </button>
-        </div>
-
-        <div style={{ position: 'relative', minWidth: '260px', flex: 1, maxWidth: '400px' }}>
-          <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-          <input
-            type="text"
-            placeholder={activeTab === 'stores' ? "Cari nama toko, pemilik, atau bank..." : "Cari nama atau email pengguna..."}
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            className="premium-input"
-            style={{ paddingLeft: '2.5rem', width: '100%' }}
-          />
-        </div>
-      </div>
-
-      {/* Tab 1: Daftar Toko / Merchant */}
-      {activeTab === 'stores' && (
-        <div style={cardStyle}>
-          {filteredStores.length > 0 ? (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
+        {/* Tab 1: Daftar Toko / Merchant */}
+        {activeTab === 'stores' && (
+          <>
+            <div className="dt-table-wrap">
+              <table className="dt-table">
                 <thead>
-                  <tr style={{ borderBottom: '2px solid var(--border)', textAlign: 'left', color: 'var(--text-muted)' }}>
-                    <th style={{ padding: '12px' }}>TOKO / BISNIS</th>
-                    <th style={{ padding: '12px' }}>PEMILIK (SUPERADMIN)</th>
-                    <th style={{ padding: '12px' }}>REKENING PENCAIRAN BANK</th>
-                    <th style={{ padding: '12px' }}>STATUS GATEWAY</th>
-                    <th style={{ padding: '12px' }}>TOTAL PENJUALAN</th>
-                    <th style={{ padding: '12px' }}>TERDAFTAR</th>
-                    <th style={{ padding: '12px', textAlign: 'center' }}>AKSI</th>
+                  <tr>
+                    <th>Toko / Bisnis</th>
+                    <th>Pemilik (Superadmin)</th>
+                    <th>Rekening Pencairan Bank</th>
+                    <th>Status Gateway</th>
+                    <th className="dt-num">Total Penjualan</th>
+                    <th>Terdaftar</th>
+                    <th className="text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredStores.map((store) => (
-                    <tr key={store.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                      <td style={{ padding: '14px 12px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                          <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: '800' }}>
-                            <Store size={18} />
-                          </div>
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                              <span style={{ fontWeight: '700', color: 'var(--text-main)', fontSize: '0.95rem' }}>
-                                {store.store_name}
-                              </span>
-                              {store.code && (
-                                <span style={{ fontSize: '0.72rem', fontWeight: '700', padding: '1px 6px', borderRadius: '4px', background: 'var(--bg-hover)', color: 'var(--accent)', border: '1px solid var(--border)' }}>
-                                  {store.code}
-                                </span>
-                              )}
+                  {loading ? (
+                    <TableSkeleton rows={6} cols={7} />
+                  ) : paginatedStores.length > 0 ? (
+                    paginatedStores.map((store) => (
+                      <tr key={store.id}>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <div
+                              style={{
+                                width: '34px',
+                                height: '34px',
+                                borderRadius: '9px',
+                                background: 'var(--warning-soft)',
+                                border: '1px solid var(--warning-border)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                color: 'var(--warning)',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Store size={16} />
                             </div>
-                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                              {store.store_address}
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span className="dt-cell-title">{store.store_name}</span>
+                                {store.code && <span className="dt-code">{store.code}</span>}
+                              </div>
+                              <div className="dt-cell-sub" title={store.store_address}>
+                                {store.store_address}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      <td style={{ padding: '14px 12px' }}>
-                        <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>{store.owner_name}</div>
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{store.owner_email}</div>
-                      </td>
+                        <td>
+                          <div className="dt-cell-title">{store.owner_name}</div>
+                          <div className="dt-cell-sub">{store.owner_email}</div>
+                        </td>
 
-                      <td style={{ padding: '14px 12px' }}>
-                        {store.payout_bank_name ? (
-                          <div>
-                            <span style={{ background: 'rgba(2, 132, 199, 0.1)', color: '#0284c7', padding: '2px 8px', borderRadius: '6px', fontWeight: '700', fontSize: '0.78rem' }}>
-                              {store.payout_bank_name}
-                            </span>
-                            <div style={{ fontWeight: '600', marginTop: '3px' }}>{store.payout_account_number || '-'}</div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>a.n. {store.payout_account_holder || '-'}</div>
-                          </div>
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontStyle: 'italic' }}>
-                            Belum diisi oleh toko
-                          </span>
-                        )}
-                      </td>
-
-                      <td style={{ padding: '14px 12px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                          <CheckCircle2 size={16} color="#16a34a" />
-                          <span style={{ color: '#16a34a', fontWeight: '700', fontSize: '0.82rem' }}>
-                            QRIS Otomatis
-                          </span>
-                        </div>
-                      </td>
-
-                      <td style={{ padding: '14px 12px' }}>
-                        <div style={{ fontWeight: '700', color: 'var(--text-main)' }}>
-                          Rp {(store.total_sales_volume || 0).toLocaleString('id-ID')}
-                        </div>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                          {store.total_sales_count} transaksi
-                          {store.returns_volume > 0 && (
-                            <span style={{ display: 'block', color: '#ef4444', fontSize: '0.72rem', fontWeight: '600' }}>
-                              Retur: -Rp {store.returns_volume.toLocaleString('id-ID')}
+                        <td>
+                          {store.payout_bank_name ? (
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <StatusBadge variant="info" size="sm">
+                                  {store.payout_bank_name}
+                                </StatusBadge>
+                                <span className="dt-code">{store.payout_account_number || '-'}</span>
+                              </div>
+                              <div className="dt-cell-sub">a.n. {store.payout_account_holder || '-'}</div>
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)', fontSize: '12px', fontStyle: 'italic' }}>
+                              Belum diisi oleh toko
                             </span>
                           )}
-                        </div>
-                      </td>
+                        </td>
 
-                      <td style={{ padding: '14px 12px', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-                        {store.created_at}
-                      </td>
+                        <td>
+                          <StatusBadge variant="success" icon={CheckCircle2}>
+                            QRIS Otomatis
+                          </StatusBadge>
+                        </td>
 
-                      <td style={{ padding: '14px 12px', textAlign: 'center' }}>
-                        <button
-                          onClick={() => openEditStore(store)}
-                          style={{
-                            background: 'var(--bg-hover)',
-                            border: '1px solid var(--border)',
-                            color: 'var(--text-main)',
-                            padding: '6px 12px',
-                            borderRadius: '8px',
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            fontSize: '0.8rem',
-                            fontWeight: '600'
-                          }}
-                        >
-                          <Edit size={14} />
-                          Edit
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                        <td className="dt-num">
+                          <div style={{ fontWeight: 700, color: 'var(--text-main)' }}>
+                            Rp {(store.total_sales_volume || 0).toLocaleString('id-ID')}
+                          </div>
+                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontWeight: 500 }}>
+                            {store.total_sales_count} transaksi
+                          </div>
+                          {store.returns_volume > 0 && (
+                            <div style={{ color: 'var(--danger)', fontSize: '11px', fontWeight: 600 }}>
+                              Retur: -Rp {store.returns_volume.toLocaleString('id-ID')}
+                            </div>
+                          )}
+                        </td>
+
+                        <td style={{ color: 'var(--text-muted)', fontSize: '12.5px', whiteSpace: 'nowrap' }}>
+                          {store.created_at}
+                        </td>
+
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="dt-actions">
+                            <button
+                              type="button"
+                              onClick={() => openEditStore(store)}
+                              className="dt-action-btn"
+                              title="Edit Data Toko & Rekening"
+                            >
+                              <Edit size={13} />
+                              <span>Edit</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <EmptyState
+                      colSpan={7}
+                      icon={Store}
+                      title="Tidak ada toko ditemukan"
+                      description={
+                        searchQuery
+                          ? 'Tidak ada toko yang cocok dengan kata kunci pencarian Anda.'
+                          : 'Belum ada toko atau merchant yang terdaftar di platform.'
+                      }
+                    />
+                  )}
                 </tbody>
               </table>
             </div>
-          ) : (
-            <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
-              Tidak ada toko yang cocok dengan pencarian.
-            </div>
-          )}
-        </div>
-      )}
 
-      {/* Tab 2: Semua Pengguna */}
-      {activeTab === 'users' && (
-        <div style={cardStyle}>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
-              <thead>
-                <tr style={{ borderBottom: '2px solid var(--border)', textAlign: 'left', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '12px' }}>NAMA</th>
-                  <th style={{ padding: '12px' }}>EMAIL</th>
-                  <th style={{ padding: '12px' }}>ROLE / HAK AKSES</th>
-                  <th style={{ padding: '12px' }}>TANGGAL DIBUAT</th>
-                  <th style={{ padding: '12px', textAlign: 'center' }}>AKSI</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredUsers.map((u) => (
-                  <tr key={u.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <td style={{ padding: '12px', fontWeight: '700', color: 'var(--text-main)' }}>
-                      {u.name}
-                    </td>
-                    <td style={{ padding: '12px', color: 'var(--text-muted)' }}>
-                      {u.email}
-                    </td>
-                    <td style={{ padding: '12px' }}>
-                      {u.roles?.map((r) => {
-                        const roleName = typeof r === 'string' ? r : r.name;
-                        const isDev = roleName === 'Developer';
-                        const isSuper = roleName === 'Superadmin';
-                        return (
-                          <span
-                            key={roleName}
-                            style={{
-                              padding: '3px 10px',
-                              borderRadius: '20px',
-                              fontSize: '0.75rem',
-                              fontWeight: '700',
-                              marginRight: '4px',
-                              background: isDev ? 'rgba(245, 158, 11, 0.12)' : (isSuper ? 'rgba(99, 102, 241, 0.12)' : 'rgba(16, 185, 129, 0.12)'),
-                              color: isDev ? '#d97706' : (isSuper ? '#6366f1' : '#10b981'),
-                              border: `1px solid ${isDev ? '#f59e0b' : (isSuper ? '#6366f1' : '#10b981')}`
-                            }}
-                          >
-                            {roleName}
-                          </span>
-                        );
-                      })}
-                    </td>
-                    <td style={{ padding: '12px', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-                      {u.created_at ? new Date(u.created_at).toLocaleDateString('id-ID') : '-'}
-                    </td>
-                    <td style={{ padding: '12px', textAlign: 'center' }}>
-                      <div style={{ display: 'flex', justifyContent: 'center', gap: '6px' }}>
-                        <button
-                          onClick={() => {
-                            setEditingUser(u);
-                            setUserForm({
-                              name: u.name,
-                              email: u.email,
-                              password: '',
-                              roles: u.roles?.map(r => typeof r === 'string' ? r : r.name) || ['Kasir']
-                            });
-                            setIsUserModalOpen(true);
-                          }}
-                          style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', padding: '4px' }}
-                          title="Edit"
-                        >
-                          <Edit size={16} />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteUser(u.id)}
-                          style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '4px' }}
-                          title="Hapus"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </td>
+            <Pagination
+              currentPage={storesPage}
+              totalItems={filteredStores.length}
+              itemsPerPage={storesPerPage}
+              onPageChange={setStoresPage}
+              onItemsPerPageChange={setStoresPerPage}
+              label="toko"
+            />
+          </>
+        )}
+
+        {/* Tab 2: Semua Pengguna */}
+        {activeTab === 'users' && (
+          <>
+            <div className="dt-table-wrap">
+              <table className="dt-table">
+                <thead>
+                  <tr>
+                    <th>Nama</th>
+                    <th>Email</th>
+                    <th>Role / Hak Akses</th>
+                    <th>Tanggal Dibuat</th>
+                    <th className="text-right">Aksi</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+                </thead>
+                <tbody>
+                  {loading ? (
+                    <TableSkeleton rows={6} cols={5} />
+                  ) : paginatedUsers.length > 0 ? (
+                    paginatedUsers.map((u) => (
+                      <tr key={u.id}>
+                        <td>
+                          <div className="dt-cell-title">{u.name}</div>
+                        </td>
+                        <td style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>{u.email}</td>
+                        <td>
+                          <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                            {u.roles?.map((r) => {
+                              const roleName = typeof r === 'string' ? r : r.name;
+                              const isDev = roleName === 'Developer';
+                              const isSuper = roleName === 'Superadmin';
+                              return (
+                                <StatusBadge
+                                  key={roleName}
+                                  variant={isDev ? 'warning' : isSuper ? 'purple' : 'success'}
+                                  icon={isDev ? Shield : UserCheck}
+                                  size="sm"
+                                >
+                                  {roleName}
+                                </StatusBadge>
+                              );
+                            })}
+                          </div>
+                        </td>
+                        <td style={{ color: 'var(--text-muted)', fontSize: '12.5px', whiteSpace: 'nowrap' }}>
+                          {u.created_at ? new Date(u.created_at).toLocaleDateString('id-ID') : '-'}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="dt-actions">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingUser(u);
+                                setUserForm({
+                                  name: u.name,
+                                  email: u.email,
+                                  password: '',
+                                  roles:
+                                    u.roles?.map((r) => (typeof r === 'string' ? r : r.name)) || [
+                                      'Kasir',
+                                    ],
+                                });
+                                setIsUserModalOpen(true);
+                              }}
+                              className="dt-action-btn icon-only"
+                              title="Edit Pengguna"
+                              aria-label="Edit Pengguna"
+                            >
+                              <Edit size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(u.id)}
+                              className="dt-action-btn icon-only danger"
+                              title="Hapus Pengguna"
+                              aria-label="Hapus Pengguna"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <EmptyState
+                      colSpan={5}
+                      icon={Users}
+                      title="Tidak ada pengguna ditemukan"
+                      description={
+                        searchQuery
+                          ? 'Tidak ada pengguna yang cocok dengan kata kunci pencarian Anda.'
+                          : 'Belum ada pengguna yang terdaftar di platform.'
+                      }
+                    />
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <Pagination
+              currentPage={usersPage}
+              totalItems={filteredUsers.length}
+              itemsPerPage={usersPerPage}
+              onPageChange={setUsersPage}
+              onItemsPerPageChange={setUsersPerPage}
+              label="pengguna"
+            />
+          </>
+        )}
+      </div>
 
       {/* Modal 1: Tambah / Edit Toko */}
       {isStoreModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 99999, padding: '1rem' }}>
-          <div className="animate-scale-up" style={{ background: 'var(--bg-panel)', borderRadius: '16px', border: '1px solid var(--border)', maxWidth: '520px', width: '100%', padding: '1.75rem', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Building2 size={22} color="#d97706" />
-                <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: '800' }}>
+        <div
+          onClick={() => setIsStoreModalOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(9, 9, 11, 0.55)',
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'center',
+            paddingTop: 'clamp(2rem, 5vh, 4rem)',
+            overflowY: 'auto',
+            zIndex: 99999,
+            padding: '1rem',
+          }}
+        >
+          <div
+            className="animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: 'var(--bg-panel)',
+              borderRadius: '14px',
+              border: '1px solid var(--border)',
+              boxShadow: 'var(--shadow-xl)',
+              maxWidth: '520px',
+              width: '100%',
+              padding: '1.5rem',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '1.15rem',
+                paddingBottom: '0.85rem',
+                borderBottom: '1px solid var(--border)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Building2 size={18} style={{ color: 'var(--warning)' }} />
+                <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-main)' }}>
                   {editingStore ? 'Edit Data Toko & Rekening' : 'Tambah Toko Baru'}
                 </h3>
               </div>
-              <button onClick={() => setIsStoreModalOpen(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
-                <X size={20} />
+              <button
+                type="button"
+                onClick={() => setIsStoreModalOpen(false)}
+                className="btn-icon"
+                style={{ width: '30px', height: '30px' }}
+                aria-label="Tutup modal"
+              >
+                <X size={16} />
               </button>
             </div>
 
-            <form onSubmit={handleStoreSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <form onSubmit={handleStoreSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
               <div>
-                <label style={{ fontSize: '0.85rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Nama Toko / Usaha *</label>
+                <label style={labelStyle}>Nama Toko / Usaha *</label>
                 <input
                   type="text"
                   required
                   value={storeForm.store_name}
-                  onChange={e => setStoreForm({ ...storeForm, store_name: e.target.value })}
+                  onChange={(e) => setStoreForm({ ...storeForm, store_name: e.target.value })}
                   className="premium-input"
                   placeholder="Contoh: Toko Berkah Jaya"
                 />
               </div>
 
               <div>
-                <label style={{ fontSize: '0.85rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Alamat Toko</label>
+                <label style={labelStyle}>Alamat Toko</label>
                 <input
                   type="text"
                   value={storeForm.store_address}
-                  onChange={e => setStoreForm({ ...storeForm, store_address: e.target.value })}
+                  onChange={(e) => setStoreForm({ ...storeForm, store_address: e.target.value })}
                   className="premium-input"
                   placeholder="Contoh: Jl. Ahmad Yani No. 45, Jakarta"
                 />
@@ -620,23 +715,23 @@ const Stores = () => {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                 <div>
-                  <label style={{ fontSize: '0.85rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Nama Pemilik *</label>
+                  <label style={labelStyle}>Nama Pemilik *</label>
                   <input
                     type="text"
                     required
                     value={storeForm.owner_name}
-                    onChange={e => setStoreForm({ ...storeForm, owner_name: e.target.value })}
+                    onChange={(e) => setStoreForm({ ...storeForm, owner_name: e.target.value })}
                     className="premium-input"
                     placeholder="Budi Santoso"
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: '0.85rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Email Pemilik *</label>
+                  <label style={labelStyle}>Email Pemilik *</label>
                   <input
                     type="email"
                     required
                     value={storeForm.owner_email}
-                    onChange={e => setStoreForm({ ...storeForm, owner_email: e.target.value })}
+                    onChange={(e) => setStoreForm({ ...storeForm, owner_email: e.target.value })}
                     className="premium-input"
                     placeholder="budi@email.com"
                   />
@@ -644,31 +739,50 @@ const Stores = () => {
               </div>
 
               <div>
-                <label style={{ fontSize: '0.85rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>
+                <label style={labelStyle}>
                   {editingStore ? 'Password Baru (Kosongkan jika tidak diubah)' : 'Password Akun Toko *'}
                 </label>
                 <input
                   type="password"
                   required={!editingStore}
                   value={storeForm.password}
-                  onChange={e => setStoreForm({ ...storeForm, password: e.target.value })}
+                  onChange={(e) => setStoreForm({ ...storeForm, password: e.target.value })}
                   className="premium-input"
                   placeholder="Minimal 6 karakter"
                 />
               </div>
 
               {/* Rekening Pencairan */}
-              <div style={{ background: 'var(--bg-hover)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                <div style={{ fontWeight: '700', fontSize: '0.85rem', color: '#d97706', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <CreditCard size={16} />
-                  Rekening Bank Pencairan Toko
+              <div
+                style={{
+                  background: 'var(--bg-subtle)',
+                  padding: '1rem',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.75rem',
+                }}
+              >
+                <div
+                  style={{
+                    fontWeight: 700,
+                    fontSize: '12.5px',
+                    color: 'var(--warning)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <CreditCard size={15} />
+                  <span>Rekening Bank Pencairan Toko</span>
                 </div>
 
                 <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Nama Bank</label>
+                  <label style={labelStyle}>Nama Bank</label>
                   <CustomSelect
                     value={storeForm.payout_bank_name}
-                    onChange={e => setStoreForm({ ...storeForm, payout_bank_name: e.target.value })}
+                    onChange={(e) => setStoreForm({ ...storeForm, payout_bank_name: e.target.value })}
                     options={[
                       { value: 'BCA', label: 'BCA (Bank Central Asia)' },
                       { value: 'Mandiri', label: 'Bank Mandiri' },
@@ -680,7 +794,7 @@ const Stores = () => {
                       { value: 'Danamon', label: 'Bank Danamon' },
                       { value: 'Bank Jago', label: 'Bank Jago' },
                       { value: 'SeaBank', label: 'SeaBank' },
-                      { value: 'Lainnya', label: 'Bank Lainnya' }
+                      { value: 'Lainnya', label: 'Bank Lainnya' },
                     ]}
                     placeholder="Pilih Bank..."
                     searchable={true}
@@ -689,21 +803,25 @@ const Stores = () => {
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                   <div>
-                    <label style={{ fontSize: '0.8rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Nomor Rekening</label>
+                    <label style={labelStyle}>Nomor Rekening</label>
                     <input
                       type="text"
                       value={storeForm.payout_account_number}
-                      onChange={e => setStoreForm({ ...storeForm, payout_account_number: e.target.value })}
-                      className="premium-input"
+                      onChange={(e) =>
+                        setStoreForm({ ...storeForm, payout_account_number: e.target.value })
+                      }
+                      className="premium-input tabular-nums"
                       placeholder="8820192812"
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: '0.8rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Nama Pemilik Rekening</label>
+                    <label style={labelStyle}>Nama Pemilik Rekening</label>
                     <input
                       type="text"
                       value={storeForm.payout_account_holder}
-                      onChange={e => setStoreForm({ ...storeForm, payout_account_holder: e.target.value })}
+                      onChange={(e) =>
+                        setStoreForm({ ...storeForm, payout_account_holder: e.target.value })
+                      }
                       className="premium-input"
                       placeholder="Budi Santoso"
                     />
@@ -711,20 +829,20 @@ const Stores = () => {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '0.35rem' }}>
                 <button
                   type="button"
                   onClick={() => setIsStoreModalOpen(false)}
-                  style={{ flex: 1, padding: '0.75rem', borderRadius: '10px', border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer', fontWeight: '600' }}
+                  className="btn-outline"
+                  style={{ flex: 1 }}
                 >
                   Batal
                 </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  style={{ flex: 1, padding: '0.75rem', borderRadius: '10px', border: 'none', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: 'white', cursor: isSubmitting ? 'not-allowed' : 'pointer', fontWeight: '700' }}
-                >
-                  {isSubmitting ? 'Menyimpan...' : (editingStore ? 'Simpan Perubahan' : 'Daftarkan Toko')}
+                <button type="submit" disabled={isSubmitting} className="btn-primary" style={{ flex: 1 }}>
+                  {isSubmitting && <Loader2 size={15} className="animate-spin" />}
+                  <span>
+                    {isSubmitting ? 'Menyimpan...' : editingStore ? 'Simpan Perubahan' : 'Daftarkan Toko'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -734,83 +852,122 @@ const Stores = () => {
 
       {/* Modal 2: Tambah / Edit Pengguna */}
       {isUserModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 99999, padding: '1rem' }}>
-          <div className="animate-scale-up" style={{ background: 'var(--bg-panel)', borderRadius: '16px', border: '1px solid var(--border)', maxWidth: '440px', width: '100%', padding: '1.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border)' }}>
-              <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: '800' }}>
+        <div
+          onClick={() => setIsUserModalOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(9, 9, 11, 0.55)',
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'center',
+            paddingTop: 'clamp(2rem, 5vh, 4rem)',
+            overflowY: 'auto',
+            zIndex: 99999,
+            padding: '1rem',
+          }}
+        >
+          <div
+            className="animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: 'var(--bg-panel)',
+              borderRadius: '14px',
+              border: '1px solid var(--border)',
+              boxShadow: 'var(--shadow-xl)',
+              maxWidth: '440px',
+              width: '100%',
+              padding: '1.5rem',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '1.15rem',
+                paddingBottom: '0.85rem',
+                borderBottom: '1px solid var(--border)',
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-main)' }}>
                 {editingUser ? 'Edit Pengguna' : 'Tambah Pengguna'}
               </h3>
-              <button onClick={() => setIsUserModalOpen(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
-                <X size={20} />
+              <button
+                type="button"
+                onClick={() => setIsUserModalOpen(false)}
+                className="btn-icon"
+                style={{ width: '30px', height: '30px' }}
+                aria-label="Tutup modal"
+              >
+                <X size={16} />
               </button>
             </div>
 
-            <form onSubmit={handleUserSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <form onSubmit={handleUserSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
               <div>
-                <label style={{ fontSize: '0.85rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Nama Lengkap *</label>
+                <label style={labelStyle}>Nama Lengkap *</label>
                 <input
                   type="text"
                   required
                   value={userForm.name}
-                  onChange={e => setUserForm({ ...userForm, name: e.target.value })}
+                  onChange={(e) => setUserForm({ ...userForm, name: e.target.value })}
                   className="premium-input"
                   placeholder="Nama Pengguna"
                 />
               </div>
 
               <div>
-                <label style={{ fontSize: '0.85rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Email *</label>
+                <label style={labelStyle}>Email *</label>
                 <input
                   type="email"
                   required
                   value={userForm.email}
-                  onChange={e => setUserForm({ ...userForm, email: e.target.value })}
+                  onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
                   className="premium-input"
                   placeholder="email@pos.com"
                 />
               </div>
 
               <div>
-                <label style={{ fontSize: '0.85rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>
+                <label style={labelStyle}>
                   {editingUser ? 'Password Baru (Kosongkan jika tidak diubah)' : 'Password *'}
                 </label>
                 <input
                   type="password"
                   required={!editingUser}
                   value={userForm.password}
-                  onChange={e => setUserForm({ ...userForm, password: e.target.value })}
+                  onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
                   className="premium-input"
                   placeholder="Minimal 6 karakter"
                 />
               </div>
 
               <div>
-                <label style={{ fontSize: '0.85rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Role / Hak Akses</label>
+                <label style={labelStyle}>Role / Hak Akses</label>
                 <CustomSelect
                   value={userForm.roles[0] || 'Kasir'}
-                  onChange={e => setUserForm({ ...userForm, roles: [e.target.value] })}
+                  onChange={(e) => setUserForm({ ...userForm, roles: [e.target.value] })}
                   options={[
                     { value: 'Kasir', label: 'Kasir', sublabel: 'Akses Kasir POS' },
                     { value: 'Superadmin', label: 'Superadmin', sublabel: 'Pemilik Toko' },
-                    { value: 'Developer', label: 'Developer', sublabel: 'Platform Owner' }
+                    { value: 'Developer', label: 'Developer', sublabel: 'Platform Owner' },
                   ]}
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '0.35rem' }}>
                 <button
                   type="button"
                   onClick={() => setIsUserModalOpen(false)}
-                  style={{ flex: 1, padding: '0.75rem', borderRadius: '10px', border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer', fontWeight: '600' }}
+                  className="btn-outline"
+                  style={{ flex: 1 }}
                 >
                   Batal
                 </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  style={{ flex: 1, padding: '0.75rem', borderRadius: '10px', border: 'none', background: 'var(--accent)', color: 'white', cursor: isSubmitting ? 'not-allowed' : 'pointer', fontWeight: '700' }}
-                >
-                  {isSubmitting ? 'Menyimpan...' : (editingUser ? 'Simpan' : 'Tambah')}
+                <button type="submit" disabled={isSubmitting} className="btn-primary" style={{ flex: 1 }}>
+                  {isSubmitting && <Loader2 size={15} className="animate-spin" />}
+                  <span>{isSubmitting ? 'Menyimpan...' : editingUser ? 'Simpan' : 'Tambah'}</span>
                 </button>
               </div>
             </form>

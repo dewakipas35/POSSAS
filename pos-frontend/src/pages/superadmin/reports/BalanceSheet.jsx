@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Calendar, FileText, Scale, Wallet, CreditCard, PiggyBank, 
-  ShieldCheck, CheckCircle2, AlertTriangle, Printer, RefreshCw, 
-  ChevronDown, ChevronUp, Info, ArrowRight, Landmark, Package, DollarSign 
+import {
+  Calendar, FileText, Wallet, CreditCard, PiggyBank,
+  ShieldCheck, CheckCircle2, AlertTriangle, Printer,
+  Info, Landmark, Package, Banknote, Tag, Building2, Briefcase, TrendingUp
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../../api';
@@ -10,6 +10,7 @@ import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../../hooks/useAutoRefresh';
+import { PageHeader, StatusBadge, TableSkeleton } from '../../../components/ui/DataTableUI';
 
 const BalanceSheet = () => {
   const [date, setDate] = useState('');
@@ -35,8 +36,8 @@ const BalanceSheet = () => {
     if (!date) return;
     if (!silent) setLoading(true);
     try {
-      const response = await api.get('/reports/balance-sheet', { 
-        params: { date } 
+      const response = await api.get('/reports/balance-sheet', {
+        params: { date }
       });
       const result = response.data?.data || response.data || {};
       setData({
@@ -69,8 +70,8 @@ const BalanceSheet = () => {
   }, [date]);
 
   const formatCurrency = (value) => {
-    return new Intl.NumberFormat('id-ID', { 
-      style: 'currency', 
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
       currency: 'IDR',
       minimumFractionDigits: 0
     }).format(value || 0);
@@ -81,11 +82,11 @@ const BalanceSheet = () => {
     const parts = dateStr.split('-');
     if (parts.length === 3) {
       const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-      return new Intl.DateTimeFormat('id-ID', { 
-        weekday: 'long', 
-        day: 'numeric', 
-        month: 'long', 
-        year: 'numeric' 
+      return new Intl.DateTimeFormat('id-ID', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric'
       }).format(d);
     }
     return dateStr;
@@ -117,711 +118,441 @@ const BalanceSheet = () => {
     }
   };
 
-  const getAccountIcon = (code, name) => {
+  const renderAccountIcon = (code, name) => {
     const lower = (name || '').toLowerCase();
     const strCode = String(code || '');
-    if (strCode.startsWith('1101') || lower.includes('kas') || lower.includes('laci')) return '💵';
-    if (strCode.startsWith('1102') || strCode.startsWith('1104') || strCode.startsWith('1105') || lower.includes('bank') || lower.includes('qris')) return '🏦';
-    if (strCode.startsWith('1103') || lower.includes('gudang') || lower.includes('barang') || lower.includes('stok')) return '📦';
-    if (strCode.startsWith('2101') || lower.includes('supplier') || lower.includes('hutang')) return '🏷️';
-    if (strCode.startsWith('2102') || lower.includes('pajak') || lower.includes('ppn')) return '🏛️';
-    if (strCode.startsWith('3101') || lower.includes('modal')) return '💼';
-    if (strCode.startsWith('3102') || lower.includes('keuntungan') || lower.includes('laba')) return '📈';
-    return '📄';
+    const iconProps = { size: 14, style: { color: 'var(--text-muted)', flexShrink: 0 } };
+    if (strCode.startsWith('1101') || lower.includes('kas') || lower.includes('laci')) return <Banknote {...iconProps} />;
+    if (strCode.startsWith('1102') || strCode.startsWith('1104') || strCode.startsWith('1105') || lower.includes('bank') || lower.includes('qris')) return <Landmark {...iconProps} />;
+    if (strCode.startsWith('1103') || lower.includes('gudang') || lower.includes('barang') || lower.includes('stok')) return <Package {...iconProps} />;
+    if (strCode.startsWith('2101') || lower.includes('supplier') || lower.includes('hutang')) return <Tag {...iconProps} />;
+    if (strCode.startsWith('2102') || lower.includes('pajak') || lower.includes('ppn')) return <Building2 {...iconProps} />;
+    if (strCode.startsWith('3101') || lower.includes('modal')) return <Briefcase {...iconProps} />;
+    if (strCode.startsWith('3102') || lower.includes('keuntungan') || lower.includes('laba')) return <TrendingUp {...iconProps} />;
+    return <FileText {...iconProps} />;
   };
 
+  const todayStr = getLocalDateString(new Date());
+
   return (
-    <div className="animate-fade-in" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      
+    <div className="animate-fade-in" style={{ color: 'var(--text-main)' }}>
       {/* Header & Action Bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <h1 style={{ fontSize: '24px', fontWeight: 'bold', color: 'var(--text-main)', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Scale size={28} style={{ color: 'var(--accent)' }} />
-            Laporan Posisi Keuangan (Neraca)
-          </h1>
-          <p style={{ color: 'var(--text-muted)', margin: '6px 0 0 0', fontSize: '14px' }}>
-            Memotret total kekayaan toko (Aset) serta sumbernya dari Modal sendiri maupun Hutang pihak luar
-          </p>
-        </div>
+      <PageHeader
+        title="Laporan Posisi Keuangan (Neraca)"
+        description="Memotret total kekayaan toko (Aset) serta sumbernya dari Modal sendiri maupun Hutang pihak luar."
+        badge={
+          <StatusBadge variant={isBalanced ? 'success' : 'danger'} icon={isBalanced ? CheckCircle2 : AlertTriangle}>
+            {isBalanced ? 'Seimbang (Balance)' : 'Tidak Seimbang'}
+          </StatusBadge>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowGuide(!showGuide)}
+              className="btn-outline"
+            >
+              <Info size={15} style={{ color: 'var(--accent)' }} />
+              <span>{showGuide ? 'Tutup Panduan' : 'Panduan Membaca'}</span>
+            </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button
-            type="button"
-            onClick={() => setShowGuide(!showGuide)}
-            className="btn-outline hover-scale"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '10px 16px',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border)',
-              backgroundColor: showGuide ? 'var(--bg-hover)' : 'var(--bg-panel)',
-              color: 'var(--text-main)',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: '600'
-            }}
-          >
-            <Info size={16} style={{ color: 'var(--accent)' }} />
-            {showGuide ? 'Tutup Panduan' : 'Panduan Membaca'}
-          </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="btn-outline"
+            >
+              <Printer size={15} />
+              <span>Cetak Neraca</span>
+            </button>
+          </>
+        }
+      />
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="btn-outline hover-scale"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 16px',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border)',
-              backgroundColor: 'var(--bg-panel)',
-              color: 'var(--text-main)',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: '600'
-            }}
-          >
-            <Printer size={16} />
-            Cetak Neraca
-          </button>
-        </div>
-      </div>
-
-      {/* Panduan Membaca Neraca (Collapsible / Accordion) */}
+      {/* Panduan Membaca Neraca (Collapsible) */}
       {showGuide && (
-        <div className="glass animate-slide-up" style={{
-          padding: '20px 24px',
-          borderRadius: 'var(--radius-lg)',
-          border: '1px solid var(--border)',
-          backgroundColor: 'rgba(79, 70, 229, 0.05)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 'bold', color: 'var(--accent)', fontSize: '15px' }}>
-            <Info size={20} />
-            Cara Mudah Memahami Laporan Neraca (Bagi Pemilik Toko)
+        <div
+          className="ui-card animate-slide-up"
+          style={{
+            padding: '16px 20px',
+            marginBottom: '1.25rem',
+            backgroundColor: 'var(--bg-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, color: 'var(--accent)', fontSize: '14px' }}>
+            <Info size={16} />
+            <span>Cara Mudah Memahami Laporan Neraca (Bagi Pemilik Toko)</span>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '16px', fontSize: '13px', color: 'var(--text-main)', lineHeight: '1.6' }}>
-            <div style={{ background: 'var(--bg-panel)', padding: '14px', borderRadius: '10px', border: '1px solid var(--border)' }}>
-              <div style={{ fontWeight: 'bold', color: 'var(--accent)', marginBottom: '4px' }}>1. Harta & Kas (Aset)</div>
-              Semua kekayaan toko Anda saat ini: Uang tunai di kasir, saldo bank/QRIS, dan nilai persediaan barang yang ada di etalase/gudang.
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+            <div style={{ background: 'var(--bg-panel)', padding: '12px', borderRadius: '8px', border: '1px solid var(--border)' }}>
+              <div style={{ fontWeight: 700, color: 'var(--accent)', marginBottom: '4px' }}>1. Harta &amp; Kas (Aset)</div>
+              Semua kekayaan toko Anda saat ini: uang tunai di kasir, saldo bank/QRIS, dan nilai persediaan barang di etalase/gudang.
             </div>
-            <div style={{ background: 'var(--bg-panel)', padding: '14px', borderRadius: '10px', border: '1px solid var(--border)' }}>
-              <div style={{ fontWeight: 'bold', color: '#f59e0b', marginBottom: '4px' }}>2. Hutang (Kewajiban)</div>
-              Kewajiban bayar yang belum lunas: Tagihan barang ke supplier serta titipan pajak (PPN) dari pelanggan yang harus disetor ke negara.
+            <div style={{ background: 'var(--bg-panel)', padding: '12px', borderRadius: '8px', border: '1px solid var(--border)' }}>
+              <div style={{ fontWeight: 700, color: 'var(--warning)', marginBottom: '4px' }}>2. Hutang (Kewajiban)</div>
+              Kewajiban bayar yang belum lunas: tagihan barang ke supplier serta titipan pajak (PPN) dari pelanggan yang harus disetor ke negara.
             </div>
-            <div style={{ background: 'var(--bg-panel)', padding: '14px', borderRadius: '10px', border: '1px solid var(--border)' }}>
-              <div style={{ fontWeight: 'bold', color: '#10b981', marginBottom: '4px' }}>3. Modal Pemilik (Ekuitas)</div>
-              Hak murni milik Anda: Uang modal awal yang pernah Anda setor ke toko ditambah seluruh sisa keuntungan bersih yang belum ditarik.
+            <div style={{ background: 'var(--bg-panel)', padding: '12px', borderRadius: '8px', border: '1px solid var(--border)' }}>
+              <div style={{ fontWeight: 700, color: 'var(--success)', marginBottom: '4px' }}>3. Modal Pemilik (Ekuitas)</div>
+              Hak murni milik Anda: uang modal awal yang pernah disetor ke toko ditambah seluruh sisa keuntungan bersih yang belum ditarik.
             </div>
-            <div style={{ background: 'var(--bg-panel)', padding: '14px', borderRadius: '10px', border: '1px solid var(--border)' }}>
-              <div style={{ fontWeight: 'bold', color: '#8b5cf6', marginBottom: '4px' }}>4. Mengapa Harus Seimbang?</div>
-              Prinsip dasar akuntansi: <br />
-              <strong>Harta Toko = Hutang + Modal</strong>.<br />
-              Artinya seluruh barang & kas toko bersumber dari modal Anda sendiri atau titipan/hutang pihak lain.
+            <div style={{ background: 'var(--bg-panel)', padding: '12px', borderRadius: '8px', border: '1px solid var(--border)' }}>
+              <div style={{ fontWeight: 700, color: 'var(--purple)', marginBottom: '4px' }}>4. Mengapa Harus Seimbang?</div>
+              Prinsip dasar akuntansi: <strong style={{ color: 'var(--text-main)' }}>Harta Toko = Hutang + Modal</strong>. Seluruh barang &amp; kas toko bersumber dari modal sendiri atau titipan/hutang pihak lain.
             </div>
           </div>
         </div>
       )}
 
-      {/* Filter Card & Date Shortcuts */}
-      <div className="glass" style={{
-        padding: '20px 24px',
-        borderRadius: 'var(--radius-lg)',
-        border: '1px solid var(--border)',
-        backgroundColor: 'var(--bg-panel)',
-        boxShadow: 'var(--shadow-sm)',
-        position: 'relative',
-        zIndex: 40
-      }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px', alignItems: 'flex-end' }}>
-          {/* Tanggal Picker */}
-          <div>
-            <label style={{ display: 'block', fontSize: '13px', color: 'var(--text-main)', fontWeight: '600', marginBottom: '8px' }}>
-              Posisi Neraca Per Tanggal:
-            </label>
-            <div style={{ position: 'relative', display: 'flex' }}>
-              <Calendar style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} size={18} />
-              <DatePicker
-                selected={date ? new Date(date) : null}
-                onChange={(d) => {
-                  if (d) {
-                    setDate(getLocalDateString(d));
-                  }
-                }}
-                dateFormat="dd/MM/yyyy"
-                locale={id}
-                className="premium-input"
-                wrapperClassName="w-full"
-                popperPlacement="bottom-start"
-                required
-                style={{ paddingLeft: '44px', width: '100%', height: '42px' }}
-              />
-            </div>
-          </div>
-
-          {/* Active Period Display Badge */}
-          <div style={{ 
-            display: 'flex', 
-            alignItems: 'center', 
-            justifyContent: 'space-between',
-            padding: '10px 16px', 
-            borderRadius: 'var(--radius-md)', 
-            backgroundColor: 'var(--bg-hover)', 
-            border: '1px solid var(--border)',
-            height: '42px'
-          }}>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '500' }}>Laporan Posisi:</span>
-            <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--accent)' }}>
-              {formatDateDisplay(date)}
-            </span>
-          </div>
-        </div>
-
-        {/* Date Shortcut Buttons */}
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: '16px' }}>
-          <span style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: '500', marginRight: '4px' }}>
-            Shortcut:
-          </span>
-          <button
-            type="button"
-            onClick={() => handleDateShortcut('today')}
-            className="hover-scale"
-            style={{
-              padding: '6px 14px',
-              borderRadius: '20px',
-              fontSize: '13px',
-              fontWeight: date === getLocalDateString(new Date()) ? '600' : '500',
-              backgroundColor: date === getLocalDateString(new Date()) ? 'var(--accent)' : 'var(--bg-hover)',
-              color: date === getLocalDateString(new Date()) ? '#ffffff' : 'var(--text-main)',
-              border: date === getLocalDateString(new Date()) ? '1px solid var(--accent)' : '1px solid var(--border)',
-              cursor: 'pointer',
-              transition: 'all 0.2s ease'
-            }}
-          >
-            Hari Ini
-          </button>
-          <button
-            type="button"
-            onClick={() => handleDateShortcut('yesterday')}
-            className="hover-scale"
-            style={{
-              padding: '6px 14px',
-              borderRadius: '20px',
-              fontSize: '13px',
-              fontWeight: '500',
-              backgroundColor: 'var(--bg-hover)',
-              color: 'var(--text-main)',
-              border: '1px solid var(--border)',
-              cursor: 'pointer',
-              transition: 'all 0.2s ease'
-            }}
-          >
-            Kemarin
-          </button>
-          <button
-            type="button"
-            onClick={() => handleDateShortcut('last_month')}
-            className="hover-scale"
-            style={{
-              padding: '6px 14px',
-              borderRadius: '20px',
-              fontSize: '13px',
-              fontWeight: '500',
-              backgroundColor: 'var(--bg-hover)',
-              color: 'var(--text-main)',
-              border: '1px solid var(--border)',
-              cursor: 'pointer',
-              transition: 'all 0.2s ease'
-            }}
-          >
-            Akhir Bulan Lalu
-          </button>
-          <button
-            type="button"
-            onClick={() => handleDateShortcut('last_year')}
-            className="hover-scale"
-            style={{
-              padding: '6px 14px',
-              borderRadius: '20px',
-              fontSize: '13px',
-              fontWeight: '500',
-              backgroundColor: 'var(--bg-hover)',
-              color: 'var(--text-main)',
-              border: '1px solid var(--border)',
-              cursor: 'pointer',
-              transition: 'all 0.2s ease'
-            }}
-          >
-            Akhir Tahun Lalu
-          </button>
-        </div>
-      </div>
-
       {/* 4 Overview KPI Cards */}
-      <div style={{ 
-        display: 'grid', 
-        gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', 
-        gap: '16px' 
-      }}>
-        {/* Card 1: Total Harta & Kas */}
-        <div className="glass hover-scale" style={{ 
-          padding: '20px', 
-          borderRadius: 'var(--radius-lg)', 
-          backgroundColor: 'var(--bg-panel)',
-          border: '1px solid var(--border)',
-          display: 'flex', 
-          flexDirection: 'column', 
-          gap: '12px',
-          boxShadow: 'var(--shadow-sm)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--text-muted)', fontSize: '13px', fontWeight: '600' }}>1. Total Harta & Kas (Aset)</span>
-            <div style={{ width: '40px', height: '40px', borderRadius: '12px', backgroundColor: 'rgba(79, 70, 229, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>
-              <Wallet size={22} />
-            </div>
+      <div className="kpi-grid" style={{ marginBottom: '1.25rem' }}>
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total Harta &amp; Kas (Aset)</span>
+            <Wallet size={16} style={{ color: 'var(--accent)' }} />
           </div>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '24px', fontWeight: '800', color: 'var(--accent)' }}>
-              {formatCurrency(data.total_assets)}
-            </h2>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '500' }}>
-              Uang kas, saldo bank & stok gudang
-            </span>
+          <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--accent)', letterSpacing: '-0.02em' }}>
+            {formatCurrency(data.total_assets)}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+            Uang kas, saldo bank &amp; stok gudang
           </div>
         </div>
 
-        {/* Card 2: Total Hutang */}
-        <div className="glass hover-scale" style={{ 
-          padding: '20px', 
-          borderRadius: 'var(--radius-lg)', 
-          backgroundColor: 'var(--bg-panel)',
-          border: '1px solid var(--border)',
-          display: 'flex', 
-          flexDirection: 'column', 
-          gap: '12px',
-          boxShadow: 'var(--shadow-sm)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--text-muted)', fontSize: '13px', fontWeight: '600' }}>2. Total Hutang (Kewajiban)</span>
-            <div style={{ width: '40px', height: '40px', borderRadius: '12px', backgroundColor: 'rgba(245, 158, 11, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f59e0b' }}>
-              <CreditCard size={22} />
-            </div>
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total Hutang (Kewajiban)</span>
+            <CreditCard size={16} style={{ color: 'var(--warning)' }} />
           </div>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '24px', fontWeight: '800', color: '#f59e0b' }}>
-              {formatCurrency(data.total_liabilities)}
-            </h2>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '500' }}>
-              Porsi: {liabilityShare}% dari total aset
-            </span>
+          <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--warning)', letterSpacing: '-0.02em' }}>
+            {formatCurrency(data.total_liabilities)}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+            Porsi: {liabilityShare}% dari total pasiva
           </div>
         </div>
 
-        {/* Card 3: Total Modal Pemilik */}
-        <div className="glass hover-scale" style={{ 
-          padding: '20px', 
-          borderRadius: 'var(--radius-lg)', 
-          backgroundColor: 'var(--bg-panel)',
-          border: '1px solid var(--border)',
-          display: 'flex', 
-          flexDirection: 'column', 
-          gap: '12px',
-          boxShadow: 'var(--shadow-sm)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--text-muted)', fontSize: '13px', fontWeight: '600' }}>3. Modal Bersih Pemilik (Ekuitas)</span>
-            <div style={{ width: '40px', height: '40px', borderRadius: '12px', backgroundColor: 'rgba(16, 185, 129, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981' }}>
-              <PiggyBank size={22} />
-            </div>
+        <div className="kpi-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Modal Bersih Pemilik (Ekuitas)</span>
+            <PiggyBank size={16} style={{ color: 'var(--success)' }} />
           </div>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '24px', fontWeight: '800', color: '#10b981' }}>
-              {formatCurrency(data.total_equity)}
-            </h2>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '500' }}>
-              Porsi: {equityShare}% modal murni Anda
-            </span>
+          <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--success)', letterSpacing: '-0.02em' }}>
+            {formatCurrency(data.total_equity)}
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+            Porsi: {equityShare}% modal murni Anda
           </div>
         </div>
 
-        {/* Card 4: Status Keseimbangan Neraca */}
-        <div className="glass hover-scale" style={{ 
-          padding: '20px', 
-          borderRadius: 'var(--radius-lg)', 
-          backgroundColor: 'var(--bg-panel)',
-          border: isBalanced ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(239, 68, 68, 0.4)',
-          display: 'flex', 
-          flexDirection: 'column', 
-          gap: '12px',
-          boxShadow: isBalanced ? '0 4px 16px rgba(16, 185, 129, 0.1)' : '0 4px 16px rgba(239, 68, 68, 0.1)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--text-muted)', fontSize: '13px', fontWeight: '600' }}>4. Audit Keseimbangan</span>
-            <div style={{ 
-              width: '40px', 
-              height: '40px', 
-              borderRadius: '12px', 
-              backgroundColor: isBalanced ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)', 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center', 
-              color: isBalanced ? '#10b981' : 'var(--danger)' 
-            }}>
-              {isBalanced ? <CheckCircle2 size={22} /> : <AlertTriangle size={22} />}
-            </div>
+        <div
+          className="kpi-card"
+          style={{
+            borderColor: isBalanced ? 'var(--success-border)' : 'var(--danger-border)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Audit Keseimbangan</span>
+            {isBalanced ? (
+              <CheckCircle2 size={16} style={{ color: 'var(--success)' }} />
+            ) : (
+              <AlertTriangle size={16} style={{ color: 'var(--danger)' }} />
+            )}
           </div>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className={`badge ${isBalanced ? 'badge-success' : 'badge-danger'}`} style={{ fontSize: '13px', padding: '4px 10px', fontWeight: 'bold' }}>
-                {isBalanced ? 'SEIMBANG (BALANCE)' : 'TIDAK SEIMBANG'}
-              </span>
-            </div>
-            <span style={{ fontSize: '12px', color: isBalanced ? '#10b981' : 'var(--danger)', marginTop: '6px', display: 'block', fontWeight: '500' }}>
-              {isBalanced ? 'Harta = Hutang + Modal (Selisih: Rp 0)' : `Selisih: ${formatCurrency(difference)}`}
-            </span>
+            <StatusBadge variant={isBalanced ? 'success' : 'danger'} icon={isBalanced ? CheckCircle2 : AlertTriangle}>
+              {isBalanced ? 'SEIMBANG (BALANCE)' : 'TIDAK SEIMBANG'}
+            </StatusBadge>
+          </div>
+          <div style={{ fontSize: '11.5px', color: isBalanced ? 'var(--success)' : 'var(--danger)', fontWeight: 500 }}>
+            {isBalanced ? 'Harta = Hutang + Modal (Selisih: Rp 0)' : `Selisih: ${formatCurrency(difference)}`}
           </div>
         </div>
       </div>
 
       {/* Visual Accounting Equation Bar */}
-      <div className="glass" style={{
-        padding: '18px 24px',
-        borderRadius: 'var(--radius-lg)',
-        backgroundColor: 'var(--bg-panel)',
-        border: '1px solid var(--border)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: '16px'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>Total Harta:</span>
-            <strong style={{ color: 'var(--accent)', fontSize: '16px' }}>{formatCurrency(data.total_assets)}</strong>
+      <div
+        className="ui-card"
+        style={{
+          padding: '12px 16px',
+          marginBottom: '1.25rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '12px'
+        }}
+      >
+        <div className="tabular-nums" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '13px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ color: 'var(--text-muted)' }}>Total Harta:</span>
+            <strong style={{ color: 'var(--accent)' }}>{formatCurrency(data.total_assets)}</strong>
           </div>
-          <span style={{ color: 'var(--text-muted)', fontWeight: 'bold', fontSize: '18px' }}>=</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>Hutang:</span>
-            <strong style={{ color: '#f59e0b', fontSize: '16px' }}>{formatCurrency(data.total_liabilities)}</strong>
+          <span style={{ color: 'var(--text-muted)', fontWeight: 700 }}>=</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ color: 'var(--text-muted)' }}>Hutang:</span>
+            <strong style={{ color: 'var(--warning)' }}>{formatCurrency(data.total_liabilities)}</strong>
           </div>
-          <span style={{ color: 'var(--text-muted)', fontWeight: 'bold', fontSize: '18px' }}>+</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>Modal:</span>
-            <strong style={{ color: '#10b981', fontSize: '16px' }}>{formatCurrency(data.total_equity)}</strong>
+          <span style={{ color: 'var(--text-muted)', fontWeight: 700 }}>+</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ color: 'var(--text-muted)' }}>Modal:</span>
+            <strong style={{ color: 'var(--success)' }}>{formatCurrency(data.total_equity)}</strong>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <ShieldCheck size={18} style={{ color: isBalanced ? '#10b981' : 'var(--danger)' }} />
-          <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-            Status: <strong style={{ color: isBalanced ? '#10b981' : 'var(--danger)' }}>{isBalanced ? 'Sempurna (Valid)' : 'Perlu Diperiksa'}</strong> • Sumber Modal Sendiri: <strong>{equityShare}%</strong>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: 'var(--text-muted)' }}>
+          <ShieldCheck size={15} style={{ color: isBalanced ? 'var(--success)' : 'var(--danger)' }} />
+          <span>
+            Status: <strong style={{ color: isBalanced ? 'var(--success)' : 'var(--danger)' }}>{isBalanced ? 'Valid' : 'Perlu Diperiksa'}</strong> • Sumber Modal Sendiri: <strong style={{ color: 'var(--text-main)' }}>{equityShare}%</strong>
           </span>
         </div>
       </div>
 
-      {/* Main 2-Column Ledger Breakdown */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '24px', alignItems: 'start' }}>
-        
-        {/* Kolom Kiri: Sisi Harta & Kas (Aktiva) */}
-        <div className="glass" style={{
-          padding: '24px',
-          borderRadius: 'var(--radius-lg)',
-          border: '1px solid var(--border)',
-          backgroundColor: 'var(--bg-panel)',
-          boxShadow: 'var(--shadow-sm)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '1px solid var(--border)', paddingBottom: '14px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: 'rgba(79, 70, 229, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>
-                <Wallet size={20} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 'bold', color: 'var(--text-main)' }}>
-                  Harta & Kas Toko (Aktiva)
-                </h3>
-                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Seluruh kepemilikan aset yang ada</span>
+      {/* Main Financial Statement DataTable Card */}
+      <div className="dt-card" style={{ overflow: 'visible' }}>
+        {/* Toolbar: Date Picker + Shortcuts */}
+        <div className="dt-toolbar" style={{ borderRadius: '12px 12px 0 0' }}>
+          <div className="dt-toolbar-left" style={{ alignItems: 'flex-end', gap: '12px' }}>
+            <div style={{ minWidth: '185px' }}>
+              <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600, marginBottom: '4px' }}>
+                Posisi Neraca Per Tanggal
+              </label>
+              <div style={{ position: 'relative', display: 'flex' }}>
+                <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                <DatePicker
+                  selected={date ? new Date(date) : null}
+                  onChange={(d) => {
+                    if (d) {
+                      setDate(getLocalDateString(d));
+                    }
+                  }}
+                  dateFormat="dd/MM/yyyy"
+                  locale={id}
+                  className="premium-input"
+                  wrapperClassName="w-full"
+                  popperPlacement="bottom-start"
+                  required
+                />
               </div>
             </div>
-            <span className="badge badge-info" style={{ fontSize: '13px', fontWeight: 'bold' }}>
-              {formatCurrency(data.total_assets)}
-            </span>
+
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', paddingBottom: '2px' }}>
+              <button
+                type="button"
+                onClick={() => handleDateShortcut('today')}
+                className={`dt-action-btn ${date === todayStr ? 'primary' : ''}`}
+              >
+                Hari Ini
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDateShortcut('yesterday')}
+                className="dt-action-btn"
+              >
+                Kemarin
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDateShortcut('last_month')}
+                className="dt-action-btn"
+              >
+                Akhir Bulan Lalu
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDateShortcut('last_year')}
+                className="dt-action-btn"
+              >
+                Akhir Tahun Lalu
+              </button>
+            </div>
           </div>
 
-          <div className="table-responsive">
-            <table className="modern-table" style={{ width: '100%' }}>
-              <thead>
-                <tr>
-                  <th style={{ width: '80px' }}>Kode</th>
-                  <th>Nama Akun Harta</th>
-                  <th style={{ width: '80px', textAlign: 'center' }}>Porsi</th>
-                  <th style={{ textAlign: 'right' }}>Saldo</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(data.assets || []).map((item, idx) => {
-                  const pct = data.total_assets > 0 ? ((item.balance / data.total_assets) * 100).toFixed(1) : 0;
-                  return (
-                    <tr key={idx}>
-                      <td style={{ color: 'var(--text-muted)', fontSize: '12px', fontWeight: '600' }}>
-                        {item.code || '-'}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span>{getAccountIcon(item.code, item.name)}</span>
-                          <span style={{ fontWeight: '500', color: 'var(--text-main)' }}>{item.name}</span>
-                        </div>
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span className="badge badge-neutral" style={{ fontSize: '11px' }}>
-                          {pct}%
-                        </span>
-                      </td>
-                      <td style={{ textAlign: 'right', fontWeight: '700', color: item.balance > 0 ? 'var(--text-main)' : 'var(--text-muted)' }}>
-                        {formatCurrency(item.balance)}
-                      </td>
-                    </tr>
-                  );
-                })}
-                {(!data.assets || data.assets.length === 0) && (
-                  <tr>
-                    <td colSpan="4" style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--text-muted)', fontSize: '13px' }}>
-                      Tidak ada data harta & kas.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-              <tfoot>
-                <tr style={{ fontWeight: 'bold', borderTop: '2px solid var(--border)' }}>
-                  <td colSpan="3" style={{ padding: '14px 16px', color: 'var(--text-main)', fontSize: '15px' }}>
-                    Total Harta & Kas Toko
-                  </td>
-                  <td style={{ textAlign: 'right', padding: '14px 16px', color: 'var(--accent)', fontSize: '16px' }}>
-                    {formatCurrency(data.total_assets)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
+          <div className="dt-toolbar-right">
+            <StatusBadge variant="info" icon={Calendar}>
+              {formatDateDisplay(date)}
+            </StatusBadge>
           </div>
         </div>
 
-        {/* Kolom Kanan: Sisi Hutang & Modal Pemilik (Pasiva) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          
-          {/* Sub-blok: Hutang & Kewajiban */}
-          <div className="glass" style={{
-            padding: '24px',
-            borderRadius: 'var(--radius-lg)',
-            border: '1px solid var(--border)',
-            backgroundColor: 'var(--bg-panel)',
-            boxShadow: 'var(--shadow-sm)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid var(--border)', paddingBottom: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: 'rgba(245, 158, 11, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f59e0b' }}>
-                  <CreditCard size={18} />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 'bold', color: 'var(--text-main)' }}>
-                    Hutang / Kewajiban
-                  </h3>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Kewajiban pihak ketiga & pajak</span>
-                </div>
-              </div>
-              <span className="badge badge-warning" style={{ fontSize: '12px', fontWeight: 'bold' }}>
-                {formatCurrency(data.total_liabilities)}
-              </span>
-            </div>
-
-            <div className="table-responsive">
-              <table className="modern-table" style={{ width: '100%' }}>
-                <thead>
-                  <tr>
-                    <th style={{ width: '80px' }}>Kode</th>
-                    <th>Nama Akun Hutang</th>
-                    <th style={{ width: '80px', textAlign: 'center' }}>Porsi</th>
-                    <th style={{ textAlign: 'right' }}>Saldo</th>
+        {/* Structured Balance Sheet Table */}
+        <div className="dt-table-wrap">
+          <table className="dt-table">
+            <thead>
+              <tr>
+                <th style={{ width: '100px' }}>Kode</th>
+                <th>Nama Akun</th>
+                <th className="dt-num" style={{ width: '110px' }}>Porsi</th>
+                <th className="dt-num" style={{ width: '190px' }}>Saldo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <TableSkeleton rows={10} cols={4} />
+              ) : (
+                <>
+                  {/* AKTIVA: Harta & Kas */}
+                  <tr className="fin-section-row">
+                    <td colSpan={4}>Aktiva — Harta &amp; Kas Toko</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {(data.liabilities || []).map((item, idx) => {
-                    const pct = data.total_liabilities > 0 ? ((item.balance / data.total_liabilities) * 100).toFixed(1) : 0;
-                    return (
-                      <tr key={idx}>
-                        <td style={{ color: 'var(--text-muted)', fontSize: '12px', fontWeight: '600' }}>
-                          {item.code || '-'}
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span>{getAccountIcon(item.code, item.name)}</span>
-                            <span style={{ fontWeight: '500', color: 'var(--text-main)' }}>{item.name}</span>
-                          </div>
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <span className="badge badge-neutral" style={{ fontSize: '11px' }}>
-                            {pct}%
-                          </span>
-                        </td>
-                        <td style={{ textAlign: 'right', fontWeight: '700', color: '#f59e0b' }}>
-                          {formatCurrency(item.balance)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {(!data.liabilities || data.liabilities.length === 0) && (
+                  {(data.assets || []).length > 0 ? (
+                    (data.assets || []).map((item, idx) => {
+                      const pct = data.total_assets > 0 ? ((item.balance / data.total_assets) * 100).toFixed(1) : '0.0';
+                      return (
+                        <tr key={`asset-${idx}`} className="fin-sub-row">
+                          <td><span className="dt-code">{item.code || '-'}</span></td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              {renderAccountIcon(item.code, item.name)}
+                              <span className="dt-cell-title">{item.name}</span>
+                            </div>
+                          </td>
+                          <td className="dt-num">
+                            <StatusBadge variant="neutral" size="sm">{pct}%</StatusBadge>
+                          </td>
+                          <td className={`dt-num ${item.balance > 0 ? '' : 'dt-num-muted'}`}>
+                            {formatCurrency(item.balance)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
                     <tr>
-                      <td colSpan="4" style={{ textAlign: 'center', padding: '24px 16px', color: 'var(--text-muted)', fontSize: '13px' }}>
-                        Tidak ada catatan hutang. Toko bebas hutang! 🎉
+                      <td colSpan={4} style={{ textAlign: 'center', padding: '20px 16px', color: 'var(--text-muted)', fontSize: '13px' }}>
+                        Tidak ada data harta &amp; kas.
                       </td>
                     </tr>
                   )}
-                </tbody>
-                <tfoot>
-                  <tr style={{ fontWeight: 'bold', borderTop: '2px solid var(--border)' }}>
-                    <td colSpan="3" style={{ padding: '10px 16px', color: 'var(--text-main)' }}>Subtotal Hutang</td>
-                    <td style={{ textAlign: 'right', padding: '10px 16px', color: '#f59e0b', fontSize: '14px' }}>
+                  <tr className="fin-grandtotal-row">
+                    <td colSpan={3}>TOTAL HARTA &amp; KAS TOKO (AKTIVA)</td>
+                    <td className="dt-num" style={{ color: 'var(--accent)' }}>
+                      {formatCurrency(data.total_assets)}
+                    </td>
+                  </tr>
+
+                  {/* PASIVA 1: Hutang / Kewajiban */}
+                  <tr className="fin-section-row">
+                    <td colSpan={4}>Pasiva — Hutang &amp; Kewajiban</td>
+                  </tr>
+                  {(data.liabilities || []).length > 0 ? (
+                    (data.liabilities || []).map((item, idx) => {
+                      const pct = data.total_liabilities > 0 ? ((item.balance / data.total_liabilities) * 100).toFixed(1) : '0.0';
+                      return (
+                        <tr key={`liab-${idx}`} className="fin-sub-row">
+                          <td><span className="dt-code">{item.code || '-'}</span></td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              {renderAccountIcon(item.code, item.name)}
+                              <span className="dt-cell-title">{item.name}</span>
+                            </div>
+                          </td>
+                          <td className="dt-num">
+                            <StatusBadge variant="neutral" size="sm">{pct}%</StatusBadge>
+                          </td>
+                          <td className="dt-num" style={{ color: 'var(--warning)' }}>
+                            {formatCurrency(item.balance)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={4} style={{ textAlign: 'center', padding: '20px 16px', color: 'var(--text-muted)', fontSize: '13px' }}>
+                        Tidak ada catatan hutang. Toko bebas hutang.
+                      </td>
+                    </tr>
+                  )}
+                  <tr className="fin-subtotal-row">
+                    <td colSpan={3}>Subtotal Hutang / Kewajiban</td>
+                    <td className="dt-num" style={{ color: 'var(--warning)' }}>
                       {formatCurrency(data.total_liabilities)}
                     </td>
                   </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
 
-          {/* Sub-blok: Modal Pemilik */}
-          <div className="glass" style={{
-            padding: '24px',
-            borderRadius: 'var(--radius-lg)',
-            border: '1px solid var(--border)',
-            backgroundColor: 'var(--bg-panel)',
-            boxShadow: 'var(--shadow-sm)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid var(--border)', paddingBottom: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: 'rgba(16, 185, 129, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981' }}>
-                  <PiggyBank size={18} />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 'bold', color: 'var(--text-main)' }}>
-                    Modal Pemilik (Ekuitas)
-                  </h3>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Modal disetor + Akumulasi laba toko</span>
-                </div>
-              </div>
-              <span className="badge badge-success" style={{ fontSize: '12px', fontWeight: 'bold' }}>
-                {formatCurrency(data.total_equity)}
-              </span>
-            </div>
-
-            <div className="table-responsive">
-              <table className="modern-table" style={{ width: '100%' }}>
-                <thead>
-                  <tr>
-                    <th style={{ width: '80px' }}>Kode</th>
-                    <th>Nama Akun Modal</th>
-                    <th style={{ width: '80px', textAlign: 'center' }}>Porsi</th>
-                    <th style={{ textAlign: 'right' }}>Saldo</th>
+                  {/* PASIVA 2: Modal Pemilik (Ekuitas) */}
+                  <tr className="fin-section-row">
+                    <td colSpan={4}>Pasiva — Modal Pemilik (Ekuitas)</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {(data.equity || []).map((item, idx) => {
-                    const pct = data.total_equity > 0 ? ((item.balance / data.total_equity) * 100).toFixed(1) : 0;
-                    return (
-                      <tr key={idx}>
-                        <td style={{ color: 'var(--text-muted)', fontSize: '12px', fontWeight: '600' }}>
-                          {item.code || '-'}
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span>{getAccountIcon(item.code, item.name)}</span>
-                            <span style={{ fontWeight: '500', color: 'var(--text-main)' }}>{item.name}</span>
-                          </div>
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <span className="badge badge-neutral" style={{ fontSize: '11px' }}>
-                            {pct}%
-                          </span>
-                        </td>
-                        <td style={{ textAlign: 'right', fontWeight: '700', color: '#10b981' }}>
-                          {formatCurrency(item.balance)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {(!data.equity || data.equity.length === 0) && (
+                  {(data.equity || []).length > 0 ? (
+                    (data.equity || []).map((item, idx) => {
+                      const pct = data.total_equity > 0 ? ((item.balance / data.total_equity) * 100).toFixed(1) : '0.0';
+                      return (
+                        <tr key={`eq-${idx}`} className="fin-sub-row">
+                          <td><span className="dt-code">{item.code || '-'}</span></td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              {renderAccountIcon(item.code, item.name)}
+                              <span className="dt-cell-title">{item.name}</span>
+                            </div>
+                          </td>
+                          <td className="dt-num">
+                            <StatusBadge variant="neutral" size="sm">{pct}%</StatusBadge>
+                          </td>
+                          <td className="dt-num dt-num-pos">
+                            {formatCurrency(item.balance)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
                     <tr>
-                      <td colSpan="4" style={{ textAlign: 'center', padding: '24px 16px', color: 'var(--text-muted)', fontSize: '13px' }}>
+                      <td colSpan={4} style={{ textAlign: 'center', padding: '20px 16px', color: 'var(--text-muted)', fontSize: '13px' }}>
                         Tidak ada data modal pemilik.
                       </td>
                     </tr>
                   )}
-                </tbody>
-                <tfoot>
-                  <tr style={{ fontWeight: 'bold', borderTop: '2px solid var(--border)' }}>
-                    <td colSpan="3" style={{ padding: '10px 16px', color: 'var(--text-main)' }}>Subtotal Modal</td>
-                    <td style={{ textAlign: 'right', padding: '10px 16px', color: '#10b981', fontSize: '14px' }}>
+                  <tr className="fin-subtotal-row">
+                    <td colSpan={3}>Subtotal Modal Pemilik (Ekuitas)</td>
+                    <td className="dt-num dt-num-pos">
                       {formatCurrency(data.total_equity)}
                     </td>
                   </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
 
-          {/* Grand Total Hutang + Modal (Pasiva) */}
-          <div className="glass hover-scale" style={{ 
-            padding: '20px 24px', 
-            borderRadius: 'var(--radius-lg)', 
-            display: 'flex', 
-            justifyContent: 'space-between', 
-            alignItems: 'center', 
-            border: isBalanced ? '2px solid var(--accent)' : '2px solid var(--danger)',
-            backgroundColor: 'var(--bg-panel)',
-            boxShadow: 'var(--shadow-sm)'
-          }}>
-            <div>
-              <div style={{ color: 'var(--text-main)', fontSize: '16px', fontWeight: 'bold' }}>
-                Total Hutang + Modal (Pasiva)
-              </div>
-              <span style={{ fontSize: '12px', color: isBalanced ? '#10b981' : 'var(--danger)' }}>
-                {isBalanced ? '✓ Tepat seimbang dengan Total Harta & Kas' : '⚠️ Terjadi selisih dengan Total Harta'}
-              </span>
-            </div>
-            <span style={{ color: 'var(--accent)', fontSize: '22px', fontWeight: '800' }}>
-              {formatCurrency(totalPasiva)}
-            </span>
-          </div>
-
+                  {/* Grand Total Pasiva */}
+                  <tr className="fin-grandtotal-row">
+                    <td colSpan={2}>TOTAL HUTANG + MODAL (PASIVA)</td>
+                    <td className="dt-num">
+                      <StatusBadge variant={isBalanced ? 'success' : 'danger'} size="sm" icon={isBalanced ? CheckCircle2 : AlertTriangle}>
+                        {isBalanced ? 'Seimbang' : 'Selisih'}
+                      </StatusBadge>
+                    </td>
+                    <td className="dt-num" style={{ color: isBalanced ? 'var(--accent)' : 'var(--danger)' }}>
+                      {formatCurrency(totalPasiva)}
+                    </td>
+                  </tr>
+                </>
+              )}
+            </tbody>
+          </table>
         </div>
-
       </div>
 
       {/* Warning Alert if Not Balanced */}
       {!isBalanced && (
-        <div style={{ 
-          padding: '16px 20px', 
-          background: '#fee2e2', 
-          color: '#dc2626', 
-          borderRadius: '12px', 
-          fontWeight: 'bold', 
-          textAlign: 'center',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '8px'
-        }}>
-          <AlertTriangle size={20} />
-          PERINGATAN: Neraca tidak seimbang! Terdapat selisih: {formatCurrency(difference)} antara Harta dan (Hutang + Modal).
+        <div
+          style={{
+            marginTop: '1rem',
+            padding: '14px 18px',
+            backgroundColor: 'var(--danger-bg)',
+            border: '1px solid var(--danger-border)',
+            color: 'var(--danger)',
+            borderRadius: '10px',
+            fontWeight: 600,
+            fontSize: '13px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px'
+          }}
+        >
+          <AlertTriangle size={18} />
+          <span>
+            PERINGATAN: Neraca tidak seimbang! Terdapat selisih {formatCurrency(difference)} antara Harta dan (Hutang + Modal).
+          </span>
         </div>
       )}
-
     </div>
   );
 };

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
+import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import api from '../../api';
 import toast from 'react-hot-toast';
-import { Factory, Plus, CheckCircle, X, Trash2, Search, Calendar, Package, Layers, Calculator, AlertCircle, Info, Loader2 } from 'lucide-react';
+import { Factory, Plus, CheckCircle, X, Trash2, Search, Calendar, Package, Layers, Calculator, AlertCircle, Info, Loader2, Clock, RotateCcw, ChevronDown, ChevronUp } from 'lucide-react';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
@@ -279,213 +280,245 @@ const ProductionPlannings = () => {
 
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
+    const [showDateFilter, setShowDateFilter] = useState(false);
     const paginatedData = filteredProductions.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
-    useEffect(() => { setCurrentPage(1); }, [searchQuery, startDate, endDate]);
 
     const summary = calculateSummary();
 
     return (
         <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-                <div>
-                    <h1 style={{ fontSize: '1.8rem', fontWeight: '800', margin: 0, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <Factory size={28} style={{ color: 'var(--accent)' }} /> Rencana Produksi
-                    </h1>
-                    <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0' }}>Kelola daftar produksi barang internal.</p>
-                </div>
-                <button 
-                    onClick={handleOpenModal}
-                    style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--accent)', color: 'white', border: 'none', padding: '0.75rem 1.25rem', borderRadius: '12px', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.3)' }}
-                    className="hover-scale"
-                >
-                    <Plus size={20} />
-                    Buat Produksi Baru
-                </button>
-            </div>
+            <PageHeader
+                title="Rencana Produksi"
+                description="Kelola daftar produksi barang internal dan kebutuhan bahan baku."
+                actions={
+                    <button type="button" onClick={handleOpenModal} className="btn-primary">
+                        <Plus size={16} />
+                        <span>Buat Produksi Baru</span>
+                    </button>
+                }
+            />
 
-            {/* Date Filter & Search Card */}
-            <div className="glass" style={{
-                padding: '1.5rem',
-                borderRadius: '16px',
-                border: '1px solid var(--border-color)',
-                marginBottom: '1.5rem',
-                backgroundColor: 'var(--bg-panel)',
-                boxShadow: 'var(--shadow-sm)',
-                position: 'relative',
-                zIndex: 50
-            }}>
-                <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                    <div style={{ flex: '1', minWidth: '180px' }}>
-                        <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontSize: '14px', fontWeight: '500' }}>Tanggal Mulai</label>
-                        <div style={{ position: 'relative', display: 'flex' }}>
-                            <Calendar size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
-                            <DatePicker
-                                selected={startDate ? new Date(startDate) : null}
-                                onChange={(date) => {
-                                    if (date) {
-                                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                        setStartDate(localDate);
-                                    } else {
-                                        setStartDate('');
-                                    }
-                                }}
-                                dateFormat="dd/MM/yyyy"
-                                locale={id}
-                                isClearable
-                                placeholderText="Pilih tanggal mulai..."
-                                className="premium-input"
-                                wrapperClassName="w-full"
-                                popperPlacement="bottom-start"
-                                style={{ paddingLeft: '40px', width: '100%', height: '42px' }}
-                            />
-                        </div>
-                    </div>
-
-                    <div style={{ flex: '1', minWidth: '180px' }}>
-                        <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontSize: '14px', fontWeight: '500' }}>Tanggal Akhir</label>
-                        <div style={{ position: 'relative', display: 'flex' }}>
-                            <Calendar size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
-                            <DatePicker
-                                selected={endDate ? new Date(endDate) : null}
-                                onChange={(date) => {
-                                    if (date) {
-                                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                        setEndDate(localDate);
-                                    } else {
-                                        setEndDate('');
-                                    }
-                                }}
-                                dateFormat="dd/MM/yyyy"
-                                locale={id}
-                                isClearable
-                                placeholderText="Pilih tanggal akhir..."
-                                className="premium-input"
-                                wrapperClassName="w-full"
-                                popperPlacement="bottom-start"
-                                style={{ paddingLeft: '40px', width: '100%', height: '42px' }}
-                            />
-                        </div>
-                    </div>
-
-                    <div style={{ flex: '1.5', minWidth: '240px' }}>
-                        <label style={{ display: 'block', marginBottom: '8px', color: 'var(--text-main)', fontSize: '14px', fontWeight: '500' }}>Cari Produksi</label>
-                        <div style={{ position: 'relative', display: 'flex' }}>
-                            <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+            <div className="dt-card">
+                <div className="dt-toolbar">
+                    <div className="dt-toolbar-left" style={{ flex: '1 1 300px' }}>
+                        <div className="dt-search">
+                            <span className="dt-search-icon"><Search size={14} /></span>
                             <input
                                 type="text"
                                 placeholder="Cari produk target, ID, status..."
                                 value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                className="premium-input"
-                                style={{ width: '100%', paddingLeft: '40px', height: '42px' }}
+                                onChange={(e) => {
+                                    setSearchQuery(e.target.value);
+                                    setCurrentPage(1);
+                                }}
                             />
                         </div>
                     </div>
+
+                    <div className="dt-toolbar-right">
+                        {(searchQuery || startDate || endDate) && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSearchQuery('');
+                                    setStartDate('');
+                                    setEndDate('');
+                                    setShowDateFilter(false);
+                                    setCurrentPage(1);
+                                }}
+                                className="dt-action-btn"
+                                style={{ height: '32px' }}
+                            >
+                                <RotateCcw size={13} />
+                                <span>Reset</span>
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={() => setShowDateFilter(!showDateFilter)}
+                            className={`dt-action-btn ${startDate || endDate ? 'primary' : ''}`}
+                            style={{ height: '32px' }}
+                        >
+                            <Calendar size={13} />
+                            <span>{startDate && endDate ? `${startDate} s/d ${endDate}` : 'Periode'}</span>
+                            {showDateFilter ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                        </button>
+                    </div>
                 </div>
 
-                <DateShortcutButtons 
-                    startDate={startDate} 
-                    endDate={endDate} 
-                    onSelectRange={(start, end) => {
-                        setStartDate(start);
-                        setEndDate(end);
-                    }} 
-                />
-            </div>
+                {showDateFilter && (
+                    <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', backgroundColor: 'var(--bg-subtle)' }}>
+                        <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                            <div style={{ flex: '1', minWidth: '170px', maxWidth: '220px' }}>
+                                <label style={{ display: 'block', marginBottom: '4px', color: 'var(--text-muted)', fontSize: '12px', fontWeight: 600 }}>Tanggal Mulai</label>
+                                <div style={{ position: 'relative', display: 'flex' }}>
+                                    <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                                    <DatePicker
+                                        selected={startDate ? new Date(startDate) : null}
+                                        onChange={(date) => {
+                                            if (date) {
+                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                                                setStartDate(localDate);
+                                            } else {
+                                                setStartDate('');
+                                            }
+                                            setCurrentPage(1);
+                                        }}
+                                        dateFormat="dd/MM/yyyy"
+                                        locale={id}
+                                        isClearable
+                                        placeholderText="Pilih tanggal mulai..."
+                                        className="premium-input"
+                                        wrapperClassName="w-full"
+                                        popperPlacement="bottom-start"
+                                    />
+                                </div>
+                            </div>
 
-            <div className="glass" style={{ padding: '1.5rem', borderRadius: '16px', border: '1px solid var(--border-color)', marginBottom: '2rem' }}>
-                {loading ? (
-                    <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>Memuat data...</div>
-                ) : (
-                    <div className="table-responsive">
-                        <Pagination 
-                            position="top"
-                            currentPage={currentPage} 
-                            totalItems={filteredProductions.length} 
-                            itemsPerPage={itemsPerPage} 
-                            onPageChange={setCurrentPage} 
-                            onItemsPerPageChange={setItemsPerPage}
-                            label="rencana produksi"
-                        />
-                        <table className="modern-table">
-                            <thead>
-                                <tr>
-                                    <th>No / Tanggal</th>
-                                    <th>Produk Target</th>
-                                    <th>Jumlah Target</th>
-                                    <th>Total Biaya</th>
-                                    <th>Status</th>
-                                    <th style={{ width: '120px', textAlign: 'center' }}>Aksi</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {paginatedData.map((prod, index) => {
+                            <div style={{ flex: '1', minWidth: '170px', maxWidth: '220px' }}>
+                                <label style={{ display: 'block', marginBottom: '4px', color: 'var(--text-muted)', fontSize: '12px', fontWeight: 600 }}>Tanggal Akhir</label>
+                                <div style={{ position: 'relative', display: 'flex' }}>
+                                    <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
+                                    <DatePicker
+                                        selected={endDate ? new Date(endDate) : null}
+                                        onChange={(date) => {
+                                            if (date) {
+                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+                                                setEndDate(localDate);
+                                            } else {
+                                                setEndDate('');
+                                            }
+                                            setCurrentPage(1);
+                                        }}
+                                        dateFormat="dd/MM/yyyy"
+                                        locale={id}
+                                        isClearable
+                                        placeholderText="Pilih tanggal akhir..."
+                                        className="premium-input"
+                                        wrapperClassName="w-full"
+                                        popperPlacement="bottom-start"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style={{ marginTop: '10px' }}>
+                            <DateShortcutButtons
+                                startDate={startDate}
+                                endDate={endDate}
+                                onSelectRange={(start, end) => {
+                                    setStartDate(start);
+                                    setEndDate(end);
+                                    setCurrentPage(1);
+                                }}
+                            />
+                        </div>
+                    </div>
+                )}
+
+                <div className="dt-table-wrap">
+                    <table className="dt-table">
+                        <thead>
+                            <tr>
+                                <th style={{ width: '175px' }}>No / Tanggal</th>
+                                <th>Produk Target</th>
+                                <th className="dt-num" style={{ width: '140px' }}>Jumlah Target</th>
+                                <th className="dt-num" style={{ width: '165px' }}>Total Biaya</th>
+                                <th style={{ width: '130px' }}>Status</th>
+                                <th className="text-right" style={{ width: '175px' }}>Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {loading ? (
+                                <TableSkeleton rows={6} cols={6} />
+                            ) : paginatedData.length === 0 ? (
+                                <EmptyState
+                                    icon={Factory}
+                                    title="Tidak ada data produksi"
+                                    description={searchQuery || startDate || endDate ? 'Tidak ada data produksi yang cocok dengan filter / pencarian.' : 'Buat rencana produksi baru untuk mulai memproduksi barang.'}
+                                    colSpan={6}
+                                />
+                            ) : (
+                                paginatedData.map((prod, index) => {
                                     const rowNumber = (currentPage - 1) * itemsPerPage + index + 1;
+                                    const isCompleted = prod.status?.toLowerCase() === 'completed';
+                                    const isDraft = prod.status?.toLowerCase() === 'draft';
                                     return (
                                         <tr key={prod.id}>
                                             <td>
-                                                <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>No. {rowNumber}</div>
-                                                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>{formatDate(prod.created_at)}</div>
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                                    <span className="dt-code" style={{ width: 'fit-content' }}>No. {rowNumber}</span>
+                                                    <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{formatDate(prod.created_at)}</span>
+                                                </div>
                                             </td>
-                                        <td style={{ fontWeight: '500', color: 'var(--text-main)' }}>{prod.product?.name || prod.target_product?.name || '-'}</td>
-                                        <td style={{ fontWeight: '600' }}>{Number(prod.quantity_target).toLocaleString('id-ID')} unit</td>
-                                        <td style={{ fontWeight: '700', color: 'var(--text-main)' }}>{formatCurrency(prod.total_cost)}</td>
-                                        <td>
-                                            <span className={`badge ${prod.status?.toLowerCase() === 'completed' ? 'badge-success' : prod.status?.toLowerCase() === 'draft' ? 'badge-warning' : 'badge-neutral'}`} style={{ textTransform: 'capitalize' }}>
-                                                {prod.status}
-                                            </span>
-                                        </td>
-                                        <td>
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'center', width: '100%' }}>
-                                                {prod.status?.toLowerCase() === 'draft' && (
-                                                    <>
-                                                        <button 
-                                                            onClick={() => handleComplete(prod.id)}
-                                                            title="Selesaikan Produksi"
-                                                            className="badge badge-success"
-                                                            style={{ border: 'none', padding: '6px 12px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontWeight: 'bold', width: '100%', borderRadius: '8px' }}
-                                                        >
-                                                            <CheckCircle size={14} /> Selesai
-                                                        </button>
-                                                        <button 
-                                                            onClick={() => handleDelete(prod.id)}
-                                                            title="Batal / Hapus Produksi"
-                                                            style={{ background: 'rgba(239, 68, 68, 0.08)', color: 'var(--danger)', border: '1px solid rgba(239, 68, 68, 0.2)', padding: '4px 10px', borderRadius: '8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px', fontWeight: '600', fontSize: '11.5px', width: '100%', transition: 'all 0.2s' }}
-                                                            className="hover-scale"
-                                                        >
-                                                            <X size={13} /> Batal Plan
-                                                        </button>
-                                                    </>
-                                                )}
-                                            </div>
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                                {paginatedData.length === 0 && (
-                                    <tr>
-                                        <td colSpan="6" style={{ padding: '3rem 0', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                            {searchQuery ? 'Tidak ada data produksi yang cocok dengan pencarian.' : 'Tidak ada data produksi.'}
-                                        </td>
-                                    </tr>
-                                )}
-                            </tbody>
+                                            <td>
+                                                <div className="dt-cell-title">{prod.product?.name || prod.target_product?.name || '-'}</div>
+                                            </td>
+                                            <td className="dt-num">
+                                                {Number(prod.quantity_target).toLocaleString('id-ID')} unit
+                                            </td>
+                                            <td className="dt-num">
+                                                {formatCurrency(prod.total_cost)}
+                                            </td>
+                                            <td>
+                                                <StatusBadge
+                                                    variant={isCompleted ? 'success' : isDraft ? 'warning' : 'neutral'}
+                                                    icon={isCompleted ? CheckCircle : Clock}
+                                                    style={{ textTransform: 'capitalize' }}
+                                                >
+                                                    {prod.status}
+                                                </StatusBadge>
+                                            </td>
+                                            <td style={{ textAlign: 'right' }}>
+                                                <div className="dt-actions">
+                                                    {isDraft ? (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleComplete(prod.id)}
+                                                                title="Selesaikan Produksi"
+                                                                className="dt-action-btn primary"
+                                                            >
+                                                                <CheckCircle size={13} />
+                                                                <span>Selesai</span>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDelete(prod.id)}
+                                                                title="Batal / Hapus Produksi"
+                                                                className="dt-action-btn danger"
+                                                            >
+                                                                <X size={13} />
+                                                                <span>Batal</span>
+                                                            </button>
+                                                        </>
+                                                    ) : (
+                                                        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>-</span>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })
+                            )}
+                        </tbody>
                     </table>
-                    <Pagination 
-                        position="bottom"
-                        currentPage={currentPage} 
-                        totalItems={filteredProductions.length} 
-                        itemsPerPage={itemsPerPage} 
-                        onPageChange={setCurrentPage} 
-                    />
                 </div>
-                )}
+
+                <Pagination
+                    currentPage={currentPage}
+                    totalItems={filteredProductions.length}
+                    itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage}
+                    onItemsPerPageChange={setItemsPerPage}
+                    label="rencana produksi"
+                />
             </div>
 
             {/* Modal */}
             {showModal && (
-                <div className="modal-overlay" onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
-                    <div className="modal-content glass animate-slide-up custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '820px', maxHeight: '90vh', overflowY: 'auto', padding: '2rem', borderRadius: '24px', position: 'relative' }}>
+                <div className="modal-overlay" onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto', zIndex: 1000, padding: '1rem' }}>
+                    <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '820px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
                         
                         {/* Header */}
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '1.25rem', marginBottom: '1.5rem', borderBottom: '1px solid var(--border-color)' }}>
