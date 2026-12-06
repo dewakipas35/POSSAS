@@ -7,7 +7,7 @@ export default function ConfirmModal({
   message = 'Apakah Anda yakin ingin melanjutkan tindakan ini?',
   confirmText = 'Ya, Lanjutkan',
   cancelText = 'Batal',
-  confirmVariant = 'danger', // 'danger' | 'success' | 'primary' | 'warning'
+  confirmVariant = 'danger',
   onConfirm,
   onCancel,
   loading = false,
@@ -18,32 +18,36 @@ export default function ConfirmModal({
     switch (confirmVariant) {
       case 'danger':
         return {
-          icon: <AlertTriangle size={28} color="#ef4444" />,
-          iconBg: 'rgba(239, 68, 68, 0.12)',
-          buttonBg: 'var(--danger, #ef4444)',
-          buttonHover: '#dc2626',
+          icon: <AlertTriangle size={22} style={{ color: 'var(--danger)' }} />,
+          iconBg: 'var(--danger-bg)',
+          iconBorder: 'var(--danger-border)',
+          buttonBg: 'var(--danger)',
+          buttonColor: '#ffffff',
         };
       case 'success':
         return {
-          icon: <CheckCircle2 size={28} color="#10b981" />,
-          iconBg: 'rgba(16, 185, 129, 0.12)',
-          buttonBg: 'var(--success, #10b981)',
-          buttonHover: '#059669',
+          icon: <CheckCircle2 size={22} style={{ color: 'var(--success)' }} />,
+          iconBg: 'var(--success-soft)',
+          iconBorder: 'var(--success-border)',
+          buttonBg: 'var(--success)',
+          buttonColor: '#ffffff',
         };
       case 'warning':
         return {
-          icon: <AlertTriangle size={28} color="#f59e0b" />,
-          iconBg: 'rgba(245, 158, 11, 0.12)',
-          buttonBg: '#f59e0b',
-          buttonHover: '#d97706',
+          icon: <AlertTriangle size={22} style={{ color: 'var(--warning)' }} />,
+          iconBg: 'var(--warning-soft)',
+          iconBorder: 'var(--warning-border)',
+          buttonBg: 'var(--warning)',
+          buttonColor: '#ffffff',
         };
       case 'primary':
       default:
         return {
-          icon: <HelpCircle size={28} color="#3b82f6" />,
-          iconBg: 'rgba(59, 130, 246, 0.12)',
-          buttonBg: 'var(--accent, #3b82f6)',
-          buttonHover: '#2563eb',
+          icon: <HelpCircle size={22} style={{ color: 'var(--accent)' }} />,
+          iconBg: 'var(--accent-soft)',
+          iconBorder: 'var(--accent-border)',
+          buttonBg: 'var(--accent)',
+          buttonColor: 'var(--accent-foreground)',
         };
     }
   };
@@ -55,137 +59,120 @@ export default function ConfirmModal({
       className="modal-overlay"
       style={{
         position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: 'rgba(15, 23, 42, 0.7)',
-        backdropFilter: 'blur(8px)',
+        inset: 0,
+        backgroundColor: 'rgba(9, 9, 11, 0.55)',
         display: 'flex',
         alignItems: 'flex-start',
         justifyContent: 'center',
         zIndex: 99999,
         padding: '1rem',
-        paddingTop: '1.25rem',
+        paddingTop: 'clamp(3rem, 12vh, 6rem)',
         overflowY: 'auto',
       }}
       onClick={() => !loading && onCancel?.()}
     >
-      <style>{`
-        @keyframes modalSlideDown {
-          0% {
-            opacity: 0;
-            transform: translateY(-36px) scale(0.96);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-          }
-        }
-      `}</style>
       <div
-        className="glass custom-scrollbar"
+        className="animate-slide-up"
         style={{
           background: 'var(--bg-panel)',
           color: 'var(--text-main)',
-          borderRadius: '20px',
+          borderRadius: '14px',
           width: '100%',
-          maxWidth: '440px',
-          boxShadow: '0 25px 60px -12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08)',
+          maxWidth: '420px',
+          boxShadow: 'var(--shadow-xl)',
           overflow: 'hidden',
           border: '1px solid var(--border)',
-          padding: '1.75rem 1.5rem',
-          textAlign: 'center',
           position: 'relative',
-          animation: 'modalSlideDown 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards',
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Tombol Close silang */}
-        {!loading && (
-          <button
-            onClick={onCancel}
+        {/* Header */}
+        <div
+          style={{
+            padding: '1.25rem 1.25rem 0.9rem',
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '0.85rem',
+          }}
+        >
+          <div
             style={{
-              position: 'absolute',
-              right: '1rem',
-              top: '1rem',
-              background: 'var(--bg-hover)',
-              border: 'none',
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-              padding: '6px',
-              borderRadius: '50%',
+              width: '42px',
+              height: '42px',
+              borderRadius: '10px',
+              background: currentVariant.iconBg,
+              border: `1px solid ${currentVariant.iconBorder}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              transition: 'all 0.2s',
+              flexShrink: 0,
             }}
-            aria-label="Tutup"
           >
-            <X size={18} />
-          </button>
-        )}
+            {currentVariant.icon}
+          </div>
 
-        {/* Icon Avatar */}
+          <div style={{ flex: 1, minWidth: 0, paddingRight: '1.5rem' }}>
+            <h3
+              style={{
+                margin: '0 0 0.35rem 0',
+                fontSize: '1.05rem',
+                fontWeight: 700,
+                color: 'var(--text-main)',
+                lineHeight: 1.3,
+              }}
+            >
+              {title}
+            </h3>
+            <div
+              style={{
+                fontSize: '0.86rem',
+                color: 'var(--text-muted)',
+                lineHeight: 1.5,
+              }}
+            >
+              {message}
+            </div>
+          </div>
+
+          {!loading && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="btn-ghost"
+              style={{
+                position: 'absolute',
+                right: '0.75rem',
+                top: '0.75rem',
+                width: '30px',
+                height: '30px',
+                minHeight: '30px',
+                padding: 0,
+                borderRadius: '7px',
+              }}
+              aria-label="Tutup"
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
+
+        {/* Footer */}
         <div
           style={{
-            width: '52px',
-            height: '52px',
-            borderRadius: '50%',
-            background: currentVariant.iconBg,
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            margin: '0 auto 1rem auto',
+            justifyContent: 'flex-end',
+            gap: '0.6rem',
+            padding: '0.9rem 1.25rem',
+            borderTop: '1px solid var(--border)',
+            background: 'var(--bg-subtle)',
           }}
         >
-          {currentVariant.icon}
-        </div>
-
-        {/* Title */}
-        <h3
-          style={{
-            margin: '0 0 0.5rem 0',
-            fontSize: '1.2rem',
-            fontWeight: '800',
-            color: 'var(--text-main)',
-            lineHeight: 1.3,
-          }}
-        >
-          {title}
-        </h3>
-
-        {/* Description / Message */}
-        <div
-          style={{
-            fontSize: '0.9rem',
-            color: 'var(--text-secondary)',
-            lineHeight: 1.5,
-            marginBottom: '1.5rem',
-          }}
-        >
-          {message}
-        </div>
-
-        {/* Tombol aksi (Berdampingan Horizontal sesuai standar modal POS) */}
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
           <button
             type="button"
             onClick={onCancel}
             disabled={loading}
             className="btn-outline"
-            style={{
-              flex: 1,
-              padding: '0.8rem 1rem',
-              borderRadius: '12px',
-              border: '1px solid var(--border)',
-              background: 'var(--bg-hover)',
-              color: 'var(--text-main)',
-              fontSize: '0.9rem',
-              fontWeight: '600',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              transition: 'all 0.2s ease',
-            }}
+            style={{ minWidth: '88px' }}
           >
             {cancelText}
           </button>
@@ -195,27 +182,25 @@ export default function ConfirmModal({
             onClick={onConfirm}
             disabled={loading}
             style={{
-              flex: 1,
-              padding: '0.8rem 1rem',
-              borderRadius: '12px',
+              minHeight: '36px',
+              padding: '0 1rem',
+              borderRadius: '8px',
               border: 'none',
               background: currentVariant.buttonBg,
-              color: 'white',
-              fontSize: '0.9rem',
-              fontWeight: '700',
+              color: currentVariant.buttonColor,
+              fontSize: '0.85rem',
+              fontWeight: 600,
               cursor: loading ? 'not-allowed' : 'pointer',
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '0.5rem',
-              transition: 'all 0.2s ease',
-              boxShadow: '0 4px 14px rgba(0, 0, 0, 0.2)',
-              opacity: loading ? 0.7 : 1,
+              gap: '0.45rem',
+              opacity: loading ? 0.65 : 1,
             }}
           >
             {loading ? (
               <>
-                <Loader2 size={18} className="animate-spin" />
+                <Loader2 size={15} className="animate-spin" />
                 <span>Memproses...</span>
               </>
             ) : (

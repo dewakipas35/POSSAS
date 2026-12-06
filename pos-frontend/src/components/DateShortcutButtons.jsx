@@ -81,16 +81,16 @@ const DateShortcutButtons = ({ startDate, endDate, onSelectRange, showAll = true
           onClick={() => onSelectRange(s.start, s.end)}
           className="hover-scale"
           style={{
-            padding: "6px 14px",
-            borderRadius: "20px",
-            fontSize: "13px",
+            padding: "5px 12px",
+            borderRadius: "8px",
+            fontSize: "0.8rem",
             fontWeight: s.isActive ? "600" : "500",
-            backgroundColor: s.isActive ? "var(--accent)" : "var(--bg-hover)",
-            color: s.isActive ? "#ffffff" : "var(--text-main)",
+            backgroundColor: s.isActive ? "var(--accent)" : "var(--bg-panel)",
+            color: s.isActive ? "var(--accent-foreground)" : "var(--text-secondary)",
             border: s.isActive ? "1px solid var(--accent)" : "1px solid var(--border)",
             cursor: "pointer",
-            transition: "all 0.2s ease",
-            boxShadow: s.isActive ? "0 2px 8px rgba(79, 70, 229, 0.25)" : "none"
+            transition: "all 150ms ease",
+            boxShadow: "var(--shadow-sm)"
           }}
         >
           {s.label}

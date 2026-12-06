@@ -1,7 +1,7 @@
 import toast from 'react-hot-toast';
 import React, { useState, useEffect } from 'react';
 import CustomSelect from '../../components/CustomSelect';
-import { X, Receipt } from 'lucide-react';
+import { X, Receipt, Loader2 } from 'lucide-react';
 import api from '../../api';
 
 const ExpenseModal = ({ isOpen, onClose }) => {
@@ -15,8 +15,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
 
   useEffect(() => {
     if (isOpen) {
-      fetchCategories();
-      fetchAccounts();
+      fetchInitialData();
       setCategoryId('');
       setAccountId('');
       setAmount('');
@@ -24,23 +23,15 @@ const ExpenseModal = ({ isOpen, onClose }) => {
     }
   }, [isOpen]);
 
-  const fetchCategories = async (silent = false) => {
-    if (!silent) setLoading(true);
+  const fetchInitialData = async () => {
     try {
-      const res = await api.get('/expense-categories');
-      setCategories(res.data.data || res.data || []);
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const fetchAccounts = async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const res = await api.get('/accounts');
-      setAccounts(res.data.data || res.data || []);
-      // Set default to first account if available
-      const accList = res.data.data || res.data || [];
+      const [catRes, accRes] = await Promise.all([
+        api.get('/expense-categories'),
+        api.get('/accounts'),
+      ]);
+      setCategories(catRes.data.data || catRes.data || []);
+      const accList = accRes.data.data || accRes.data || [];
+      setAccounts(accList);
       if (accList.length > 0) setAccountId(accList[0].id);
     } catch (err) {
       console.error(err);
@@ -51,23 +42,43 @@ const ExpenseModal = ({ isOpen, onClose }) => {
     e.preventDefault();
     if (loading) return;
     const expenseAmount = parseFloat(amount);
-    
+
     if (isNaN(expenseAmount) || expenseAmount <= 0) {
       return toast.error('Nominal biaya harus lebih besar dari 0');
     }
     if (!accountId) {
       return toast.error('Pilih akun pembayaran');
     }
-    
-    toast((t) => (
-      <div style={{ textAlign: 'center' }}>
-        <p style={{ fontWeight: 'bold', marginBottom: '1rem', fontSize: '1rem' }}>Yakin ingin mencatat biaya pengeluaran ini?</p>
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-          <button className="btn-outline" onClick={() => toast.dismiss('confirm-expense')} style={{ padding: '0.5rem 1rem', borderRadius: '8px', flex: 1 }}>Batal</button>
-          <button onClick={() => { toast.dismiss('confirm-expense'); executeSubmit(); }} style={{ background: 'var(--accent)', color: 'white', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer', flex: 1, fontWeight: 'bold' }}>Simpan</button>
+
+    toast(
+      () => (
+        <div style={{ textAlign: 'center' }}>
+          <p style={{ fontWeight: 700, marginBottom: '0.85rem', fontSize: '0.92rem' }}>
+            Yakin ingin mencatat biaya pengeluaran ini?
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
+            <button
+              className="btn-outline"
+              onClick={() => toast.dismiss('confirm-expense')}
+              style={{ flex: 1 }}
+            >
+              Batal
+            </button>
+            <button
+              className="btn-primary"
+              onClick={() => {
+                toast.dismiss('confirm-expense');
+                executeSubmit();
+              }}
+              style={{ flex: 1 }}
+            >
+              Simpan
+            </button>
+          </div>
         </div>
-      </div>
-    ), { duration: Infinity, id: 'confirm-expense' });
+      ),
+      { duration: Infinity, id: 'confirm-expense' }
+    );
   };
 
   const executeSubmit = async () => {
@@ -78,7 +89,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
         expense_category_id: categoryId,
         account_id: accountId,
         amount: parseFloat(amount),
-        description
+        description,
       });
       toast.success('Biaya berhasil dicatat!');
       onClose();
@@ -92,85 +103,195 @@ const ExpenseModal = ({ isOpen, onClose }) => {
   if (!isOpen) return null;
 
   return (
-    <div className="modal-overlay" onClick={() => { if (!loading) onClose(); }} style={{
-      position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-      background: 'rgba(15, 23, 42, 0.65)', 
-      backdropFilter: 'blur(12px)',
-      display: 'flex', alignItems: 'flex-start', justifyContent: 'center', zIndex: 1000,
-      padding: '1rem', paddingTop: 'clamp(2rem, 6vh, 4rem)', overflowY: 'auto'
-    }}>
-      <div className="modal-content animate-slide-up glass" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '450px', padding: '2.5rem', borderRadius: '24px', border: '1px solid rgba(255,255,255,0.1)', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-color)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white' }}>
-              <Receipt size={22} />
+    <div
+      className="modal-overlay"
+      onClick={() => {
+        if (!loading) onClose();
+      }}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(9, 9, 11, 0.55)',
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+        zIndex: 9999,
+        padding: '1rem',
+        paddingTop: 'clamp(2.5rem, 8vh, 4.5rem)',
+        overflowY: 'auto',
+      }}
+    >
+      <div
+        className="animate-slide-up"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: '450px',
+          borderRadius: '14px',
+          background: 'var(--bg-panel)',
+          border: '1px solid var(--border)',
+          boxShadow: 'var(--shadow-xl)',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Header */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '1.1rem 1.35rem',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+            <div
+              style={{
+                width: '36px',
+                height: '36px',
+                borderRadius: '9px',
+                background: 'var(--accent-soft)',
+                border: '1px solid var(--accent-border)',
+                color: 'var(--accent)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Receipt size={18} />
             </div>
-            <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: '800', color: 'var(--text-main)' }}>Catat Biaya</h2>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                Catat Biaya Operasional
+              </h2>
+              <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Pengeluaran kas toko selama shift kasir berjalan
+              </p>
+            </div>
           </div>
-          <button 
+          <button
             type="button"
             disabled={loading}
-            onClick={() => { if (!loading) onClose(); }} 
-            style={{ background: 'var(--bg-hover)', border: 'none', cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.5 : 1, color: 'var(--text-muted)', width: '36px', height: '36px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            onClick={() => {
+              if (!loading) onClose();
+            }}
+            className="btn-ghost"
+            style={{ width: '32px', height: '32px', minHeight: '32px', padding: 0 }}
           >
-            <X size={20} />
+            <X size={17} />
           </button>
         </div>
 
+        {/* Form Body */}
         <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600, color: 'var(--text-main)', fontSize: '0.95rem' }}>Akun Pembayaran</label>
-            <CustomSelect
-              value={accountId}
-              onChange={e => setAccountId(e.target.value)}
-              options={accounts.filter(a => a.type === 'Aset' && !['1102', '1103'].includes(String(a.code))).map(a => ({
-                value: a.id,
-                label: `${String(a.code) === '1101' ? '💵' : '🏦'} ${a.name}`,
-                sublabel: `${a.code} • Saldo: Rp ${Number(a.balance || 0).toLocaleString('id-ID')}`
-              }))}
-              placeholder="-- Pilih Akun (Kas / Bank) --"
-              required
-            />
-          </div>
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600, color: 'var(--text-main)', fontSize: '0.95rem' }}>Kategori Biaya</label>
-            <CustomSelect
-              value={categoryId}
-              onChange={e => setCategoryId(e.target.value)}
-              options={categories.map(c => ({ value: c.id, label: c.name }))}
-              placeholder="-- Pilih Kategori --"
-              searchable={true}
-              required
-            />
-          </div>
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600, color: 'var(--text-main)', fontSize: '0.95rem' }}>Nominal (Rp)</label>
-            <div style={{ position: 'relative' }}>
-              <span style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontWeight: 'bold' }}>Rp</span>
-              <input className="premium-input" type="text" value={amount ? Number(amount).toLocaleString('id-ID') : ''} onChange={e => setAmount(e.target.value.replace(/\D/g, ''))} required style={{ paddingLeft: '3rem', width: '100%', fontSize: '1.1rem', fontWeight: 'bold' }} placeholder="0" />
+          <div style={{ padding: '1.25rem 1.35rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div>
+              <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-main)', fontSize: '0.84rem' }}>
+                Akun Pembayaran
+              </label>
+              <CustomSelect
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                options={accounts
+                  .filter((a) => a.type === 'Aset' && !['1102', '1103'].includes(String(a.code)))
+                  .map((a) => ({
+                    value: a.id,
+                    label: `${String(a.code) === '1101' ? '💵' : '🏦'} ${a.name}`,
+                    sublabel: `${a.code} • Saldo: Rp ${Number(a.balance || 0).toLocaleString('id-ID')}`,
+                  }))}
+                placeholder="-- Pilih Akun (Kas / Bank) --"
+                required
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-main)', fontSize: '0.84rem' }}>
+                Kategori Biaya
+              </label>
+              <CustomSelect
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                options={categories.map((c) => ({ value: c.id, label: c.name }))}
+                placeholder="-- Pilih Kategori --"
+                required
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-main)', fontSize: '0.84rem' }}>
+                Nominal (Rp)
+              </label>
+              <div style={{ position: 'relative' }}>
+                <span
+                  style={{
+                    position: 'absolute',
+                    left: '12px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--text-muted)',
+                    fontWeight: 700,
+                  }}
+                >
+                  Rp
+                </span>
+                <input
+                  className="premium-input tabular-nums"
+                  type="text"
+                  value={amount ? Number(amount).toLocaleString('id-ID') : ''}
+                  onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
+                  required
+                  style={{ paddingLeft: '38px', fontSize: '1rem', fontWeight: 700 }}
+                  placeholder="0"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-main)', fontSize: '0.84rem' }}>
+                Keterangan / Catatan
+              </label>
+              <textarea
+                className="premium-input"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows="3"
+                required
+                placeholder="Contoh: Beli es batu, plastik kemasan..."
+                style={{ resize: 'none' }}
+              />
             </div>
           </div>
-          <div style={{ marginBottom: '2rem' }}>
-            <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600, color: 'var(--text-main)', fontSize: '0.95rem' }}>Keterangan / Catatan</label>
-            <textarea className="premium-input" value={description} onChange={e => setDescription(e.target.value)} rows="3" required placeholder="Contoh: Beli es batu..." style={{ width: '100%', fontSize: '0.95rem', resize: 'none' }} />
-          </div>
-          <div style={{ display: 'flex', gap: '1rem' }}>
-            <button 
-              type="button" 
-              className="btn-outline" 
-              onClick={() => { if (!loading) onClose(); }} 
-              disabled={loading} 
-              style={{ flex: 1, padding: '1.1rem', borderRadius: '12px', fontWeight: 'bold', cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.6 : 1 }}
+
+          {/* Footer */}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: '0.6rem',
+              padding: '0.9rem 1.35rem',
+              borderTop: '1px solid var(--border)',
+              background: 'var(--bg-subtle)',
+            }}
+          >
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => {
+                if (!loading) onClose();
+              }}
+              disabled={loading}
             >
               Batal
             </button>
-            <button 
-              type="submit" 
-              className="checkout-btn" 
-              disabled={loading} 
-              style={{ flex: 1, padding: '1.1rem', borderRadius: '12px', background: 'linear-gradient(135deg, var(--accent) 0%, #2563eb 100%)', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '1rem', cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.7 : 1, boxShadow: '0 8px 20px rgba(59, 130, 246, 0.3)' }}
-            >
-              {loading ? 'Menyimpan...' : 'Simpan Biaya'}
+            <button type="submit" className="btn-primary" disabled={loading}>
+              {loading ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" />
+                  <span>Menyimpan...</span>
+                </>
+              ) : (
+                'Simpan Biaya'
+              )}
             </button>
           </div>
         </form>

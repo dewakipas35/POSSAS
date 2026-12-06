@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import ConfirmModal from '../ConfirmModal';
 import ChatbotWidget from '../ChatbotWidget';
-import { NavLink, useNavigate, useLocation } from 'react-router-dom';
-import { 
-  LayoutDashboard, 
-  Tags, 
-  Package, 
-  Users, 
-  Settings, 
-  LogOut, 
-  Menu,
+import AccentPicker from '../AccentPicker';
+import CommandMenu from '../CommandMenu';
+import { useNavigate, useLocation } from 'react-router-dom';
+import {
+  LayoutDashboard,
+  Tags,
+  Package,
+  Users,
+  Settings,
+  LogOut,
   X,
   Store,
   ChevronRight,
@@ -32,18 +33,26 @@ import {
   Percent,
   CreditCard,
   Terminal,
-  Crown,
   Building2,
-  Banknote
+  Banknote,
+  Search,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Monitor,
+  Copy,
 } from 'lucide-react';
 import { useAuth } from '../../AuthContext';
 import { useTheme } from '../../ThemeContext';
 import { useSettings } from '../../SettingsContext';
-import api from '../../api';
 import toast from 'react-hot-toast';
 
 const SuperadminLayout = ({ children }) => {
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isCollapsed, setIsCollapsed] = useState(() => {
+    return localStorage.getItem('sa_sidebar_collapsed') === 'true';
+  });
+  const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [isCommandOpen, setIsCommandOpen] = useState(false);
+
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { settings } = useSettings();
@@ -52,6 +61,27 @@ const SuperadminLayout = ({ children }) => {
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem('sa_sidebar_collapsed', String(isCollapsed));
+  }, [isCollapsed]);
+
+  // Close mobile drawer on route change
+  useEffect(() => {
+    setIsMobileOpen(false);
+  }, [location.pathname]);
+
+  // Global Ctrl+K / Cmd+K shortcut for CommandMenu
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   const confirmLogout = () => {
     setShowLogoutModal(true);
@@ -71,49 +101,106 @@ const SuperadminLayout = ({ children }) => {
     }
   };
 
-  const isDeveloper = user?.roles?.some(r => (typeof r === 'string' ? r : r.name) === 'Developer') || user?.role === 'Developer';
+  const isDeveloper =
+    user?.roles?.some((r) => (typeof r === 'string' ? r : r.name) === 'Developer') ||
+    user?.role === 'Developer';
 
-  const developerNavItems = [
-    { name: 'Developer Portal', icon: <Terminal size={20} />, path: '/superadmin/developer-portal' },
-    { name: 'Kelola Toko & Pengguna', icon: <Building2 size={20} />, path: '/superadmin/stores' },
-  ];
+  const menuGroups = useMemo(() => {
+    if (isDeveloper) {
+      return [
+        {
+          label: 'Platform Master',
+          items: [
+            { name: 'Developer Portal', icon: <Terminal size={17} />, path: '/superadmin/developer-portal', keywords: 'midtrans fee payout' },
+            { name: 'Kelola Toko & Pengguna', icon: <Building2 size={17} />, path: '/superadmin/stores', keywords: 'tenant store user' },
+          ],
+        },
+      ];
+    }
 
-  const navItems = [
-    { name: 'Dashboard', icon: <LayoutDashboard size={20} />, path: '/superadmin/dashboard' },
-    { name: 'Kategori', icon: <Tags size={20} />, path: '/superadmin/categories' },
-    { name: 'Produk', icon: <Package size={20} />, path: '/superadmin/products' },
-    { name: 'Bahan Baku', icon: <Box size={20} />, path: '/superadmin/materials' },
-    { name: 'Supplier', icon: <Truck size={20} />, path: '/superadmin/suppliers' },
-    { name: 'Pembelian (PO)', icon: <ShoppingCart size={20} />, path: '/superadmin/purchase' },
-    { name: 'Produksi', icon: <Factory size={20} />, path: '/superadmin/production' },
-    { name: 'Voucher Promo', icon: <Ticket size={20} />, path: '/superadmin/vouchers' },
-    { name: 'Pengguna', icon: <Users size={20} />, path: '/superadmin/users' },
-    { name: 'Sesi Kasir', icon: <Store size={20} />, path: '/superadmin/cashier-sessions' },
-    { name: 'Metode Pembayaran', icon: <CreditCard size={20} />, path: '/superadmin/payment-methods' },
-    { name: 'Pengaturan Toko', icon: <Settings size={20} />, path: '/superadmin/settings' },
-  ];
+    return [
+      {
+        label: 'Utama',
+        items: [
+          { name: 'Dashboard', icon: <LayoutDashboard size={17} />, path: '/superadmin/dashboard', keywords: 'ringkasan omzet kpi' },
+          { name: 'Terminal Kasir', icon: <Monitor size={17} />, path: '/cashier', keywords: 'pos jualan checkout' },
+        ],
+      },
+      {
+        label: 'Inventori & Katalog',
+        items: [
+          { name: 'Produk', icon: <Package size={17} />, path: '/superadmin/products', keywords: 'barang katalog stok harga' },
+          { name: 'Kategori', icon: <Tags size={17} />, path: '/superadmin/categories', keywords: 'grup produk' },
+          { name: 'Bahan Baku', icon: <Box size={17} />, path: '/superadmin/materials', keywords: 'material ingredient' },
+          { name: 'Pembelian (PO)', icon: <ShoppingCart size={17} />, path: '/superadmin/purchase', keywords: 'kulakan restok' },
+          { name: 'Produksi', icon: <Factory size={17} />, path: '/superadmin/production', keywords: 'racik manufaktur' },
+          { name: 'Supplier', icon: <Truck size={17} />, path: '/superadmin/suppliers', keywords: 'pemasok vendor' },
+        ],
+      },
+      {
+        label: 'Penjualan & Operasional',
+        items: [
+          { name: 'Laporan Penjualan', icon: <Receipt size={17} />, path: '/superadmin/reports/sales', keywords: 'transaksi histori struk' },
+          { name: 'Sesi Kasir', icon: <Store size={17} />, path: '/superadmin/cashier-sessions', keywords: 'shift buka tutup laci' },
+          { name: 'Metode Pembayaran', icon: <CreditCard size={17} />, path: '/superadmin/payment-methods', keywords: 'tunai qris transfer' },
+          { name: 'Voucher Promo', icon: <Ticket size={17} />, path: '/superadmin/vouchers', keywords: 'diskon kupon' },
+        ],
+      },
+      {
+        label: 'Keuangan & Akuntansi',
+        items: [
+          { name: 'Daftar Kas & Akun', icon: <Wallet size={17} />, path: '/superadmin/accounts', keywords: 'coa bank saldo' },
+          { name: 'Pengeluaran', icon: <Receipt size={17} />, path: '/superadmin/expenses', keywords: 'biaya operasional' },
+          { name: 'Kategori Pengeluaran', icon: <Tags size={17} />, path: '/superadmin/expense-categories', keywords: 'pos biaya' },
+          { name: 'Suntik & Tarik Dana', icon: <Briefcase size={17} />, path: '/superadmin/capital-deposits', keywords: 'modal prive' },
+          { name: 'Setor Pajak (PPN)', icon: <Landmark size={17} />, path: '/superadmin/tax-payments', keywords: 'pajak tax' },
+          { name: 'Pencairan Saldo QRIS', icon: <Banknote size={17} />, path: '/superadmin/payouts', keywords: 'withdraw settlement' },
+          { name: 'Buku Besar', icon: <BookOpen size={17} />, path: '/superadmin/general-ledger', keywords: 'jurnal akuntansi' },
+        ],
+      },
+      {
+        label: 'Laporan',
+        items: [
+          { name: 'Laba Rugi', icon: <TrendingUp size={17} />, path: '/superadmin/reports/profit-loss', keywords: 'profit loss income' },
+          { name: 'Neraca', icon: <Scale size={17} />, path: '/superadmin/reports/balance-sheet', keywords: 'balance sheet aset ekuitas' },
+          { name: 'Arus Kas', icon: <Coins size={17} />, path: '/superadmin/reports/cash-flow', keywords: 'cash flow' },
+          { name: 'Stok Barang', icon: <PackageCheck size={17} />, path: '/superadmin/reports/stock', keywords: 'persediaan mutasi' },
+          { name: 'Tarik Keuntungan', icon: <Percent size={17} />, path: '/superadmin/reports/profit-allocation', keywords: 'alokasi profit dividen' },
+        ],
+      },
+      {
+        label: 'Sistem',
+        items: [
+          { name: 'Pengguna', icon: <Users size={17} />, path: '/superadmin/users', keywords: 'kasir staff akun' },
+          { name: 'Pengaturan Toko', icon: <Settings size={17} />, path: '/superadmin/settings', keywords: 'profil logo struk' },
+        ],
+      },
+    ];
+  }, [isDeveloper]);
 
-  const financeItems = [
-    { name: 'Daftar Kas & Akun', icon: <Wallet size={20} />, path: '/superadmin/accounts' },
-    { name: 'Setor Pajak (PPN)', icon: <Landmark size={20} />, path: '/superadmin/tax-payments' },
-    { name: 'Pencairan Saldo QRIS', icon: <Banknote size={20} />, path: '/superadmin/payouts' },
-    { name: 'Kategori Pengeluaran', icon: <Tags size={20} />, path: '/superadmin/expense-categories' },
-    { name: 'Pengeluaran', icon: <Receipt size={20} />, path: '/superadmin/expenses' },
-    { name: 'Suntik & Tarik Dana', icon: <Briefcase size={20} />, path: '/superadmin/capital-deposits' },
-    { name: 'Buku Besar', icon: <BookOpen size={20} />, path: '/superadmin/general-ledger' },
-  ];
+  // Determine current breadcrumb (group + active item)
+  const activeBreadcrumb = useMemo(() => {
+    for (const grp of menuGroups) {
+      for (const item of grp.items) {
+        if (
+          item.path === location.pathname ||
+          (item.path !== '/cashier' && location.pathname.startsWith(item.path))
+        ) {
+          return { group: grp.label, name: item.name };
+        }
+      }
+    }
+    return { group: isDeveloper ? 'Platform' : 'Backoffice', name: 'Superadmin Panel' };
+  }, [menuGroups, location.pathname, isDeveloper]);
 
-  const reportItems = [
-    { name: 'Laba Rugi', icon: <TrendingUp size={20} />, path: '/superadmin/reports/profit-loss' },
-    { name: 'Neraca', icon: <Scale size={20} />, path: '/superadmin/reports/balance-sheet' },
-    { name: 'Arus Kas', icon: <Coins size={20} />, path: '/superadmin/reports/cash-flow' },
-    { name: 'Laporan Penjualan', icon: <Receipt size={20} />, path: '/superadmin/reports/sales' },
-    { name: 'Stok Barang', icon: <PackageCheck size={20} />, path: '/superadmin/reports/stock' },
-    { name: 'Tarik Keuntungan', icon: <Percent size={20} />, path: '/superadmin/reports/profit-allocation' },
-  ];
+  const brandName = isDeveloper
+    ? 'Dev Platform'
+    : user?.store?.name || settings.store_name || 'POS System';
+
+  const userInitial = (user?.name || 'U').charAt(0).toUpperCase();
 
   return (
-    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--bg-main)', color: 'var(--text-main)', transition: 'all 0.3s' }}>
+    <div className="sa-shell">
       <ConfirmModal
         isOpen={showLogoutModal}
         title="Konfirmasi Keluar"
@@ -125,315 +212,416 @@ const SuperadminLayout = ({ children }) => {
         onConfirm={handleLogout}
         onCancel={() => !isLoggingOut && setShowLogoutModal(false)}
       />
+
+      <CommandMenu
+        isOpen={isCommandOpen}
+        onClose={() => setIsCommandOpen(false)}
+        groups={menuGroups}
+        onNavigate={(path) => navigate(path)}
+      />
+
+      {/* Mobile Backdrop */}
+      {isMobileOpen && (
+        <div
+          className="sa-mobile-backdrop"
+          onClick={() => setIsMobileOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
-      <aside style={{ 
-        width: isSidebarOpen ? '260px' : '80px', 
-        background: 'var(--bg-panel)', 
-        borderRight: '1px solid var(--border-color)', 
-        transition: 'width 0.3s ease',
-        display: 'flex',
-        flexDirection: 'column',
-        boxShadow: 'var(--shadow-lg)'
-      }}>
-        <div style={{ 
-          padding: isSidebarOpen ? '1.25rem' : '1.25rem 0', 
-          display: 'flex', 
-          alignItems: 'center', 
-          justifyContent: isSidebarOpen ? 'space-between' : 'center', 
-          borderBottom: '1px solid var(--border-color)',
-          minHeight: '73px',
-          boxSizing: 'border-box'
-        }}>
-          {isSidebarOpen ? (
-            <>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', overflow: 'hidden' }}>
-                {isDeveloper ? (
-                  <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', flexShrink: 0 }}>
-                    <Terminal size={18} />
-                  </div>
-                ) : settings.store_logo ? (
-                  <img 
-                    src={settings.store_logo} 
-                    alt="Logo" 
-                    style={{ width: '32px', height: '32px', objectFit: 'contain', borderRadius: '8px', flexShrink: 0 }} 
-                  />
-                ) : (
-                  <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'linear-gradient(135deg, var(--accent) 0%, #a855f7 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', flexShrink: 0 }}>
-                    <Store size={18} />
-                  </div>
-                )}
-                <h1 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '800', background: isDeveloper ? 'linear-gradient(90deg, #f59e0b 0%, #d97706 100%)' : 'linear-gradient(90deg, var(--accent) 0%, #a855f7 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {isDeveloper ? 'Dev Platform' : (user?.store?.name || settings.store_name || 'POS System')}
-                </h1>
-              </div>
-              <button 
-                onClick={() => setIsSidebarOpen(false)} 
-                style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', flexShrink: 0 }}
-                title="Tutup Menu"
+      <aside
+        className={`sa-sidebar ${isCollapsed ? 'collapsed' : ''} ${isMobileOpen ? 'mobile-open' : ''}`}
+      >
+        {/* Brand Header */}
+        <div className="sa-sidebar-header">
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              minWidth: 0,
+              overflow: 'hidden',
+            }}
+          >
+            {isDeveloper ? (
+              <div
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '8px',
+                  background: '#d97706',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#ffffff',
+                  flexShrink: 0,
+                }}
               >
-                <X size={22} />
-              </button>
-            </>
-          ) : (
-            <button 
-              onClick={() => setIsSidebarOpen(true)} 
-              style={{ background: 'transparent', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', padding: '0', color: 'var(--text-muted)' }}
-              title="Buka Menu"
-            >
-              {isDeveloper ? (
-                <div style={{ width: '36px', height: '36px', borderRadius: '8px', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white' }}>
-                  <Terminal size={20} />
+                <Terminal size={17} />
+              </div>
+            ) : settings.store_logo ? (
+              <img
+                src={settings.store_logo}
+                alt="Logo"
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  objectFit: 'contain',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-subtle)',
+                  flexShrink: 0,
+                }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '8px',
+                  background: 'var(--accent)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--accent-foreground)',
+                  flexShrink: 0,
+                }}
+              >
+                <Store size={17} />
+              </div>
+            )}
+
+            {!isCollapsed && (
+              <div style={{ minWidth: 0, overflow: 'hidden' }}>
+                <div
+                  style={{
+                    fontSize: '0.92rem',
+                    fontWeight: 700,
+                    color: 'var(--text-main)',
+                    letterSpacing: '-0.015em',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    lineHeight: 1.25,
+                  }}
+                >
+                  {brandName}
                 </div>
-              ) : settings.store_logo ? (
-                <img 
-                  src={settings.store_logo} 
-                  alt="Logo" 
-                  style={{ width: '36px', height: '36px', objectFit: 'contain', borderRadius: '8px' }} 
-                />
-              ) : (
-                <Menu size={24} />
-              )}
+                <div
+                  style={{
+                    fontSize: '0.7rem',
+                    color: 'var(--text-muted)',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {isDeveloper ? 'Master Console' : 'Backoffice POS'}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Mobile Close Button */}
+          {isMobileOpen && (
+            <button
+              type="button"
+              onClick={() => setIsMobileOpen(false)}
+              className="btn-ghost"
+              style={{ width: '30px', height: '30px', minHeight: '30px', padding: 0 }}
+              aria-label="Tutup Menu"
+            >
+              <X size={17} />
             </button>
           )}
         </div>
 
-        <nav style={{ flex: 1, padding: '1.5rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', overflowY: 'auto' }}>
-          {isDeveloper ? (
-            /* --- TAMPILAN KHUSUS DEVELOPER (PLATFORM OWNER) --- */
-            <>
-              <div style={{ marginBottom: '0.5rem', paddingLeft: isSidebarOpen ? '1rem' : '0', textAlign: isSidebarOpen ? 'left' : 'center' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: '800', color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  {isSidebarOpen ? '👑 Platform Master' : '👑'}
-                </span>
+        {/* Navigation Groups */}
+        <nav className="sa-nav" aria-label="Menu Navigasi Utama">
+          {menuGroups.map((group, gIdx) => (
+            <div key={group.label}>
+              {isCollapsed ? (
+                gIdx > 0 && <div className="sa-nav-divider" />
+              ) : (
+                <div className="sa-nav-group-label">{group.label}</div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                {group.items.map((item) => {
+                  const isActive = isDeveloper
+                    ? location.pathname === item.path
+                    : item.path === '/cashier'
+                    ? location.pathname === '/cashier'
+                    : location.pathname.startsWith(item.path);
+
+                  return (
+                    <button
+                      key={item.path}
+                      type="button"
+                      onClick={() => navigate(item.path)}
+                      className={`sa-nav-item ${
+                        isActive ? (isDeveloper ? 'dev-active' : 'active') : ''
+                      }`}
+                      title={isCollapsed ? item.name : undefined}
+                    >
+                      <span
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          color: isActive
+                            ? isDeveloper
+                              ? 'currentColor'
+                              : 'var(--accent)'
+                            : 'var(--text-muted)',
+                        }}
+                      >
+                        {item.icon}
+                      </span>
+                      {!isCollapsed && (
+                        <span
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.name}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-
-              {developerNavItems.map((item) => {
-                const isActive = location.pathname === item.path;
-                return (
-                  <button
-                    key={item.path}
-                    onClick={() => navigate(item.path)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '1rem',
-                      padding: '1rem',
-                      borderRadius: '12px',
-                      background: isActive ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : 'transparent',
-                      color: isActive ? 'white' : 'var(--text-secondary)',
-                      border: 'none',
-                      cursor: 'pointer',
-                      justifyContent: isSidebarOpen ? 'flex-start' : 'center',
-                      transition: 'all 0.2s',
-                      fontWeight: isActive ? '700' : '500'
-                    }}
-                    className={!isActive ? 'hover-bg' : ''}
-                    title={!isSidebarOpen ? item.name : ''}
-                  >
-                    {item.icon}
-                    {isSidebarOpen && <span>{item.name}</span>}
-                  </button>
-                );
-              })}
-            </>
-          ) : (
-            /* --- TAMPILAN OPERASIONAL SUPERADMIN (PEMILIK TOKO) --- */
-            <>
-              {navItems.map((item) => {
-                const isActive = location.pathname.startsWith(item.path);
-                return (
-                  <button
-                    key={item.path}
-                    onClick={() => navigate(item.path)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '1rem',
-                      padding: '1rem',
-                      borderRadius: '12px',
-                      background: isActive ? 'var(--accent)' : 'transparent',
-                      color: isActive ? 'white' : 'var(--text-secondary)',
-                      border: 'none',
-                      cursor: 'pointer',
-                      justifyContent: isSidebarOpen ? 'flex-start' : 'center',
-                      transition: 'all 0.2s',
-                      fontWeight: isActive ? '600' : '500'
-                    }}
-                    className={!isActive ? 'hover-bg' : ''}
-                    title={!isSidebarOpen ? item.name : ''}
-                  >
-                    {item.icon}
-                    {isSidebarOpen && <span>{item.name}</span>}
-                  </button>
-                );
-              })}
-
-              <div style={{ marginTop: '1rem', marginBottom: '0.5rem', paddingLeft: isSidebarOpen ? '1rem' : '0', textAlign: isSidebarOpen ? 'left' : 'center' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  {isSidebarOpen ? 'Keuangan' : '---'}
-                </span>
-              </div>
-
-              {financeItems.map((item) => {
-                const isActive = location.pathname.startsWith(item.path);
-                return (
-                  <button
-                    key={item.path}
-                    onClick={() => navigate(item.path)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '1rem',
-                      padding: '1rem',
-                      borderRadius: '12px',
-                      background: isActive ? 'var(--accent)' : 'transparent',
-                      color: isActive ? 'white' : 'var(--text-secondary)',
-                      border: 'none',
-                      cursor: 'pointer',
-                      justifyContent: isSidebarOpen ? 'flex-start' : 'center',
-                      transition: 'all 0.2s',
-                      fontWeight: isActive ? '600' : '500'
-                    }}
-                    className={!isActive ? 'hover-bg' : ''}
-                    title={!isSidebarOpen ? item.name : ''}
-                  >
-                    {item.icon}
-                    {isSidebarOpen && <span>{item.name}</span>}
-                  </button>
-                );
-              })}
-
-              <div style={{ marginTop: '1rem', marginBottom: '0.5rem', paddingLeft: isSidebarOpen ? '1rem' : '0', textAlign: isSidebarOpen ? 'left' : 'center' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  {isSidebarOpen ? 'Laporan' : '---'}
-                </span>
-              </div>
-
-              {reportItems.map((item) => {
-                const isActive = location.pathname.startsWith(item.path);
-                return (
-                  <button
-                    key={item.path}
-                    onClick={() => navigate(item.path)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '1rem',
-                      padding: '1rem',
-                      borderRadius: '12px',
-                      background: isActive ? 'var(--accent)' : 'transparent',
-                      color: isActive ? 'white' : 'var(--text-secondary)',
-                      border: 'none',
-                      cursor: 'pointer',
-                      justifyContent: isSidebarOpen ? 'flex-start' : 'center',
-                      transition: 'all 0.2s',
-                      fontWeight: isActive ? '600' : '500'
-                    }}
-                    className={!isActive ? 'hover-bg' : ''}
-                    title={!isSidebarOpen ? item.name : ''}
-                  >
-                    {item.icon}
-                    {isSidebarOpen && <span>{item.name}</span>}
-                  </button>
-                );
-              })}
-            </>
-          )}
+            </div>
+          ))}
         </nav>
 
-        <div style={{ padding: '1.5rem', borderTop: '1px solid var(--border-color)' }}>
-          <button
-            onClick={confirmLogout}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '1rem',
-              padding: '1rem',
-              width: '100%',
-              borderRadius: '12px',
-              background: 'rgba(239, 68, 68, 0.1)',
-              color: 'var(--danger)',
-              border: 'none',
-              cursor: 'pointer',
-              justifyContent: isSidebarOpen ? 'flex-start' : 'center',
-              fontWeight: 'bold',
-              transition: 'all 0.2s'
-            }}
-            title={!isSidebarOpen ? 'Logout' : ''}
-          >
-            <LogOut size={20} />
-            {isSidebarOpen && <span>Logout</span>}
-          </button>
+        {/* Sidebar Footer: User Profile + Logout */}
+        <div className="sa-sidebar-footer">
+          {!isCollapsed ? (
+            <>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '9px',
+                  minWidth: 0,
+                  flex: 1,
+                }}
+              >
+                <div
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    background: isDeveloper ? '#d97706' : 'var(--accent)',
+                    color: isDeveloper ? '#ffffff' : 'var(--accent-foreground)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: 700,
+                    fontSize: '0.82rem',
+                    flexShrink: 0,
+                  }}
+                >
+                  {userInitial}
+                </div>
+                <div style={{ minWidth: 0, overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      color: 'var(--text-main)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      lineHeight: 1.25,
+                    }}
+                  >
+                    {user?.name}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '0.72rem',
+                      color: 'var(--text-muted)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {user?.role}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={confirmLogout}
+                title="Keluar (Logout)"
+                aria-label="Keluar"
+                className="table-action-btn delete"
+                style={{ flexShrink: 0 }}
+              >
+                <LogOut size={16} />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={confirmLogout}
+              title={`Keluar (${user?.name || 'User'})`}
+              aria-label="Keluar"
+              className="table-action-btn delete"
+              style={{ margin: '0 auto' }}
+            >
+              <LogOut size={16} />
+            </button>
+          )}
         </div>
       </aside>
 
-      {/* Main Content */}
-      <main style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        {/* Topbar */}
-        <header style={{ 
-          height: '70px', 
-          background: 'var(--bg-panel)', 
-          borderBottom: '1px solid var(--border-color)', 
-          display: 'flex', 
-          alignItems: 'center', 
-          justifyContent: 'space-between',
-          padding: '0 2rem',
-          backdropFilter: 'blur(10px)',
-          position: 'sticky',
-          top: 0,
-          zIndex: 10
-        }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '1.1rem', color: 'var(--text-main)', fontWeight: '600' }}>
-              {[...navItems, ...financeItems, ...reportItems].find(i => location.pathname.startsWith(i.path))?.name || 'Superadmin Panel'}
-            </h2>
+      {/* Main Column */}
+      <div className="sa-main">
+        {/* Sticky Top Header Bar (56px) */}
+        <header className="sa-topbar">
+          {/* Left: Collapse Toggle + Breadcrumb */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+            {/* Desktop Collapse Button */}
+            <button
+              type="button"
+              onClick={() => {
+                if (window.innerWidth <= 960) {
+                  setIsMobileOpen((prev) => !prev);
+                } else {
+                  setIsCollapsed((prev) => !prev);
+                }
+              }}
+              className="btn-icon"
+              title={isCollapsed ? 'Perluas Sidebar' : 'Ciutkan Sidebar'}
+              aria-label="Toggle Sidebar"
+            >
+              {isMobileOpen ? (
+                <X size={16} />
+              ) : isCollapsed ? (
+                <PanelLeftOpen size={16} />
+              ) : (
+                <PanelLeftClose size={16} />
+              )}
+            </button>
+
+            <div
+              style={{
+                width: '1px',
+                height: '18px',
+                background: 'var(--border)',
+                flexShrink: 0,
+              }}
+            />
+
+            {/* Breadcrumb */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                minWidth: 0,
+                overflow: 'hidden',
+              }}
+            >
+              <span
+                className="sa-store-badge-label"
+                style={{
+                  fontSize: '0.82rem',
+                  color: 'var(--text-muted)',
+                  fontWeight: 500,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {activeBreadcrumb.group}
+              </span>
+              <ChevronRight
+                size={14}
+                className="sa-store-badge-label"
+                style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+              />
+              <h2
+                style={{
+                  margin: 0,
+                  fontSize: '0.9rem',
+                  fontWeight: 600,
+                  color: 'var(--text-main)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {activeBreadcrumb.name}
+              </h2>
+            </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
+
+          {/* Right: Command Search + Store Code + Accent + Theme */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => setIsCommandOpen(true)}
+              className="sa-cmd-trigger"
+              title="Pencarian Menu Cepat (Ctrl+K)"
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                <Search size={14} />
+                <span className="sa-cmd-label">Cari menu...</span>
+              </span>
+              <kbd className="ui-kbd sa-cmd-kbd">Ctrl K</kbd>
+            </button>
+
             {user?.store?.code && (
-              <div 
+              <button
+                type="button"
                 onClick={() => {
                   navigator.clipboard.writeText(user.store.code);
                   toast.success(`Kode Toko "${user.store.code}" berhasil disalin!`);
                 }}
+                className="btn-outline"
                 style={{
-                  background: 'var(--bg-main)',
-                  border: '1px solid var(--border-color)',
-                  padding: '6px 14px',
-                  borderRadius: '20px',
-                  fontSize: '0.82rem',
-                  fontWeight: '700',
-                  color: 'var(--accent)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
+                  height: '36px',
+                  padding: '0 10px',
+                  fontSize: '0.78rem',
                   gap: '6px',
-                  boxShadow: 'var(--shadow-sm)'
                 }}
-                title="Klik untuk salin kode toko kasir"
+                title="Klik untuk menyalin Kode Toko Kasir"
               >
-                <span>🏪 Kode Toko: <strong>{user.store.code}</strong></span>
-              </div>
+                <Store size={14} style={{ color: 'var(--accent)' }} />
+                <span className="sa-store-badge-label" style={{ color: 'var(--text-muted)', fontWeight: 500 }}>
+                  Kode:
+                </span>
+                <strong style={{ color: 'var(--text-main)', letterSpacing: '0.03em' }}>
+                  {user.store.code}
+                </strong>
+                <Copy size={12} style={{ color: 'var(--text-muted)' }} />
+              </button>
             )}
-            <button onClick={toggleTheme} style={{ background: 'var(--bg-main)', border: '1px solid var(--border-color)', width: '40px', height: '40px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-main)' }}>
-              {theme === 'light' ? <Moon size={20} /> : <Sun size={20} />}
+
+            <AccentPicker />
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="btn-icon"
+              title={theme === 'light' ? 'Mode Gelap' : 'Mode Terang'}
+              aria-label="Ganti Mode Tema"
+            >
+              {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: 'linear-gradient(135deg, var(--accent) 0%, #a855f7 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 'bold' }}>
-                {user?.name?.charAt(0).toUpperCase()}
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                <span style={{ fontSize: '0.9rem', fontWeight: 'bold', color: 'var(--text-main)' }}>{user?.name}</span>
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{user?.role}</span>
-              </div>
-            </div>
           </div>
         </header>
 
-        {/* Page Content */}
-        <div className="custom-scrollbar" style={{ flex: 1, padding: '2rem', overflowY: 'auto' }}>
-          {children}
-        </div>
-      </main>
+        {/* Main Page Content */}
+        <main className="sa-content custom-scrollbar">{children}</main>
+      </div>
+
       <ChatbotWidget />
     </div>
   );

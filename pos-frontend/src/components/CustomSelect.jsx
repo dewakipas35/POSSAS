@@ -16,7 +16,6 @@ const CustomSelect = ({
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
 
-  // Normalize options to [{ value, label, sublabel }]
   const normalizedOptions = options.map((opt) => {
     if (typeof opt === 'object' && opt !== null) {
       return {
@@ -32,7 +31,6 @@ const CustomSelect = ({
     (opt) => String(opt.value) === String(value)
   );
 
-  // Close when clicking outside
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (containerRef.current && !containerRef.current.contains(e.target)) {
@@ -46,10 +44,7 @@ const CustomSelect = ({
   const handleSelect = (val) => {
     if (disabled) return;
     if (onChange) {
-      const event = {
-        target: { name, value: val }
-      };
-      onChange(event);
+      onChange({ target: { name, value: val } });
     }
     setIsOpen(false);
   };
@@ -64,7 +59,6 @@ const CustomSelect = ({
       }}
       className={`custom-select-container ${className}`}
     >
-      {/* Hidden input for HTML5 form validation */}
       {required && (
         <input
           tabIndex={-1}
@@ -82,7 +76,6 @@ const CustomSelect = ({
         />
       )}
 
-      {/* Trigger Button */}
       <button
         type="button"
         id={id}
@@ -90,21 +83,20 @@ const CustomSelect = ({
         onClick={() => !disabled && setIsOpen(!isOpen)}
         style={{
           width: '100%',
+          minHeight: '38px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0.72rem 1rem',
-          borderRadius: '12px',
-          border: isOpen ? '1.5px solid var(--accent, #6366f1)' : '1.5px solid var(--border)',
-          background: disabled ? 'var(--bg-hover)' : 'var(--bg-input)',
+          padding: '0.45rem 0.8rem',
+          borderRadius: '8px',
+          border: isOpen ? '1px solid var(--accent)' : '1px solid var(--border)',
+          background: disabled ? 'var(--bg-subtle)' : 'var(--bg-input)',
           color: selectedOption ? 'var(--text-main)' : 'var(--text-muted)',
-          fontSize: '0.92rem',
+          fontSize: '0.875rem',
           fontWeight: 500,
           cursor: disabled ? 'not-allowed' : 'pointer',
-          transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-          boxShadow: isOpen
-            ? '0 0 0 3.5px rgba(99, 102, 241, 0.18)'
-            : '0 1px 2px rgba(0, 0, 0, 0.03)',
+          transition: 'border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease',
+          boxShadow: isOpen ? '0 0 0 3px var(--ring)' : 'var(--shadow-sm)',
           textAlign: 'left',
           gap: '8px'
         }}
@@ -112,9 +104,9 @@ const CustomSelect = ({
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
           {selectedOption ? (
             <span>
-              <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{selectedOption.label}</span>
+              <span style={{ color: 'var(--text-main)', fontWeight: 500 }}>{selectedOption.label}</span>
               {selectedOption.sublabel && (
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '6px' }}>
+                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem', marginLeft: '6px' }}>
                   {selectedOption.sublabel}
                 </span>
               )}
@@ -125,43 +117,40 @@ const CustomSelect = ({
         </span>
 
         <ChevronDown
-          size={18}
+          size={16}
           style={{
-            color: isOpen ? 'var(--accent, #6366f1)' : 'var(--text-muted)',
-            transition: 'transform 0.2s ease',
+            color: isOpen ? 'var(--accent)' : 'var(--text-muted)',
+            transition: 'transform 150ms ease',
             transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
             flexShrink: 0
           }}
         />
       </button>
 
-      {/* Floating Dropdown Menu (Clean list without search bar) */}
       {isOpen && (
         <div
           className="custom-select-menu animate-slide-up"
           style={{
             position: 'absolute',
-            top: 'calc(100% + 6px)',
+            top: 'calc(100% + 4px)',
             left: 0,
             right: 0,
             zIndex: 99999,
             background: 'var(--bg-panel)',
-            border: '1.5px solid var(--border)',
-            borderRadius: '14px',
-            boxShadow: '0 12px 30px -4px rgba(0, 0, 0, 0.15), 0 4px 12px rgba(0, 0, 0, 0.08)',
-            padding: '6px',
+            border: '1px solid var(--border)',
+            borderRadius: '10px',
+            boxShadow: 'var(--shadow-lg)',
+            padding: '4px',
             maxHeight: '260px',
             display: 'flex',
             flexDirection: 'column',
-            overflow: 'hidden',
-            backdropFilter: 'blur(12px)'
+            overflow: 'hidden'
           }}
         >
-          {/* Options List */}
           <div
             style={{
               overflowY: 'auto',
-              maxHeight: '240px',
+              maxHeight: '248px',
               display: 'flex',
               flexDirection: 'column',
               gap: '2px'
@@ -173,7 +162,7 @@ const CustomSelect = ({
                   padding: '12px',
                   textAlign: 'center',
                   color: 'var(--text-muted)',
-                  fontSize: '0.85rem'
+                  fontSize: '0.84rem'
                 }}
               >
                 Tidak ada pilihan
@@ -189,39 +178,33 @@ const CustomSelect = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      padding: '10px 14px',
-                      borderRadius: '10px',
+                      padding: '8px 10px',
+                      borderRadius: '7px',
                       cursor: 'pointer',
-                      fontSize: '0.9rem',
-                      fontWeight: isSelected ? 700 : 500,
-                      background: isSelected
-                        ? 'rgba(99, 102, 241, 0.12)'
-                        : 'transparent',
-                      color: isSelected ? 'var(--accent, #6366f1)' : 'var(--text-main)',
-                      transition: 'all 0.15s ease'
+                      fontSize: '0.86rem',
+                      fontWeight: isSelected ? 600 : 500,
+                      background: isSelected ? 'var(--accent-soft)' : 'transparent',
+                      color: isSelected ? 'var(--accent)' : 'var(--text-main)',
+                      transition: 'background-color 120ms ease'
                     }}
                     onMouseEnter={(e) => {
-                      if (!isSelected) {
-                        e.currentTarget.style.background = 'var(--bg-hover)';
-                      }
+                      if (!isSelected) e.currentTarget.style.background = 'var(--bg-hover)';
                     }}
                     onMouseLeave={(e) => {
-                      if (!isSelected) {
-                        e.currentTarget.style.background = 'transparent';
-                      }
+                      if (!isSelected) e.currentTarget.style.background = 'transparent';
                     }}
                   >
-                    <div style={{ display: 'flex', flexDirection: 'column' }}>
-                      <span>{opt.label}</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{opt.label}</span>
                       {opt.sublabel && (
-                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '1px' }}>
                           {opt.sublabel}
                         </span>
                       )}
                     </div>
 
                     {isSelected && (
-                      <Check size={16} style={{ color: 'var(--accent, #6366f1)', marginLeft: '8px', flexShrink: 0 }} />
+                      <Check size={15} style={{ color: 'var(--accent)', marginLeft: '8px', flexShrink: 0 }} />
                     )}
                   </div>
                 );

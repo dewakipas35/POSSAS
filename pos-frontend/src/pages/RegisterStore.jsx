@@ -6,6 +6,7 @@ import {
   MapPin, HelpCircle, Eye, EyeOff, Sun, Moon
 } from 'lucide-react';
 import { useTheme } from '../ThemeContext';
+import AccentPicker from '../components/AccentPicker';
 import CustomSelect from '../components/CustomSelect';
 import toast from 'react-hot-toast';
 import api from '../api';
@@ -222,103 +223,38 @@ const RegisterStore = () => {
   };
 
   const inputStyle = {
-    paddingLeft: '2.6rem',
+    paddingLeft: '2.45rem',
     width: '100%',
-    borderRadius: '12px',
-    height: '46px',
-    fontSize: '0.92rem',
-    background: isDark ? 'rgba(15, 23, 42, 0.75)' : '#ffffff',
-    border: isDark ? '1px solid #334155' : '1px solid #e2e8f0',
-    boxShadow: isDark ? 'none' : '0 1px 3px rgba(0, 0, 0, 0.04)',
-    color: 'var(--text-main)',
-    outline: 'none',
-    transition: 'all 0.2s ease'
+    borderRadius: '8px',
+    height: '42px',
+    fontSize: '0.875rem',
   };
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      background: 'var(--bg-app, #f8fafc)',
-      color: 'var(--text-main, #0f172a)',
-      padding: '2.5rem 1.25rem',
-      position: 'relative',
-      overflow: 'hidden'
-    }}>
-      <style>{`
-        .premium-input:focus {
-          border-color: var(--accent, #3b82f6) !important;
-          box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12) !important;
-        }
-      `}</style>
-
-      {/* Background Decorative Ambient Orbs */}
-      <div style={{
-        position: 'absolute',
-        top: '4%',
-        left: '8%',
-        width: '450px',
-        height: '450px',
-        borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(59, 130, 246, 0.05) 0%, rgba(59, 130, 246, 0) 70%)',
-        filter: 'blur(60px)',
-        pointerEvents: 'none'
-      }} />
-      <div style={{
-        position: 'absolute',
-        bottom: '4%',
-        right: '8%',
-        width: '450px',
-        height: '450px',
-        borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(148, 163, 184, 0.06) 0%, rgba(148, 163, 184, 0) 70%)',
-        filter: 'blur(60px)',
-        pointerEvents: 'none'
-      }} />
-
-      <div className="animate-slide-up" style={{
-        padding: '2.5rem 2.25rem',
-        maxWidth: '560px',
-        width: '100%',
-        borderRadius: '1.75rem',
-        background: isDark 
-          ? 'linear-gradient(155deg, #1e293b 0%, #151e2e 50%, #0f172a 100%)' 
-          : 'linear-gradient(155deg, #ffffff 0%, #f8fafc 60%, #f1f5f9 100%)',
-        boxShadow: isDark 
-          ? '0 25px 60px -15px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08)' 
-          : '0 20px 50px -12px rgba(15, 23, 42, 0.08), 0 0 0 1px #e2e8f0',
-        border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #e2e8f0',
-        position: 'relative',
-        overflow: 'hidden',
-        zIndex: 1
-      }}>
-        {/* Card Ambient Glow Orbs */}
-        <div style={{
-          position: 'absolute',
-          top: '-70px',
-          right: '-70px',
-          width: '260px',
-          height: '260px',
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(59, 130, 246, 0.08) 0%, rgba(59, 130, 246, 0) 70%)',
-          filter: 'blur(35px)',
-          pointerEvents: 'none'
-        }} />
-        <div style={{
-          position: 'absolute',
-          bottom: '-70px',
-          left: '-70px',
-          width: '240px',
-          height: '240px',
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(148, 163, 184, 0.1) 0%, rgba(148, 163, 184, 0) 70%)',
-          filter: 'blur(35px)',
-          pointerEvents: 'none'
-        }} />
-
-        <div style={{ position: 'relative', zIndex: 2 }}>
+    <div
+      className="auth-dot-bg"
+      style={{
+        minHeight: '100vh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: 'var(--text-main)',
+        padding: '2rem 1rem',
+      }}
+    >
+      <div
+        className="animate-slide-up"
+        style={{
+          padding: '2rem',
+          maxWidth: '540px',
+          width: '100%',
+          borderRadius: '14px',
+          background: 'var(--bg-panel)',
+          boxShadow: 'var(--shadow-lg)',
+          border: '1px solid var(--border)',
+        }}
+      >
+        <div>
           {/* Top Row: Back to Login link & Theme Toggle */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
             <Link to="/login" style={{
@@ -340,48 +276,37 @@ const RegisterStore = () => {
               <span>Masuk Toko</span>
             </Link>
 
-            <button
-              type="button"
-              onClick={toggleTheme}
-              title={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '36px',
-                height: '36px',
-                borderRadius: '10px',
-                border: isDark ? '1px solid rgba(255, 255, 255, 0.15)' : '1px solid #e2e8f0',
-                background: isDark ? 'rgba(255, 255, 255, 0.08)' : '#ffffff',
-                color: isDark ? '#fbbf24' : '#64748b',
-                cursor: 'pointer',
-                boxShadow: isDark ? 'none' : '0 1px 3px rgba(0, 0, 0, 0.04)',
-                transition: 'all 0.2s ease'
-              }}
-            >
-              {isDark ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <AccentPicker />
+              <button
+                type="button"
+                onClick={toggleTheme}
+                title={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+                className="btn-icon"
+              >
+                {isDark ? <Sun size={16} /> : <Moon size={16} />}
+              </button>
+            </div>
           </div>
 
           {/* Header Brand */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '1.35rem', gap: '8px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '1.25rem', gap: '6px' }}>
             <div style={{
-              width: '54px',
-              height: '54px',
-              borderRadius: '16px',
-              background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+              width: '46px',
+              height: '46px',
+              borderRadius: '12px',
+              background: 'var(--accent)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: 'white',
-              boxShadow: '0 8px 20px rgba(59, 130, 246, 0.25)'
+              color: 'var(--accent-foreground)',
             }}>
-              <Store size={28} />
+              <Store size={24} />
             </div>
-            <h2 style={{ margin: 0, textAlign: 'center', fontSize: '1.55rem', color: 'var(--text-main)', fontWeight: '800', letterSpacing: '-0.02em' }}>
+            <h2 style={{ margin: 0, textAlign: 'center', fontSize: '1.4rem', color: 'var(--text-main)', fontWeight: 700, letterSpacing: '-0.02em' }}>
               Daftar Toko Baru
             </h2>
-            <span style={{ fontSize: '0.86rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+            <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)', textAlign: 'center' }}>
               Buka toko Anda dalam hitungan menit & mulai berjualan
             </span>
           </div>
@@ -392,13 +317,11 @@ const RegisterStore = () => {
             alignItems: 'center',
             justifyContent: 'center',
             gap: '8px',
-            marginBottom: '1.75rem',
+            marginBottom: '1.5rem',
             padding: '10px 14px',
-            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.65)' : 'rgba(255, 255, 255, 0.9)',
-            borderRadius: '14px',
-            border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #e2e8f0',
-            backdropFilter: 'blur(10px)',
-            boxShadow: isDark ? 'none' : '0 1px 3px rgba(0, 0, 0, 0.03)'
+            backgroundColor: 'var(--bg-subtle)',
+            borderRadius: '10px',
+            border: '1px solid var(--border)',
           }}>
             {/* Step 1 Pill */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

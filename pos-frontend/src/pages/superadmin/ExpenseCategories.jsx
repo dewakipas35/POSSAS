@@ -1,11 +1,46 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
-import { Search, Plus, Edit2, Trash2, X, Tag, CheckCircle } from 'lucide-react';
-import * as LucideIcons from 'lucide-react';
+import {
+    Search,
+    Plus,
+    Edit2,
+    Trash2,
+    X,
+    Tag,
+    CheckCircle,
+    CircleDollarSign,
+    Zap,
+    Droplet,
+    Wifi,
+    Car,
+    Coffee,
+    Wrench,
+    Home,
+    Package,
+    Briefcase,
+    ShoppingCart,
+    CreditCard
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+
+const EXPENSE_ICON_MAP = {
+    CircleDollarSign,
+    Zap,
+    Droplet,
+    Wifi,
+    Car,
+    Coffee,
+    Wrench,
+    Home,
+    Package,
+    Briefcase,
+    ShoppingCart,
+    CreditCard,
+    Tag
+};
 
 const ExpenseCategories = () => {
     const [categories, setCategories] = useState([]);
@@ -135,10 +170,10 @@ const ExpenseCategories = () => {
 
 
     const renderIcon = (iconName, color) => {
-        const IconComponent = LucideIcons[iconName] || LucideIcons.Tag;
+        const IconComponent = EXPENSE_ICON_MAP[iconName] || Tag;
         return (
-            <div className="w-10 h-10 rounded-lg flex items-center justify-center" style={{ backgroundColor: `${color}20`, color: color }}>
-                <IconComponent size={20} />
+            <div style={{ width: '36px', height: '36px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: `${color}20`, color: color }}>
+                <IconComponent size={18} />
             </div>
         );
     };

@@ -220,33 +220,34 @@ const MidtransPayModal = ({
   const formattedTime = `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
 
   return (
-    <div style={{
-      position: 'fixed',
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor: 'rgba(0, 0, 0, 0.75)',
-      display: 'flex',
-      alignItems: 'flex-start',
-      justifyContent: 'center',
-      paddingTop: 'clamp(2rem, 5vh, 4rem)',
-      overflowY: 'auto',
-      zIndex: 9999,
-      backdropFilter: 'blur(4px)',
-      padding: '1rem'
-    }}>
-      <div style={{
-        background: 'var(--bg-card, #ffffff)',
-        color: 'var(--text-main, #1e293b)',
-        borderRadius: '20px',
-        width: '100%',
-        maxWidth: '440px',
-        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-        overflow: 'hidden',
-        border: '1px solid var(--border, #e2e8f0)',
-        animation: 'scaleUp 0.2s ease-out'
-      }}>
+    <div
+      className="modal-overlay"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        backgroundColor: 'rgba(9, 9, 11, 0.6)',
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+        paddingTop: 'clamp(2rem, 6vh, 4rem)',
+        overflowY: 'auto',
+        zIndex: 9999,
+        padding: '1rem'
+      }}
+    >
+      <div
+        className="animate-slide-up"
+        style={{
+          background: 'var(--bg-panel)',
+          color: 'var(--text-main)',
+          borderRadius: '14px',
+          width: '100%',
+          maxWidth: '440px',
+          boxShadow: 'var(--shadow-xl)',
+          overflow: 'hidden',
+          border: '1px solid var(--border)'
+        }}
+      >
         {/* Header */}
         <div style={{
           padding: '1.25rem 1.5rem',

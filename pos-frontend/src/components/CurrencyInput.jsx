@@ -12,20 +12,19 @@ const CurrencyInput = ({ value, onChange, placeholder = '0', className = 'premiu
 
   return (
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '100%' }}>
-      <span style={{ position: 'absolute', left: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>Rp</span>
+      <span style={{ position: 'absolute', left: '12px', color: 'var(--text-muted)', fontWeight: 600, fontSize: '0.85rem' }}>Rp</span>
       <input
         type="text"
-        className={className}
+        className={`${className} tabular-nums`}
         value={displayValue}
         onChange={handleChange}
         placeholder={placeholder}
         required={required}
         disabled={disabled}
-        style={{ ...style, paddingLeft: '40px', width: '100%' }}
+        style={{ ...style, paddingLeft: '38px', width: '100%' }}
       />
     </div>
   );
 };
 
 export default CurrencyInput;
-
