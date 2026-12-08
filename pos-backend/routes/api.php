@@ -58,7 +58,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/developer/platform-stats', [DeveloperController::class, 'getPlatformStats']);
         Route::get('/developer/stores', [DeveloperController::class, 'getStores']);
         Route::post('/developer/stores', [DeveloperController::class, 'storeNewStore']);
-        Route::put('/developer/stores/{user}', [DeveloperController::class, 'updateStore']);
+        Route::put('/developer/stores/{store}', [DeveloperController::class, 'updateStore']);
         Route::get('/developer/payouts', [PayoutController::class, 'getDeveloperPayouts']);
         Route::post('/developer/payouts/{id}/process', [PayoutController::class, 'processDeveloperPayout']);
         Route::post('/developer/payouts/{id}/disburse-iris', [PayoutController::class, 'disburseIrisPayout']);

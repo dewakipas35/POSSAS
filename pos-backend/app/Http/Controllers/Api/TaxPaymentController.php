@@ -8,6 +8,7 @@ use App\Models\JournalEntry;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class TaxPaymentController extends Controller
@@ -105,9 +106,15 @@ class TaxPaymentController extends Controller
 
     public function store(Request $request)
     {
+        $storeId = $request->user()?->store_id;
+        $accountExists = Rule::exists('accounts', 'id');
+        if (!empty($storeId)) {
+            $accountExists->where(fn ($q) => $q->where('store_id', $storeId));
+        }
+
         $validated = $request->validate([
             'amount' => 'required|numeric|min:1',
-            'account_id' => 'required|exists:accounts,id',
+            'account_id' => ['required', 'integer', $accountExists],
             'date' => 'nullable|date',
             'reference_no' => 'nullable|string|max:100',
             'notes' => 'nullable|string|max:255',

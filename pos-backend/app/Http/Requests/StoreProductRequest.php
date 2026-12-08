@@ -35,7 +35,7 @@ class StoreProductRequest extends FormRequest
                 Rule::exists('categories', 'id')->where(fn($q) => $q->where('store_id', $storeId)),
             ],
             'cost' => 'required|numeric|min:0',
-            'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg,webp|max:2048',
+            'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',
         ];
     }
 }

@@ -9,13 +9,20 @@ use App\Models\ProductPlanning;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class PaymentController extends Controller
 {
     public function payPurchase(Request $request, ProductPlanning $productPlanning)
     {
+        $storeId = $request->user()?->store_id;
+        $accountExists = Rule::exists('accounts', 'id');
+        if (!empty($storeId)) {
+            $accountExists->where(fn ($q) => $q->where('store_id', $storeId));
+        }
+
         $validated = $request->validate([
-            'account_id' => 'required|exists:accounts,id', // Akun kas/bank untuk membayar
+            'account_id' => ['required', 'integer', $accountExists], // Akun kas/bank untuk membayar
         ]);
 
         return DB::transaction(function () use ($validated, $productPlanning) {

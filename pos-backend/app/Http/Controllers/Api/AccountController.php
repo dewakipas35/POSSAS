@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreAccountRequest; // Menggunakan file request Anda
+use App\Http\Requests\UpdateAccountRequest;
 use App\Http\Resources\AccountResource;   // Menggunakan file resource Anda
 use App\Models\Account;
 use App\Models\JournalEntry;
@@ -115,17 +116,13 @@ class AccountController extends Controller
         return new AccountResource($account);
     }
 
-    public function update(Request $request, Account $account)
+    public function update(UpdateAccountRequest $request, Account $account)
     {
         if ($account->is_system) {
             return response()->json(['message' => 'Akun sistem tidak dapat diubah.'], 403);
         }
 
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'code' => 'required|string|unique:accounts,code,' . $account->id,
-            'type' => 'required|string'
-        ]);
+        $validated = $request->safe()->only(['name', 'code', 'type']);
 
         $account->update($validated);
 

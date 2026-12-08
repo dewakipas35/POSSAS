@@ -31,14 +31,18 @@ class StoreVoucherRequest extends FormRequest
                 'numeric',
                 'min:0',
                 function ($attribute, $value, $fail) {
-                    if (request('type') === 'percent' && $value > 100) {
+                    if ($this->input('type') === 'percent' && (float) $value > 100) {
                         $fail('Diskon persentase tidak boleh lebih dari 100.');
                     }
                 },
             ],
             'max_uses' => 'nullable|integer|min:1',
             'valid_from' => 'nullable|date',
-            'valid_to' => 'nullable|date|after_or_equal:valid_from',
+            'valid_to' => array_values(array_filter([
+                'nullable',
+                'date',
+                $this->filled('valid_from') ? 'after_or_equal:valid_from' : null,
+            ])),
             'is_active' => 'sometimes|boolean',
         ];
     }

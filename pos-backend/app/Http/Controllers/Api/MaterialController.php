@@ -11,7 +11,9 @@ use App\Models\StockMovement;
 use App\Models\Account;
 use App\Models\JournalEntry;
 use App\Support\StoreBroadcaster;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class MaterialController extends Controller
 {
@@ -22,8 +24,16 @@ class MaterialController extends Controller
 
     public function store(Request $request)
     {
+        $storeId = Auth::user()?->store_id;
+
         $validated = $request->validate([
-            'name' => 'required|string|unique:materials,name',
+            'name' => [
+                'required',
+                'string',
+                Rule::unique('materials', 'name')->where(
+                    fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')
+                ),
+            ],
             'unit' => 'required|string',
             'cost' => 'required|numeric|min:0',
         ]);
@@ -50,8 +60,16 @@ class MaterialController extends Controller
 
     public function update(Request $request, Material $material)
     {
+        $storeId = $material->store_id ?? Auth::user()?->store_id;
+
         $validated = $request->validate([
-            'name' => 'required|string|unique:materials,name,' . $material->id,
+            'name' => [
+                'required',
+                'string',
+                Rule::unique('materials', 'name')
+                    ->ignore($material->id)
+                    ->where(fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')),
+            ],
             'unit' => 'required|string',
             'cost' => 'required|numeric|min:0',
         ]);

@@ -15,10 +15,23 @@ class UpdateUserRequest extends FormRequest
 
     public function rules(): array
     {
+        $routeUser = $this->route('user');
+        $targetUserId = is_object($routeUser) ? $routeUser->id : $routeUser;
+        $targetStoreId = is_object($routeUser)
+            ? ($routeUser->store_id ?? Auth::user()?->store_id)
+            : Auth::user()?->store_id;
+
         return [
             'name' => 'required|string|max:255',
-            'username' => 'nullable|string|max:50',
-            'email' => ['nullable', 'string', 'email'],
+            'username' => [
+                'nullable',
+                'string',
+                'max:50',
+                Rule::unique('users', 'username')
+                    ->ignore($targetUserId)
+                    ->where(fn ($q) => !empty($targetStoreId) ? $q->where('store_id', $targetStoreId) : $q->whereNull('store_id')),
+            ],
+            'email' => ['nullable', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($targetUserId)],
             'phone' => 'nullable|string|max:25',
             'otp' => 'nullable|string|size:6',
             'current_password' => 'nullable|string',

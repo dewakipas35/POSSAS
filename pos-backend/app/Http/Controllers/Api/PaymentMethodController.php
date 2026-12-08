@@ -7,6 +7,8 @@ use App\Models\PaymentMethod;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 
 class PaymentMethodController extends Controller
 {
@@ -17,8 +19,16 @@ class PaymentMethodController extends Controller
 
     public function store(Request $request)
     {
+        $storeId = Auth::user()?->store_id;
+
         $validated = $request->validate([
-            'name' => 'required|string|unique:payment_methods,name',
+            'name' => [
+                'required',
+                'string',
+                Rule::unique('payment_methods', 'name')->where(
+                    fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')
+                ),
+            ],
             'type' => 'required|in:cash,non-cash',
             'is_active' => 'required|boolean',
         ]);
@@ -39,9 +49,16 @@ class PaymentMethodController extends Controller
     public function update(Request $request, $id)
     {
         $paymentMethod = PaymentMethod::findOrFail($id);
-        
+        $storeId = $paymentMethod->store_id ?? Auth::user()?->store_id;
+
         $validated = $request->validate([
-            'name' => 'required|string|unique:payment_methods,name,' . $paymentMethod->id,
+            'name' => [
+                'required',
+                'string',
+                Rule::unique('payment_methods', 'name')
+                    ->ignore($paymentMethod->id)
+                    ->where(fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')),
+            ],
             'type' => 'required|in:cash,non-cash',
             'is_active' => 'required|boolean',
         ]);

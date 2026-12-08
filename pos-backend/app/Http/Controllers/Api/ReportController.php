@@ -145,10 +145,16 @@ class ReportController extends Controller
     }
     public function salesReport(Request $request)
     {
+        $storeId = $request->user()?->store_id;
+        $userExists = Rule::exists('users', 'id');
+        if (!empty($storeId)) {
+            $userExists->where(fn ($q) => $q->where('store_id', $storeId));
+        }
+
         $validated = $request->validate([
             'start_date' => 'nullable|date',
             'end_date'   => 'nullable|date|after_or_equal:start_date',
-            'user_id'    => 'nullable|exists:users,id',
+            'user_id'    => ['nullable', 'integer', $userExists],
         ]);
 
         $query = Sale::with('details.product', 'user', 'paymentMethod');
@@ -461,10 +467,16 @@ class ReportController extends Controller
     }
     public function generalLedger(Request $request)
     {
+        $storeId = $request->user()?->store_id;
+        $accountExists = Rule::exists('accounts', 'id');
+        if (!empty($storeId)) {
+            $accountExists->where(fn ($q) => $q->where('store_id', $storeId));
+        }
+
         $validated = $request->validate([
             'start_date' => 'required|date',
             'end_date'   => 'required|date|after_or_equal:start_date',
-            'account_id' => 'nullable|exists:accounts,id', // Filter opsional
+            'account_id' => ['nullable', 'integer', $accountExists], // Filter opsional
         ]);
 
         $query = JournalEntry::whereBetween('date', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])

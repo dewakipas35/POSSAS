@@ -39,7 +39,7 @@ class PurchaseReturnController extends Controller
         $request->validate([
             'notes'           => 'nullable|string|max:1000',
             'items'           => 'required|array|min:1',
-            'items.*.detail_id' => 'required|integer',
+            'items.*.detail_id' => 'required|integer|distinct',
             'items.*.quantity'  => 'required|numeric|min:0.0001',
         ]);
 

@@ -10,6 +10,7 @@ use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class DeveloperController extends Controller
 {
@@ -279,11 +280,18 @@ class DeveloperController extends Controller
      */
     public function updateStore(Request $request, \App\Models\Store $store)
     {
+        $owner = $store->users()->role('Superadmin')->first();
+
         $validated = $request->validate([
             'store_name' => 'nullable|string|max:100',
             'store_address' => 'nullable|string|max:255',
             'owner_name' => 'nullable|string|max:100',
-            'owner_email' => 'nullable|email',
+            'owner_email' => [
+                'nullable',
+                'email',
+                'max:255',
+                Rule::unique('users', 'email')->ignore($owner?->id),
+            ],
             'password' => 'nullable|string|min:6',
             'payout_bank_name' => 'nullable|string|max:50',
             'payout_account_number' => 'nullable|string|max:50',
@@ -298,7 +306,6 @@ class DeveloperController extends Controller
         $store->save();
 
         // Update owner user if provided
-        $owner = $store->users()->role('Superadmin')->first();
         if ($owner) {
             if (!empty($validated['owner_name'])) $owner->name = $validated['owner_name'];
             if (!empty($validated['owner_email'])) $owner->email = $validated['owner_email'];
