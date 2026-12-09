@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Pagination from '../../components/Pagination';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import ModalPortal from '../../components/ui/ModalPortal';
 import {
@@ -52,6 +53,9 @@ const Accounts = () => {
     const [endDate, setEndDate] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
+    const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
 
     // State untuk Modal Histori / Mutasi Saldo Akun
     const [selectedAccountLedger, setSelectedAccountLedger] = useState(null);
@@ -268,25 +272,24 @@ const Accounts = () => {
         }
     };
 
-    const handleDelete = async (id) => {
-        toast((t) => (
-            <div style={{ textAlign: 'center' }}>
-                <p style={{ fontWeight: 'bold', marginBottom: '1rem' }}>Yakin ingin menghapus akun ini?</p>
-                <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-                    <button className="btn-outline" onClick={() => toast.dismiss(t.id)} style={{ padding: '0.5rem 1rem', borderRadius: '8px', flex: 1 }}>Batal</button>
-                    <button onClick={async () => {
-                        toast.dismiss(t.id);
-                        try {
-                            await api.delete(`/accounts/${id}`);
-                            toast.success('Akun berhasil dihapus');
-                            fetchAccounts();
-                        } catch (error) {
-                            toast.error(error.response?.data?.message || 'Gagal menghapus akun');
-                        }
-                    }} style={{ background: 'var(--danger)', color: 'white', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer', flex: 1, fontWeight: 'bold' }}>Ya, Hapus</button>
-                </div>
-            </div>
-        ), { duration: Infinity, id: 'delete-account' });
+    const handleDelete = (account) => {
+        setDeleteTarget(account);
+    };
+
+    const confirmDelete = async () => {
+        if (!deleteTarget || isDeleting) return;
+        setIsDeleting(true);
+        try {
+            await api.delete(`/accounts/${deleteTarget.id}`);
+            toast.success('Akun berhasil dihapus');
+            setDeleteTarget(null);
+            fetchAccounts();
+        } catch (error) {
+            toast.error(error.response?.data?.message || 'Gagal menghapus akun');
+            setDeleteTarget(null);
+        } finally {
+            setIsDeleting(false);
+        }
     };
 
     const accountSubtitles = {
@@ -376,46 +379,7 @@ const Accounts = () => {
     };
 
     const showChartOfAccountsInfo = () => {
-        toast.custom((t) => (
-            <div style={{
-                background: 'var(--bg-panel)',
-                padding: '22px',
-                borderRadius: '14px',
-                boxShadow: 'var(--shadow-xl)',
-                border: '1px solid var(--border)',
-                maxWidth: '460px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '14px',
-                animation: t.visible ? 'fadeIn 0.2s ease-out' : 'fadeIn 0.2s ease-in reverse'
-            }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <div style={{ background: 'var(--accent-soft)', padding: '8px', borderRadius: '10px', color: 'var(--accent)', display: 'flex' }}>
-                        <Info size={20} />
-                    </div>
-                    <h4 style={{ margin: 0, fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-main)' }}>Apa itu Daftar Kas & Akun?</h4>
-                </div>
-                <p style={{ margin: 0, fontSize: '0.86rem', lineHeight: '1.6', color: 'var(--text-muted)' }}>
-                    Daftar Kas & Akun memisahkan seluruh kantong uang dan aset bisnis Anda:
-                    <br /><br />
-                    • <strong style={{ color: 'var(--text-main)' }}>Kas & Bank:</strong> Uang tunai di kasir & saldo rekening bank yang siap dipakai.<br />
-                    • <strong style={{ color: 'var(--text-main)' }}>Stok Barang:</strong> Modal toko yang saat ini berupa persediaan barang dagangan.<br />
-                    • <strong style={{ color: 'var(--text-main)' }}>Hutang & Titipan:</strong> Kewajiban yang harus dibayarkan (hutang supplier & titipan PPN kasir).<br />
-                    • <strong style={{ color: 'var(--text-main)' }}>Modal & Keuntungan:</strong> Modal yang ditanam serta akumulasi laba toko.
-                </p>
-                <button
-                    type="button"
-                    onClick={() => toast.dismiss(t.id)}
-                    className="btn-primary"
-                    style={{ alignSelf: 'flex-end' }}
-                >
-                    Oke, Saya Paham
-                </button>
-            </div>
-        ), {
-            duration: Infinity,
-            id: 'buku-rekening-info'
-        });
+        setIsInfoModalOpen(true);
     };
 
     const categoryTabs = [
@@ -815,7 +779,7 @@ const Accounts = () => {
                                                                 type="button"
                                                                 onClick={(e) => {
                                                                     e.stopPropagation();
-                                                                    handleDelete(account.id);
+                                                                    handleDelete(account);
                                                                 }}
                                                                 className="dt-action-btn icon-only danger"
                                                                 title="Hapus Akun"
@@ -1725,6 +1689,58 @@ const Accounts = () => {
                 </div>
                 </ModalPortal>
             )}
+
+            <ConfirmModal
+                isOpen={Boolean(deleteTarget)}
+                title="Hapus Akun"
+                message={
+                    deleteTarget?.name ? (
+                        <>
+                            Yakin ingin menghapus akun{' '}
+                            <strong style={{ color: 'var(--text-main)' }}>&ldquo;{deleteTarget.name}&rdquo;</strong>?
+                        </>
+                    ) : (
+                        'Yakin ingin menghapus akun ini?'
+                    )
+                }
+                confirmText="Ya, Hapus"
+                cancelText="Batal"
+                confirmVariant="danger"
+                onConfirm={confirmDelete}
+                onCancel={() => !isDeleting && setDeleteTarget(null)}
+                loading={isDeleting}
+            />
+
+            <ConfirmModal
+                isOpen={isInfoModalOpen}
+                title="Apa itu Daftar Kas & Akun?"
+                message={
+                    <>
+                        <p style={{ margin: '0 0 0.65rem 0' }}>
+                            Daftar Kas &amp; Akun memisahkan seluruh kantong uang dan aset bisnis Anda:
+                        </p>
+                        <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                            <li>
+                                <strong style={{ color: 'var(--text-main)' }}>Kas &amp; Bank:</strong> Uang tunai di kasir &amp; saldo rekening bank yang siap dipakai.
+                            </li>
+                            <li>
+                                <strong style={{ color: 'var(--text-main)' }}>Stok Barang:</strong> Modal toko yang saat ini berupa persediaan barang dagangan.
+                            </li>
+                            <li>
+                                <strong style={{ color: 'var(--text-main)' }}>Hutang &amp; Titipan:</strong> Kewajiban yang harus dibayarkan (hutang supplier &amp; titipan PPN kasir).
+                            </li>
+                            <li>
+                                <strong style={{ color: 'var(--text-main)' }}>Modal &amp; Keuntungan:</strong> Modal yang ditanam serta akumulasi laba toko.
+                            </li>
+                        </ul>
+                    </>
+                }
+                confirmText="Oke, Saya Paham"
+                cancelText="Tutup"
+                confirmVariant="primary"
+                onConfirm={() => setIsInfoModalOpen(false)}
+                onCancel={() => setIsInfoModalOpen(false)}
+            />
         </div>
     );
 };

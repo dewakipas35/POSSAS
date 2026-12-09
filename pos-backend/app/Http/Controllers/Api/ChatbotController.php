@@ -71,9 +71,8 @@ class ChatbotController extends Controller
         foreach ($allSessions as $s) {
             $sales = $s->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
             $totalSales = (float) $sales->sum('final_amount');
-            $totalCashSales = (float) $sales->filter(function($sale) {
-                $name = strtolower($sale->paymentMethod->name ?? '');
-                return str_contains($name, 'cash') || str_contains($name, 'tunai');
+            $totalCashSales = (float) $sales->filter(function ($sale) {
+                return $sale->paymentMethod?->isCash() ?? false;
             })->sum('final_amount');
             $totalNonCashSales = (float) ($totalSales - $totalCashSales);
             $totalExpenses = (float) $s->expenses()->whereHas('account', fn($q) => $q->where('code', '1101'))->sum('amount');
@@ -308,7 +307,7 @@ class ChatbotController extends Controller
         // ==========================================
         // 14. INTEGRASI GEMINI DENGAN SELURUH KNOWLEDGE
         // ==========================================
-        $apiKey = env('GEMINI_API_KEY');
+        $apiKey = config('services.gemini.api_key');
         
         if ($apiKey) {
             try {

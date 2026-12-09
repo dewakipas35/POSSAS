@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { Truck, Plus, Edit2, Trash2, Search, X } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -12,6 +13,8 @@ const Suppliers = () => {
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isConfirmLoading, setIsConfirmLoading] = useState(false);
   const [formData, setFormData] = useState({ id: null, name: '', contact_person: '', phone: '', address: '' });
 
   const fetchSuppliers = async (silent = false) => {
@@ -83,29 +86,22 @@ const Suppliers = () => {
   };
 
   const handleDelete = (id, name) => {
-    toast((t) => (
-      <div style={{ textAlign: 'center' }}>
-        <p style={{ fontWeight: 'bold', marginBottom: '1rem' }}>Yakin ingin menghapus supplier "{name}"?</p>
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-          <button className="btn-outline" onClick={() => toast.dismiss(t.id)} style={{ padding: '0.5rem 1rem', borderRadius: '8px', flex: 1 }}>Batal</button>
-          <button 
-            onClick={async () => {
-              toast.dismiss(t.id);
-              try {
-                await api.delete(`/suppliers/${id}`);
-                toast.success('Supplier berhasil dihapus');
-                fetchSuppliers();
-              } catch (error) {
-                toast.error(error.response?.data?.message || 'Gagal menghapus supplier');
-              }
-            }} 
-            style={{ background: 'var(--danger)', color: 'white', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer', flex: 1, fontWeight: 'bold' }}
-          >
-            Ya, Hapus
-          </button>
-        </div>
-      </div>
-    ), { duration: Infinity, id: 'delete-supplier' });
+    setDeleteTarget({ id, name });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || isConfirmLoading) return;
+    setIsConfirmLoading(true);
+    try {
+      await api.delete(`/suppliers/${deleteTarget.id}`);
+      toast.success('Supplier berhasil dihapus');
+      fetchSuppliers();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Gagal menghapus supplier');
+    } finally {
+      setIsConfirmLoading(false);
+      setDeleteTarget(null);
+    }
   };
 
   const filteredSuppliers = suppliers.filter(s => {
@@ -297,6 +293,24 @@ const Suppliers = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Hapus Supplier"
+        message={
+          deleteTarget ? (
+            <>
+              Yakin ingin menghapus supplier <strong>&ldquo;{deleteTarget.name}&rdquo;</strong>?
+            </>
+          ) : ''
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        confirmVariant="danger"
+        onConfirm={handleConfirmDelete}
+        onCancel={() => { if (!isConfirmLoading) setDeleteTarget(null); }}
+        loading={isConfirmLoading}
+      />
     </div>
   );
 };

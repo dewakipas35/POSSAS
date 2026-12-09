@@ -16,11 +16,17 @@ class UserResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'store_id' => $this->store_id,
+            'store' => $this->whenLoaded('store', fn () => $this->store ? [
+                'id' => $this->store->id,
+                'name' => $this->store->name,
+                'code' => $this->store->code,
+            ] : null),
             'name' => $this->name,
             'username' => $this->username,
             'email' => $this->email,
             'phone' => $this->phone,
-            'created_at' => $this->created_at->toDateTimeString(),
+            'created_at' => $this->created_at?->toDateTimeString(),
             'roles' => $this->getRoleNames(), // Method dari Spatie untuk mengambil nama roles
         ];
     }

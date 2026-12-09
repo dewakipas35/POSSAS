@@ -92,7 +92,7 @@ class ProfitAllocationController extends Controller
                 } elseif ($actionType === 'tarik_bank') {
                     // CAIRKAN UANG DARI BANK TOKO KE REKENING PRIBADI BOS
                     $bankAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($validated['account_id']);
-                    if ($bankAccount->code === '1103' || !in_array(strtolower($bankAccount->type), ['aset', 'asset'])) {
+                    if (!$bankAccount->isLiquidCashOrBank()) {
                         throw ValidationException::withMessages([
                             'account_id' => "Akun '{$bankAccount->name}' bukan akun kas atau bank yang valid untuk pencairan."
                         ]);
@@ -157,7 +157,7 @@ class ProfitAllocationController extends Controller
                 } elseif ($actionType === 'tabung_bank') {
                     // TABUNG LABA DARI LACI KASIR KE BANK TOKO SEBAGAI MODAL RESMI USAHA
                     $bankAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($validated['account_id']);
-                    if ($bankAccount->code === '1103' || !in_array(strtolower($bankAccount->type), ['aset', 'asset'])) {
+                    if (!$bankAccount->isLiquidCashOrBank()) {
                         throw ValidationException::withMessages([
                             'account_id' => "Akun '{$bankAccount->name}' bukan akun kas atau bank yang valid untuk penyetoran tabungan laba."
                         ]);
@@ -314,8 +314,8 @@ class ProfitAllocationController extends Controller
                         'journalable_type' => Account::class,
                     ]);
                 } else {
-                    // Setor ke bank: validasi akun tujuan adalah akun Aset kas/bank likuid (bukan 1103 Persediaan / non-Aset)
-                    if ($targetAccount->code === '1103' || !in_array(strtolower($targetAccount->type), ['aset', 'asset'])) {
+                    // Setor ke bank: validasi akun tujuan adalah akun Aset kas/bank likuid (whitelist)
+                    if (!$targetAccount->isLiquidCashOrBank()) {
                         throw ValidationException::withMessages([
                             'allocations' => "Akun '{$targetAccount->name}' bukan akun kas atau bank yang valid untuk alokasi laba."
                         ]);
@@ -412,18 +412,18 @@ class ProfitAllocationController extends Controller
                         ->where('description', 'not like', '%Cairkan%')
                         ->where('description', 'not like', '%Potong%');
                 })
-                // 2. Tabung ke Bank Toko (Debit akun Bank Aset, bukan 1101/1103/2102/3102)
+                // 2. Tabung ke Bank Toko (Debit akun Bank Aset likuid, bukan 1101/1103/2102/3102)
                 ->orWhere(function ($sub) {
-                    $sub->whereHas('account', fn($a) => $a->whereIn('type', ['Aset', 'asset'])->whereNotIn('code', ['1101', '1103']))
+                    $sub->whereHas('account', fn($a) => $a->liquidCashOrBank()->where('code', '!=', '1101'))
                         ->where(function ($s) {
                             $s->where('description', 'like', '%Tabung%')
                               ->orWhere('description', 'like', '%Penyetoran Tabungan%');
                         })
                         ->where('debit', '>', 0);
                 })
-                // 3. Cairkan dari Bank Toko (Kredit akun Bank Aset, bukan 1101/1103/2102)
+                // 3. Cairkan dari Bank Toko (Kredit akun Bank Aset likuid, bukan 1101/1103/2102)
                 ->orWhere(function ($sub) {
-                    $sub->whereHas('account', fn($a) => $a->whereIn('type', ['Aset', 'asset'])->whereNotIn('code', ['1101', '1103']))
+                    $sub->whereHas('account', fn($a) => $a->liquidCashOrBank()->where('code', '!=', '1101'))
                         ->where(function ($s) {
                             $s->where('description', 'like', '%Cairkan%')
                               ->orWhere('description', 'like', '%Transfer%')

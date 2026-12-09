@@ -43,8 +43,7 @@ class PurchaseReturnController extends Controller
             if (!empty($storeId)) {
                 $q->where('store_id', $storeId);
             }
-            $q->where('type', 'Aset')
-              ->where('code', '!=', '1103');
+            (new Account())->scopeLiquidCashOrBank($q);
         });
 
         $request->validate([
@@ -175,9 +174,9 @@ class PurchaseReturnController extends Controller
                         ->where('store_id', $plan->store_id)
                         ->find($request->account_id);
 
-                    if (!$cashAccount || $cashAccount->type !== 'Aset' || $cashAccount->code === '1103') {
+                    if (!$cashAccount || !$cashAccount->isLiquidCashOrBank()) {
                         throw ValidationException::withMessages([
-                            'account_id' => ['Akun pengembalian kas harus berupa akun Aset kas/bank yang valid milik toko aktif (bukan persediaan 1103).'],
+                            'account_id' => ['Akun pengembalian kas harus berupa akun Kas atau Bank likuid yang valid milik toko aktif.'],
                         ]);
                     }
                 }

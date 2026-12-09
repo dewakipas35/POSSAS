@@ -18,7 +18,7 @@ class OpenCashierSessionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'opening_balance' => 'required|numeric|min:0',
+            'opening_balance' => 'required|numeric|min:0|max:999999999999',
         ];
     }
 }

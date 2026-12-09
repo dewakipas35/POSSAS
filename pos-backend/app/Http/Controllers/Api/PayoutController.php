@@ -9,14 +9,29 @@ use App\Models\PayoutRequest;
 use App\Models\Sale;
 use App\Models\Setting;
 use App\Models\Store;
+use App\Services\MidtransIrisService;
 use App\Support\StoreBroadcaster;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class PayoutController extends Controller
 {
+    /**
+     * Filter seragam untuk transaksi yang BENAR-BENAR dibayar melalui payment gateway (Midtrans/QRIS).
+     * Dilarang keras memakai string matching nama metode pembayaran (LIKE '%QRIS%').
+     */
+    private function applyGatewaySaleFilter($query)
+    {
+        return $query
+            ->whereNotNull('midtrans_transaction_id')
+            ->where('midtrans_transaction_id', '!=', '')
+            ->whereHas('paymentMethod', fn ($pm) => $pm->withoutGlobalScopes()->where('is_gateway', true));
+    }
+
     /**
      * Helper terpusat membaca pengaturan platform global (store_id IS NULL) tanpa terkena StoreScope.
      */
@@ -62,28 +77,26 @@ class PayoutController extends Controller
         $minPayout = $platformSettings['platform_min_payout'];
         $payoutAdminFee = $platformSettings['platform_payout_fee'];
 
-        // 1. Hitung Penjualan QRIS via PLATFORM DEVELOPER GATEWAY
-        $platformSalesGross = Sale::where('store_id', $store->id)
-            ->whereIn('payment_status', ['completed', 'paid'])
-            ->where(function ($q) {
-                $q->whereNull('gateway_type')
-                  ->orWhere('gateway_type', 'platform_developer');
-            })
-            ->where(function ($q) {
-                $q->whereNotNull('midtrans_transaction_id')
-                  ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-            })
-            ->sum('final_amount');
+        // 1. Hitung Penjualan QRIS via PLATFORM DEVELOPER GATEWAY (wajib via gateway + midtrans_transaction_id)
+        $platformSalesGross = $this->applyGatewaySaleFilter(
+            Sale::withoutGlobalScopes()
+                ->where('store_id', $store->id)
+                ->whereIn('payment_status', ['completed', 'paid'])
+                ->where(function ($q) {
+                    $q->whereNull('gateway_type')
+                      ->orWhere('gateway_type', 'platform_developer');
+                })
+        )->sum('final_amount');
 
         $platformReturns = \App\Models\SaleReturn::withoutGlobalScopes()
-            ->whereHas('sale', fn($q) => $q->withoutGlobalScopes()->where('store_id', $store->id)
-                ->where(function ($g) {
-                    $g->whereNull('gateway_type')->orWhere('gateway_type', 'platform_developer');
-                })
-                ->where(function ($sq) {
-                    $sq->whereNotNull('midtrans_transaction_id')
-                      ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-                }))
+            ->whereHas('sale', function ($q) use ($store) {
+                $q->withoutGlobalScopes()
+                    ->where('store_id', $store->id)
+                    ->where(function ($g) {
+                        $g->whereNull('gateway_type')->orWhere('gateway_type', 'platform_developer');
+                    });
+                $this->applyGatewaySaleFilter($q);
+            })
             ->sum('total_refund_amount');
 
         $platformNetGross = (float) max(0, $platformSalesGross - $platformReturns);
@@ -92,49 +105,41 @@ class PayoutController extends Controller
         $platformNetEarned = (float) floor(max(0, $platformNetGross - $mdrFeeTotal - $platformFeeTotal));
 
         // 2. Hitung Penjualan QRIS via MIDTRANS MANDIRI TOKO (Store Custom Key)
-        $storeCustomSalesGross = Sale::where('store_id', $store->id)
-            ->whereIn('payment_status', ['completed', 'paid'])
-            ->where('gateway_type', 'store_custom')
-            ->where(function ($q) {
-                $q->whereNotNull('midtrans_transaction_id')
-                  ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-            })
-            ->sum('final_amount');
+        $storeCustomSalesGross = $this->applyGatewaySaleFilter(
+            Sale::withoutGlobalScopes()
+                ->where('store_id', $store->id)
+                ->whereIn('payment_status', ['completed', 'paid'])
+                ->where('gateway_type', 'store_custom')
+        )->sum('final_amount');
 
         $storeCustomReturns = \App\Models\SaleReturn::withoutGlobalScopes()
-            ->whereHas('sale', fn($q) => $q->withoutGlobalScopes()->where('store_id', $store->id)
-                ->where('gateway_type', 'store_custom')
-                ->where(function ($sq) {
-                    $sq->whereNotNull('midtrans_transaction_id')
-                      ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-                }))
+            ->whereHas('sale', function ($q) use ($store) {
+                $q->withoutGlobalScopes()
+                    ->where('store_id', $store->id)
+                    ->where('gateway_type', 'store_custom');
+                $this->applyGatewaySaleFilter($q);
+            })
             ->sum('total_refund_amount');
 
         $alreadyCustomPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
-            ->where('reference_note', 'LIKE', '%Pencairan Mandiri%')
+            ->where('payout_type', PayoutRequest::TYPE_STORE_CUSTOM)
             ->where('status', 'completed')
             ->sum('amount');
 
         $storeCustomNet = (float) floor(max(0, $storeCustomSalesGross - $storeCustomReturns - $alreadyCustomPayout));
 
-        // Total yang sudah ditarik atau sedang diproses dari Platform Developer (kecualikan Pencairan Mandiri)
+        // Total yang sudah ditarik atau sedang diproses/rekonsiliasi dari Platform Developer (berdasarkan payout_type eksplisit)
         $pendingPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
-            ->whereIn('status', ['pending', 'processing'])
-            ->where(function ($q) {
-                $q->whereNull('reference_note')
-                  ->orWhere('reference_note', 'NOT LIKE', '%Pencairan Mandiri%');
-            })
+            ->where('payout_type', PayoutRequest::TYPE_PLATFORM_DEVELOPER)
+            ->whereIn('status', ['pending', 'processing', 'needs_reconciliation'])
             ->sum('amount');
 
         $completedPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
+            ->where('payout_type', PayoutRequest::TYPE_PLATFORM_DEVELOPER)
             ->where('status', 'completed')
-            ->where(function ($q) {
-                $q->whereNull('reference_note')
-                  ->orWhere('reference_note', 'NOT LIKE', '%Pencairan Mandiri%');
-            })
             ->sum('amount');
 
         // Saldo yang bisa diklaim payout ke Developer MURNI dari Platform Developer saja!
@@ -171,13 +176,13 @@ class PayoutController extends Controller
     }
 
     /**
-     * Riwayat Penarikan Dana Toko
+     * Riwayat Penarikan Dana Toko (tanpa membocorkan data akun Developer processor ke tenant)
      */
     public function getHistory(Request $request)
     {
         $user = Auth::user();
         $history = PayoutRequest::where('store_id', $user->store_id)
-            ->with(['user', 'processor'])
+            ->with(['user:id,name'])
             ->latest()
             ->get();
 
@@ -229,29 +234,26 @@ class PayoutController extends Controller
             // Kunci baris store agar 2 request penarikan paralel tidak dapat double-withdraw
             $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
 
-            // 1. Cek saldo tersedia HANYA dari Platform Developer Gateway
-            $platformSalesGross = Sale::withoutGlobalScopes()
-                ->where('store_id', $lockedStore->id)
-                ->whereIn('payment_status', ['completed', 'paid'])
-                ->where(function ($q) {
-                    $q->whereNull('gateway_type')
-                      ->orWhere('gateway_type', 'platform_developer');
-                })
-                ->where(function ($q) {
-                    $q->whereNotNull('midtrans_transaction_id')
-                      ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-                })
-                ->sum('final_amount');
+            // 1. Cek saldo tersedia HANYA dari Platform Developer Gateway (wajib via gateway + midtrans_transaction_id)
+            $platformSalesGross = $this->applyGatewaySaleFilter(
+                Sale::withoutGlobalScopes()
+                    ->where('store_id', $lockedStore->id)
+                    ->whereIn('payment_status', ['completed', 'paid'])
+                    ->where(function ($q) {
+                        $q->whereNull('gateway_type')
+                          ->orWhere('gateway_type', 'platform_developer');
+                    })
+            )->sum('final_amount');
 
             $platformReturns = \App\Models\SaleReturn::withoutGlobalScopes()
-                ->whereHas('sale', fn($q) => $q->withoutGlobalScopes()->where('store_id', $lockedStore->id)
-                    ->where(function ($g) {
-                        $g->whereNull('gateway_type')->orWhere('gateway_type', 'platform_developer');
-                    })
-                    ->where(function ($sq) {
-                        $sq->whereNotNull('midtrans_transaction_id')
-                          ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-                    }))
+                ->whereHas('sale', function ($q) use ($lockedStore) {
+                    $q->withoutGlobalScopes()
+                        ->where('store_id', $lockedStore->id)
+                        ->where(function ($g) {
+                            $g->whereNull('gateway_type')->orWhere('gateway_type', 'platform_developer');
+                        });
+                    $this->applyGatewaySaleFilter($q);
+                })
                 ->sum('total_refund_amount');
 
             $platformNetGross = (float) max(0, $platformSalesGross - $platformReturns);
@@ -261,11 +263,8 @@ class PayoutController extends Controller
 
             $allocatedPayout = (float) PayoutRequest::withoutGlobalScopes()
                 ->where('store_id', $lockedStore->id)
-                ->whereIn('status', ['pending', 'processing', 'completed'])
-                ->where(function ($q) {
-                    $q->whereNull('reference_note')
-                      ->orWhere('reference_note', 'NOT LIKE', '%Pencairan Mandiri%');
-                })
+                ->where('payout_type', PayoutRequest::TYPE_PLATFORM_DEVELOPER)
+                ->whereIn('status', ['pending', 'processing', 'completed', 'needs_reconciliation'])
                 ->sum('amount');
 
             $availableBalance = (float) floor(max(0, $platformNetEarned - $allocatedPayout));
@@ -288,6 +287,7 @@ class PayoutController extends Controller
                 'account_number' => $lockedStore->payout_account_number,
                 'account_holder' => $lockedStore->payout_account_holder,
                 'status' => 'pending',
+                'payout_type' => PayoutRequest::TYPE_PLATFORM_DEVELOPER,
             ]);
 
             StoreBroadcaster::dispatch(
@@ -373,24 +373,46 @@ class PayoutController extends Controller
     /**
      * [Developer Portal] Eksekusi Transfer Otomatis Instan via Midtrans IRIS
      */
-    public function disburseIrisPayout(Request $request, $id, \App\Services\MidtransIrisService $irisService)
+    public function disburseIrisPayout(Request $request, $id, MidtransIrisService $irisService)
     {
-        // Langkah 1: Atomic lock & transisi status pending -> processing agar 2 klik bersamaan tidak transfer 2x
-        $lockedPayout = DB::transaction(function () use ($id) {
-            $payout = PayoutRequest::withoutGlobalScopes()->with('store')->lockForUpdate()->findOrFail($id);
+        // Langkah 1: Validasi status & kelengkapan akun akuntansi wajib SEBELUM memanggil API IRIS,
+        // lalu lakukan atomic lock & transisi status pending -> processing + idempotency_key deterministik.
+        $precheckError = null;
+
+        $lockedPayout = DB::transaction(function () use ($id, &$precheckError) {
+            $payout = PayoutRequest::withoutGlobalScopes()->with(['store', 'user'])->lockForUpdate()->findOrFail($id);
 
             if ($payout->status !== 'pending') {
+                $precheckError = 'Permintaan penarikan ini sudah pernah diproses sebelumnya.';
                 return null;
             }
 
-            $payout->update(['status' => 'processing']);
+            // Validasi keberadaan akun akuntansi wajib (1102, 3102, 3101, 5102) SEBELUM memanggil API IRIS
+            $requiredCodes = ['1102', '3102', '3101', '5102'];
+            $existingCodes = Account::withoutGlobalScopes()
+                ->where('store_id', $payout->store_id)
+                ->whereIn('code', $requiredCodes)
+                ->pluck('code')
+                ->all();
+            $missingCodes = array_values(array_diff($requiredCodes, $existingCodes));
 
-            return $payout;
+            if (!empty($missingCodes)) {
+                $precheckError = 'Akun akuntansi wajib belum lengkap untuk toko ini (kode hilang: ' . implode(', ', $missingCodes) . '). Transfer IRIS dibatalkan sebelum dieksekusi.';
+                return null;
+            }
+
+            $idempotencyKey = $payout->idempotency_key ?: ('IRIS-PAYOUT-' . $payout->id);
+            $payout->update([
+                'status' => 'processing',
+                'idempotency_key' => $idempotencyKey,
+            ]);
+
+            return $payout->fresh(['store', 'user']);
         });
 
         if (!$lockedPayout) {
             return response()->json([
-                'message' => 'Permintaan penarikan ini sudah pernah diproses sebelumnya.'
+                'message' => $precheckError ?? 'Permintaan penarikan ini sudah pernah diproses sebelumnya.'
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
@@ -398,44 +420,112 @@ class PayoutController extends Controller
         try {
             $disburseResult = $irisService->createPayout($lockedPayout);
         } catch (\Throwable $e) {
-            // Kembalikan status ke pending agar Developer dapat mencoba ulang dengan aman
-            DB::transaction(function () use ($id) {
+            $isConfirmedClientOrConfigRejection =
+                in_array($e->getCode(), [
+                    MidtransIrisService::ERROR_CONFIG,
+                    MidtransIrisService::ERROR_CLIENT_REJECTED,
+                ], true)
+                || ($e->getCode() >= 400 && $e->getCode() < 500)
+                || ($e instanceof RequestException && $e->response && $e->response->status() >= 400 && $e->response->status() < 500);
+
+            if ($isConfirmedClientOrConfigRejection) {
+                // Penolakan eksplisit 4xx dari IRIS atau error konfigurasi pre-flight (tidak ada dana berpindah) -> aman revert ke pending
+                DB::transaction(function () use ($id) {
+                    $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->find($id);
+                    if ($payout && $payout->status === 'processing') {
+                        $payout->update(['status' => 'pending']);
+                    }
+                });
+
+                return response()->json([
+                    'message' => 'Gagal mengeksekusi transfer otomatis: ' . $e->getMessage()
+                ], Response::HTTP_BAD_GATEWAY);
+            }
+
+            // Timeout / ConnectionException / 5xx -> status transfer TIDAK PASTI!
+            // JANGAN kembalikan ke pending agar Developer tidak tidak sengaja double-transfer; tandai needs_reconciliation!
+            Log::critical('[IRIS_DISBURSEMENT_UNCERTAIN] Transfer Midtrans IRIS mengalami timeout/gangguan jaringan. Status ditahan sebagai needs_reconciliation.', [
+                'payout_id' => $lockedPayout->id,
+                'store_id' => $lockedPayout->store_id,
+                'idempotency_key' => $lockedPayout->idempotency_key,
+                'amount' => $lockedPayout->amount,
+                'net_amount' => $lockedPayout->net_amount,
+                'exception' => get_class($e),
+                'error' => $e->getMessage(),
+            ]);
+
+            DB::transaction(function () use ($id, $lockedPayout, $e) {
                 $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->find($id);
                 if ($payout && $payout->status === 'processing') {
-                    $payout->update(['status' => 'pending']);
+                    $payout->update([
+                        'status' => 'needs_reconciliation',
+                        'reference_note' => "PERLU REKONSILIASI (Idempotency: {$lockedPayout->idempotency_key}): Respon Midtrans IRIS tidak pasti ({$e->getMessage()}). Verifikasi di dashboard IRIS sebelum tindakan lanjut.",
+                    ]);
                 }
             });
 
             return response()->json([
-                'message' => 'Gagal mengeksekusi transfer otomatis: ' . $e->getMessage()
+                'status' => 'needs_reconciliation',
+                'message' => 'Respon dari Midtrans IRIS tidak pasti (timeout/gangguan jaringan). Status ditandai needs_reconciliation untuk mencegah transfer ganda.',
             ], Response::HTTP_BAD_GATEWAY);
         }
 
         // Langkah 3: Finalisasi status completed + catat jurnal akuntansi dalam transaksi DB
-        $completedPayout = DB::transaction(function () use ($id, $disburseResult) {
-            $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($id);
+        try {
+            $completedPayout = DB::transaction(function () use ($id, $disburseResult) {
+                $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($id);
 
-            $payout->update([
-                'status' => 'completed',
-                'reference_note' => "Transfer Otomatis Midtrans IRIS (Ref: {$disburseResult['reference_no']})",
-                'processed_by' => Auth::id(),
-                'processed_at' => now(),
+                $payout->update([
+                    'status' => 'completed',
+                    'reference_note' => "Transfer Otomatis Midtrans IRIS (Ref: {$disburseResult['reference_no']})",
+                    'processed_by' => Auth::id(),
+                    'processed_at' => now(),
+                ]);
+
+                $this->recordPayoutJournals($payout);
+
+                DB::afterCommit(function () use ($payout) {
+                    StoreBroadcaster::dispatch(
+                        $payout->store_id,
+                        StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                        'payouts',
+                        'disbursed',
+                        $payout->id
+                    );
+                });
+
+                return $payout->fresh()->load(['store', 'user']);
+            });
+        } catch (\Throwable $e) {
+            $refNo = $disburseResult['reference_no'] ?? 'UNKNOWN';
+            Log::critical('[IRIS_DISBURSEMENT_DB_FINALIZE_FAILED] Transfer Midtrans IRIS BERHASIL namun finalisasi DB/jurnal gagal! Reference wajib direkonsiliasi.', [
+                'payout_id' => $lockedPayout->id,
+                'store_id' => $lockedPayout->store_id,
+                'idempotency_key' => $lockedPayout->idempotency_key,
+                'reference_no' => $refNo,
+                'disburse_result' => $disburseResult,
+                'error' => $e->getMessage(),
             ]);
 
-            $this->recordPayoutJournals($payout);
+            try {
+                PayoutRequest::withoutGlobalScopes()
+                    ->where('id', $id)
+                    ->update([
+                        'status' => 'needs_reconciliation',
+                        'reference_note' => "PERLU REKONSILIASI: Transfer IRIS BERHASIL (Ref: {$refNo}, Idempotency: {$lockedPayout->idempotency_key}) namun gagal finalisasi DB/jurnal: {$e->getMessage()}",
+                        'processed_by' => Auth::id(),
+                        'processed_at' => now(),
+                    ]);
+            } catch (\Throwable $persistErr) {
+                Log::critical("[IRIS_DISBURSEMENT_PERSIST_RECONCILIATION_FAILED] Gagal menyimpan status needs_reconciliation untuk Payout #{$id} (Ref: {$refNo}): " . $persistErr->getMessage());
+            }
 
-            DB::afterCommit(function () use ($payout) {
-                StoreBroadcaster::dispatch(
-                    $payout->store_id,
-                    StoreBroadcaster::EVENT_FINANCE_UPDATED,
-                    'payouts',
-                    'disbursed',
-                    $payout->id
-                );
-            });
-
-            return $payout->fresh()->load(['store', 'user']);
-        });
+            return response()->json([
+                'status' => 'needs_reconciliation',
+                'reference_no' => $refNo,
+                'message' => "Transfer Midtrans IRIS berhasil (Ref: {$refNo}), namun terjadi kendala saat finalisasi pencatatan internal. Status ditandai needs_reconciliation.",
+            ], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
 
         return response()->json([
             'message' => "Dana sebesar Rp " . number_format($completedPayout->amount, 0, ',', '.') . " berhasil ditransfer otomatis ke rekening {$completedPayout->bank_name} ({$completedPayout->account_number}) a.n {$completedPayout->account_holder} via Midtrans IRIS!",
@@ -449,7 +539,7 @@ class PayoutController extends Controller
      */
     protected function recordPayoutJournals(PayoutRequest $payout): void
     {
-        if ($payout->journalEntries()->exists()) {
+        if ($payout->journalEntries()->withoutGlobalScopes()->exists()) {
             return;
         }
 
@@ -595,29 +685,26 @@ class PayoutController extends Controller
             // Kunci baris store agar 2 request pencairan mandiri paralel tidak double-withdraw
             $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
 
-            // Hitung Saldo Midtrans Mandiri Toko yang Tersedia
-            $storeCustomSalesGross = Sale::withoutGlobalScopes()
-                ->where('store_id', $lockedStore->id)
-                ->whereIn('payment_status', ['completed', 'paid'])
-                ->where('gateway_type', 'store_custom')
-                ->where(function ($q) {
-                    $q->whereNotNull('midtrans_transaction_id')
-                      ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-                })
-                ->sum('final_amount');
+            // Hitung Saldo Midtrans Mandiri Toko yang Tersedia (wajib via gateway + midtrans_transaction_id)
+            $storeCustomSalesGross = $this->applyGatewaySaleFilter(
+                Sale::withoutGlobalScopes()
+                    ->where('store_id', $lockedStore->id)
+                    ->whereIn('payment_status', ['completed', 'paid'])
+                    ->where('gateway_type', 'store_custom')
+            )->sum('final_amount');
 
             $storeCustomReturns = \App\Models\SaleReturn::withoutGlobalScopes()
-                ->whereHas('sale', fn($q) => $q->withoutGlobalScopes()->where('store_id', $lockedStore->id)
-                    ->where('gateway_type', 'store_custom')
-                    ->where(function ($sq) {
-                        $sq->whereNotNull('midtrans_transaction_id')
-                          ->orWhereHas('paymentMethod', fn($pm) => $pm->where('name', 'LIKE', '%QRIS%')->orWhere('name', 'LIKE', '%Midtrans%'));
-                    }))
+                ->whereHas('sale', function ($q) use ($lockedStore) {
+                    $q->withoutGlobalScopes()
+                        ->where('store_id', $lockedStore->id)
+                        ->where('gateway_type', 'store_custom');
+                    $this->applyGatewaySaleFilter($q);
+                })
                 ->sum('total_refund_amount');
 
             $alreadyCustomPayout = (float) PayoutRequest::withoutGlobalScopes()
                 ->where('store_id', $lockedStore->id)
-                ->where('reference_note', 'LIKE', '%Pencairan Mandiri%')
+                ->where('payout_type', PayoutRequest::TYPE_STORE_CUSTOM)
                 ->where('status', 'completed')
                 ->sum('amount');
 
@@ -631,7 +718,7 @@ class PayoutController extends Controller
 
             $referenceNo = 'IRIS-STORE-' . time() . '-' . random_int(100, 999);
 
-            // Buat PayoutRequest bertipe 'completed' (pencairan mandiri langsung cair)
+            // Buat PayoutRequest bertipe 'completed' (pencairan mandiri langsung cair) dengan payout_type eksplisit
             $payout = PayoutRequest::create([
                 'store_id' => $lockedStore->id,
                 'user_id' => $user->id,
@@ -642,6 +729,7 @@ class PayoutController extends Controller
                 'account_number' => $lockedStore->payout_account_number,
                 'account_holder' => $lockedStore->payout_account_holder,
                 'status' => 'completed',
+                'payout_type' => PayoutRequest::TYPE_STORE_CUSTOM,
                 'reference_note' => "Pencairan Mandiri via Midtrans Toko (Ref: {$referenceNo})",
                 'processed_by' => $user->id,
                 'processed_at' => now(),

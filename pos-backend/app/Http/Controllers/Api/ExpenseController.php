@@ -62,8 +62,8 @@ class ExpenseController extends Controller
             // Kunci akun sumber dana di dalam transaksi untuk mencegah race condition saldo negatif
             $fundSourceAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
 
-            // Validasi tipe akun sumber dana (harus kas fisik atau rekening bank yang likuid, bukan gudang persediaan)
-            if ($fundSourceAccount->code === '1103' || !in_array(strtolower($fundSourceAccount->type), ['aset', 'asset'])) {
+            // Validasi tipe akun sumber dana (whitelist akun kas/bank/e-wallet yang likuid)
+            if (!$fundSourceAccount->isLiquidCashOrBank()) {
                 abort(422, "Akun '{$fundSourceAccount->name}' bukan akun kas atau bank yang valid untuk pembayaran pengeluaran.");
             }
 

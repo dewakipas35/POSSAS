@@ -17,7 +17,7 @@ class CloseCashierSessionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'closing_balance' => 'required|numeric|min:0',
+            'closing_balance' => 'required|numeric|min:0|max:999999999999',
         ];
     }
 }

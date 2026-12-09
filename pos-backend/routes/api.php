@@ -70,7 +70,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/chatbot', [ChatbotController::class, 'ask']);
 
         // Manajemen Data Master
-        Route::apiResource('users', UserController::class);
+        Route::apiResource('users', UserController::class)->except(['update']);
+        Route::match(['put', 'patch'], 'users/{user}', [UserController::class, 'update'])
+            ->middleware('throttle:10,1')
+            ->name('users.update');
         Route::apiResource('categories', CategoryController::class)->withTrashed(['show']);
         Route::apiResource('suppliers', SupplierController::class);
         Route::apiResource('products', ProductController::class);
@@ -93,7 +96,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/payouts/request', [PayoutController::class, 'requestPayout']);
         Route::post('/payouts/direct-custom', [PayoutController::class, 'directCustomPayout']);
         Route::post('/settings', [SettingController::class, 'update']);
-        Route::post('/settings/reset-store', [SettingController::class, 'resetStoreData']);
+        Route::post('/settings/reset-store', [SettingController::class, 'resetStoreData'])
+            ->middleware('throttle:3,5');
 
         // Pembelian & Produksi
         Route::apiResource('product-plannings', ProductPlanningController::class)->except(['update']);
@@ -124,8 +128,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::apiResource('expenses', ExpenseController::class)->except(['index', 'store']);
     });
 
-    // --- RUTE OPERASIONAL KASIR (Kasir, Superadmin, Developer) ---
-    Route::middleware('role:Kasir|Superadmin|Developer')->group(function () {
+    // --- RUTE OPERASIONAL KASIR (Kasir, Superadmin) ---
+    Route::middleware('role:Kasir|Superadmin')->group(function () {
         Route::get('/cashier-sessions/current', [CashierSessionController::class, 'current']);
         Route::post('/cashier-sessions/open', [CashierSessionController::class, 'open']);
         Route::post('/cashier-sessions/close', [CashierSessionController::class, 'close']);

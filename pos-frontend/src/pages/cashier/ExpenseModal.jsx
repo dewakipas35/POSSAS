@@ -1,6 +1,7 @@
 import toast from 'react-hot-toast';
 import React, { useState, useEffect } from 'react';
 import CustomSelect from '../../components/CustomSelect';
+import ConfirmModal from '../../components/ConfirmModal';
 import { X, Receipt, Loader2 } from 'lucide-react';
 import api from '../../api';
 
@@ -12,6 +13,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [loading, setLoading] = useState(false);
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -20,6 +22,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
       setAccountId('');
       setAmount('');
       setDescription('');
+      setIsConfirmOpen(false);
     }
   }, [isOpen]);
 
@@ -64,35 +67,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
       return toast.error('Keterangan / catatan biaya wajib diisi');
     }
 
-    toast(
-      () => (
-        <div style={{ textAlign: 'center' }}>
-          <p style={{ fontWeight: 700, marginBottom: '0.85rem', fontSize: '0.92rem' }}>
-            Yakin ingin mencatat biaya pengeluaran ini?
-          </p>
-          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-            <button
-              className="btn-outline"
-              onClick={() => toast.dismiss('confirm-expense')}
-              style={{ flex: 1 }}
-            >
-              Batal
-            </button>
-            <button
-              className="btn-primary"
-              onClick={() => {
-                toast.dismiss('confirm-expense');
-                executeSubmit();
-              }}
-              style={{ flex: 1 }}
-            >
-              Simpan
-            </button>
-          </div>
-        </div>
-      ),
-      { duration: Infinity, id: 'confirm-expense' }
-    );
+    setIsConfirmOpen(true);
   };
 
   const executeSubmit = async () => {
@@ -106,9 +81,11 @@ const ExpenseModal = ({ isOpen, onClose }) => {
         description: description.trim(),
       });
       toast.success('Biaya berhasil dicatat!');
+      setIsConfirmOpen(false);
       onClose();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Gagal mencatat biaya.');
+      setIsConfirmOpen(false);
     } finally {
       setLoading(false);
     }
@@ -117,6 +94,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
   if (!isOpen) return null;
 
   return (
+    <>
     <div
       className="modal-overlay"
       onClick={() => {
@@ -311,6 +289,26 @@ const ExpenseModal = ({ isOpen, onClose }) => {
         </form>
       </div>
     </div>
+    <ConfirmModal
+      isOpen={isConfirmOpen}
+      title="Konfirmasi Catat Biaya"
+      message={
+        <>
+          Yakin ingin mencatat biaya pengeluaran sebesar{' '}
+          <strong style={{ color: 'var(--text-main)' }}>
+            Rp {Number(amount || 0).toLocaleString('id-ID')}
+          </strong>
+          ?
+        </>
+      }
+      confirmText="Ya, Simpan"
+      cancelText="Batal"
+      confirmVariant="primary"
+      onConfirm={executeSubmit}
+      onCancel={() => !loading && setIsConfirmOpen(false)}
+      loading={loading}
+    />
+    </>
   );
 };
 

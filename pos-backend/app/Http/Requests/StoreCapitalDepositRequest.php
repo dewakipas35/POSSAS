@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Account;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -23,8 +24,7 @@ class StoreCapitalDepositRequest extends FormRequest
             if (!empty($storeId)) {
                 $q->where('store_id', $storeId);
             }
-            $q->where('type', 'Aset')
-              ->where('code', '!=', '1103');
+            (new Account())->scopeLiquidCashOrBank($q);
             if ($isTransfer) {
                 $q->where('code', '!=', '1101');
             }
@@ -36,7 +36,7 @@ class StoreCapitalDepositRequest extends FormRequest
                 'integer',
                 $accountExists,
             ],
-            'amount' => 'required|numeric|not_in:0|min:-99999999999|max:99999999999',
+            'amount' => 'required|numeric|not_in:0|min:-999999999999|max:999999999999',
             'type' => 'nullable|string|in:capital,mutasi,suntik,tarik,transfer',
             'description' => 'nullable|string',
             'notes' => 'nullable|string',

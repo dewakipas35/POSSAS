@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { Box, Plus, Edit2, Trash2, Search, X, SlidersHorizontal } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -16,6 +17,8 @@ const Materials = () => {
   const [formData, setFormData] = useState({ id: null, name: '', unit: '', cost: '', stock: '' });
 
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isConfirmLoading, setIsConfirmLoading] = useState(false);
   const [adjustData, setAdjustData] = useState({
     id: null,
     name: '',
@@ -143,29 +146,22 @@ const Materials = () => {
   };
 
   const handleDelete = (id, name) => {
-    toast((t) => (
-      <div style={{ textAlign: 'center' }}>
-        <p style={{ fontWeight: 'bold', marginBottom: '1rem' }}>Yakin ingin menghapus bahan baku "{name}"?</p>
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-          <button className="btn-outline" onClick={() => toast.dismiss(t.id)} style={{ padding: '0.5rem 1rem', borderRadius: '8px', flex: 1 }}>Batal</button>
-          <button 
-            onClick={async () => {
-              toast.dismiss(t.id);
-              try {
-                await api.delete(`/materials/${id}`);
-                toast.success('Bahan baku berhasil dihapus');
-                fetchMaterials();
-              } catch (error) {
-                toast.error(error.response?.data?.message || 'Gagal menghapus bahan baku');
-              }
-            }} 
-            style={{ background: 'var(--danger)', color: 'white', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer', flex: 1, fontWeight: 'bold' }}
-          >
-            Ya, Hapus
-          </button>
-        </div>
-      </div>
-    ), { duration: Infinity, id: 'delete-material' });
+    setDeleteTarget({ id, name });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || isConfirmLoading) return;
+    setIsConfirmLoading(true);
+    try {
+      await api.delete(`/materials/${deleteTarget.id}`);
+      toast.success('Bahan baku berhasil dihapus');
+      fetchMaterials();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Gagal menghapus bahan baku');
+    } finally {
+      setIsConfirmLoading(false);
+      setDeleteTarget(null);
+    }
   };
 
   const filteredMaterials = materials.filter(m => (m.name || '').toLowerCase().includes(search.toLowerCase()));
@@ -486,6 +482,24 @@ const Materials = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Hapus Bahan Baku"
+        message={
+          deleteTarget ? (
+            <>
+              Yakin ingin menghapus bahan baku <strong>&ldquo;{deleteTarget.name}&rdquo;</strong>?
+            </>
+          ) : ''
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        confirmVariant="danger"
+        onConfirm={handleConfirmDelete}
+        onCancel={() => { if (!isConfirmLoading) setDeleteTarget(null); }}
+        loading={isConfirmLoading}
+      />
     </div>
   );
 };

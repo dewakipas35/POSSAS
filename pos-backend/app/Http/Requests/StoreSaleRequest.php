@@ -28,7 +28,7 @@ class StoreSaleRequest extends FormRequest
                 'required',
                 'integer',
                 'distinct',
-                Rule::exists('products', 'id')->where(fn($q) => $q->where('store_id', $storeId)),
+                Rule::exists('products', 'id')->where(fn($q) => $q->where('store_id', $storeId)->whereNull('deleted_at')),
             ],
             'details.*.quantity' => 'required|integer|min:1|max:9999',
             'voucher_code' => [

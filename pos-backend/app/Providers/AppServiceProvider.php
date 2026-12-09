@@ -22,7 +22,7 @@ class AppServiceProvider extends ServiceProvider
         // Log hanya slow queries (>= 100ms) agar tidak membebani I/O disk pada setiap request.
         // Set DB_QUERY_LOGGING=true di .env bila ingin mengaktifkan log penuh untuk debugging.
         if ($this->app->environment('local')) {
-            $logAllQueries = filter_var(env('DB_QUERY_LOGGING', false), FILTER_VALIDATE_BOOLEAN);
+            $logAllQueries = (bool) config('app.db_query_logging', false);
 
             DB::listen(function ($query) use ($logAllQueries) {
                 $memoryUsage = memory_get_usage(true) / 1024 / 1024; // MB

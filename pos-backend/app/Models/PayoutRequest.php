@@ -10,6 +10,9 @@ class PayoutRequest extends Model
 {
     use HasFactory, BelongsToStore;
 
+    public const TYPE_PLATFORM_DEVELOPER = 'platform_developer';
+    public const TYPE_STORE_CUSTOM = 'store_custom';
+
     protected $fillable = [
         'store_id',
         'user_id',
@@ -20,6 +23,8 @@ class PayoutRequest extends Model
         'account_number',
         'account_holder',
         'status',
+        'payout_type',
+        'idempotency_key',
         'reference_note',
         'processed_by',
         'processed_at',

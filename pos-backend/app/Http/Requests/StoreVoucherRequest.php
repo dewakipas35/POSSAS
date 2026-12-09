@@ -30,6 +30,7 @@ class StoreVoucherRequest extends FormRequest
                 'required',
                 'numeric',
                 'min:0',
+                'max:999999999999',
                 function ($attribute, $value, $fail) {
                     if ($this->input('type') === 'percent' && (float) $value > 100) {
                         $fail('Diskon persentase tidak boleh lebih dari 100.');

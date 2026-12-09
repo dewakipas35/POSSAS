@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { Plus, Edit2, Trash2, Search, X, Ticket, Percent, Banknote, CheckCircle, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -16,6 +17,8 @@ export default function Vouchers() {
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingVoucher, setEditingVoucher] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isConfirmLoading, setIsConfirmLoading] = useState(false);
   
   // Form state
   const [formData, setFormData] = useState({
@@ -138,51 +141,23 @@ export default function Vouchers() {
     }
   };
 
-  const handleDelete = async (id) => {
-    toast((t) => (
-      <div>
-        <p style={{ marginBottom: '10px', color: 'var(--text-main)', fontWeight: 500 }}>
-          Yakin ingin menghapus voucher ini?
-        </p>
-        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-          <button
-            onClick={() => toast.dismiss(t.id)}
-            style={{
-              padding: '6px 12px',
-              borderRadius: 'var(--radius-sm)',
-              border: '1px solid var(--border)',
-              background: 'transparent',
-              color: 'var(--text-main)',
-              cursor: 'pointer'
-            }}
-          >
-            Batal
-          </button>
-          <button
-            onClick={async () => {
-              toast.dismiss(t.id);
-              try {
-                await api.delete(`/vouchers/${id}`);
-                toast.success('Voucher berhasil dihapus');
-                fetchVouchers();
-              } catch (error) {
-                toast.error('Gagal menghapus voucher');
-              }
-            }}
-            style={{
-              padding: '6px 12px',
-              borderRadius: 'var(--radius-sm)',
-              border: 'none',
-              background: 'var(--danger)',
-              color: 'white',
-              cursor: 'pointer'
-            }}
-          >
-            Hapus
-          </button>
-        </div>
-      </div>
-    ), { duration: Infinity });
+  const handleDelete = (id, code = '') => {
+    setDeleteTarget({ id, code });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || isConfirmLoading) return;
+    setIsConfirmLoading(true);
+    try {
+      await api.delete(`/vouchers/${deleteTarget.id}`);
+      toast.success('Voucher berhasil dihapus');
+      fetchVouchers();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Gagal menghapus voucher');
+    } finally {
+      setIsConfirmLoading(false);
+      setDeleteTarget(null);
+    }
   };
 
   const formatCurrency = (amount) => {
@@ -319,7 +294,7 @@ export default function Vouchers() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDelete(voucher.id)}
+                          onClick={() => handleDelete(voucher.id, voucher.code)}
                           className="dt-action-btn icon-only danger"
                           title="Hapus Voucher"
                           aria-label="Hapus Voucher"
@@ -498,6 +473,26 @@ export default function Vouchers() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Hapus Voucher"
+        message={
+          deleteTarget?.code ? (
+            <>
+              Yakin ingin menghapus voucher <strong>&ldquo;{deleteTarget.code}&rdquo;</strong>?
+            </>
+          ) : (
+            'Yakin ingin menghapus voucher ini?'
+          )
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        confirmVariant="danger"
+        onConfirm={handleConfirmDelete}
+        onCancel={() => { if (!isConfirmLoading) setDeleteTarget(null); }}
+        loading={isConfirmLoading}
+      />
     </div>
   );
 }

@@ -28,13 +28,13 @@ class StoreProductRequest extends FormRequest
         return [
             'name' => 'required|string|max:255',
             'description' => 'nullable|string',
-            'price' => 'required|numeric|min:1',
+            'price' => 'required|numeric|min:1|max:999999999999',
             'category_id' => [
                 'nullable',
                 'integer',
                 Rule::exists('categories', 'id')->where(fn($q) => $q->where('store_id', $storeId)),
             ],
-            'cost' => 'required|numeric|min:0',
+            'cost' => 'required|numeric|min:0|max:999999999999',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',
         ];
     }

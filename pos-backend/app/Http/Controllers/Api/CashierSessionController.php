@@ -9,9 +9,12 @@ use App\Models\CashierSession;
 use App\Models\Expense;
 use App\Models\Sale;
 use App\Models\SaleReturn;
+use App\Models\User;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use App\Http\Requests\CloseCashierSessionRequest;
 use OpenApi\Annotations as OA;
 
@@ -33,26 +36,35 @@ class CashierSessionController extends Controller
 {
     public function index(Request $request)
     {
+        $validated = $request->validate([
+            'start_date' => 'nullable|date',
+            'end_date' => 'nullable|date',
+            'user_id' => 'nullable|integer',
+            'status' => 'nullable|string|max:30',
+            'search' => 'nullable|string|max:100',
+            'per_page' => 'nullable|integer|min:1|max:100',
+        ]);
+
         $query = CashierSession::with(['user:id,name,email'])->latest('opened_at');
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        if (!empty($validated['status'])) {
+            $query->where('status', $validated['status']);
         }
 
-        if ($request->filled('user_id')) {
-            $query->where('user_id', $request->user_id);
+        if (isset($validated['user_id'])) {
+            $query->where('user_id', (int) $validated['user_id']);
         }
 
-        if ($request->filled('start_date')) {
-            $query->where('opened_at', '>=', $request->start_date . ' 00:00:00');
+        if (!empty($validated['start_date'])) {
+            $query->where('opened_at', '>=', Carbon::parse($validated['start_date'])->startOfDay()->toDateTimeString());
         }
 
-        if ($request->filled('end_date')) {
-            $query->where('opened_at', '<=', $request->end_date . ' 23:59:59');
+        if (!empty($validated['end_date'])) {
+            $query->where('opened_at', '<=', Carbon::parse($validated['end_date'])->endOfDay()->toDateTimeString());
         }
 
-        if ($request->filled('search')) {
-            $search = trim((string) $request->input('search'));
+        if (isset($validated['search']) && trim($validated['search']) !== '') {
+            $search = trim($validated['search']);
             $numericSearch = ltrim($search, '#');
 
             $query->where(function ($q) use ($search, $numericSearch) {
@@ -67,7 +79,7 @@ class CashierSessionController extends Controller
             });
         }
 
-        $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
+        $perPage = (int) ($validated['per_page'] ?? 15);
         $sessions = $query->paginate($perPage);
 
         $collection = $sessions->getCollection();
@@ -105,10 +117,8 @@ class CashierSessionController extends Controller
             $totalSales = (float) $sales->sum('final_amount');
             $totalTransactions = $sales->count();
             
-            $totalCashSales = (float) $sales->filter(function($sale) {
-                $type = $sale->paymentMethod->type ?? '';
-                $name = strtolower($sale->paymentMethod->name ?? '');
-                return $type === 'cash' || str_contains($name, 'cash') || str_contains($name, 'tunai');
+            $totalCashSales = (float) $sales->filter(function ($sale) {
+                return $sale->paymentMethod?->isCash() ?? false;
             })->sum('final_amount');
             
             $totalNonCashSales = (float) ($totalSales - $totalCashSales);
@@ -129,7 +139,10 @@ class CashierSessionController extends Controller
             
             $expectedCash = (float) ($session->opening_balance + $totalCashSales - $totalExpenses - $totalReturns);
             $closingBalance = $session->closing_balance !== null ? (float) $session->closing_balance : null;
-            $difference = $closingBalance !== null ? (float) ($closingBalance - $expectedCash) : null;
+            $difference = $closingBalance !== null ? round((float) ($closingBalance - $expectedCash), 2) : null;
+            if ($difference !== null && abs($difference) < 0.01) {
+                $difference = 0.0;
+            }
 
             return [
                 'id' => $session->id,
@@ -174,8 +187,10 @@ class CashierSessionController extends Controller
      */
     public function open(OpenCashierSessionRequest $request)
     {
-        $session = \Illuminate\Support\Facades\DB::transaction(function () use ($request) {
-            // Kunci baris user untuk mencegah race condition (double-click buka sesi)
+        $session = DB::transaction(function () use ($request) {
+            // Kunci baris user terlebih dahulu untuk mencegah race condition (double-click buka sesi)
+            User::where('id', $request->user()->id)->lockForUpdate()->firstOrFail();
+
             $existingSession = CashierSession::where('user_id', $request->user()->id)
                 ->where('status', 'open')
                 ->lockForUpdate()
@@ -220,10 +235,8 @@ class CashierSessionController extends Controller
         $sales = $session->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
         $totalSales = $sales->sum('final_amount');
         
-        $totalCashSales = $sales->filter(function($sale) {
-            $type = $sale->paymentMethod->type ?? '';
-            $name = strtolower($sale->paymentMethod->name ?? '');
-            return $type === 'cash' || str_contains($name, 'cash') || str_contains($name, 'tunai');
+        $totalCashSales = $sales->filter(function ($sale) {
+            return $sale->paymentMethod?->isCash() ?? false;
         })->sum('final_amount');
         
         $totalNonCashSales = $totalSales - $totalCashSales;
@@ -296,7 +309,7 @@ class CashierSessionController extends Controller
 
         $closingBalance = (float) $request->validated('closing_balance');
 
-        $result = \Illuminate\Support\Facades\DB::transaction(function () use ($session, $closingBalance) {
+        $result = DB::transaction(function () use ($session, $closingBalance) {
             // Kunci baris sesi dan verifikasi ulang status open untuk mencegah double-click / jurnal selisih ganda
             $lockedSession = CashierSession::lockForUpdate()->find($session->id);
 
@@ -309,9 +322,7 @@ class CashierSessionController extends Controller
             $totalSales = (float) $sales->sum('final_amount');
 
             $totalCashSales = (float) $sales->filter(function ($sale) {
-                $type = $sale->paymentMethod->type ?? '';
-                $name = strtolower($sale->paymentMethod->name ?? '');
-                return $type === 'cash' || str_contains($name, 'cash') || str_contains($name, 'tunai');
+                return $sale->paymentMethod?->isCash() ?? false;
             })->sum('final_amount');
 
             // Hanya kurangi dengan pengeluaran yang menggunakan Uang Kas (1101)
@@ -331,7 +342,10 @@ class CashierSessionController extends Controller
                 ->sum('total_refund_amount');
 
             $expectedCash = (float) ($lockedSession->opening_balance + $totalCashSales - $totalExpenses - $totalReturns);
-            $difference = $closingBalance - $expectedCash;
+            $difference = round($closingBalance - $expectedCash, 2);
+            if (abs($difference) < 0.01) {
+                $difference = 0.0;
+            }
 
             // Update sesi
             $lockedSession->update([
@@ -340,7 +354,7 @@ class CashierSessionController extends Controller
                 'status' => 'closed',
             ]);
 
-            if ($difference != 0) {
+            if (abs($difference) >= 0.01) {
                 $storeId = $lockedSession->store_id;
                 $cashAccount = \App\Models\Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1101')->firstOrFail();
                 if ($difference < 0) {
@@ -419,7 +433,7 @@ class CashierSessionController extends Controller
         $sessionEvents = [
             [StoreBroadcaster::EVENT_SESSION_UPDATED, 'cashier_sessions', 'closed', $closedSession->id],
         ];
-        if ($difference != 0) {
+        if (abs($difference) >= 0.01) {
             $sessionEvents[] = [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'cashier_sessions', 'closed', $closedSession->id];
         }
         StoreBroadcaster::dispatchMany($closedSession->store_id, $sessionEvents);
@@ -436,7 +450,7 @@ class CashierSessionController extends Controller
                 'total_returns' => (float) $totalReturns,
                 'expected_balance_in_cashier' => (float) $expectedCash,
                 'actual_balance_in_cashier' => (float) $closedSession->closing_balance,
-                'difference' => (float) ($closedSession->closing_balance - $expectedCash),
+                'difference' => (float) $difference,
                 'opened_at' => $closedSession->opened_at->toDateTimeString(),
                 'closed_at' => $closedSession->closed_at->toDateTimeString(),
             ]

@@ -30,7 +30,7 @@ class CapitalDepositController extends Controller
             $selectedAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
             $storeId = $selectedAccount->store_id;
 
-            if ($selectedAccount->code === '1103' || !in_array(strtolower($selectedAccount->type), ['aset', 'asset'])) {
+            if (!$selectedAccount->isLiquidCashOrBank()) {
                 abort(422, "Akun '{$selectedAccount->name}' bukan akun kas atau bank yang valid untuk transaksi modal/mutasi.");
             }
 

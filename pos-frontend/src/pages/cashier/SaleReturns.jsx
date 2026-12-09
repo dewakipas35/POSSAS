@@ -14,6 +14,7 @@ import {
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import Pagination from '../../components/Pagination';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 
 const isSalePaid = (sale) => {
@@ -48,6 +49,7 @@ const SaleReturns = () => {
   const [returnItems, setReturnItems] = useState({});
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingReturn, setPendingReturn] = useState(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -103,6 +105,7 @@ const SaleReturns = () => {
     setSelectedSale(sale);
     setReturnItems({});
     setReason('');
+    setPendingReturn(null);
   };
 
   const handleReturnQtyChange = (productId, maxQty, value) => {
@@ -138,41 +141,12 @@ const SaleReturns = () => {
       return toast.error('Alasan retur harus diisi.');
     }
 
-    toast(
-      (t) => (
-        <div style={{ textAlign: 'center' }}>
-          <p style={{ fontWeight: 'bold', marginBottom: '1rem', fontSize: '1rem' }}>
-            Yakin memproses retur barang ini?
-          </p>
-          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-            <button
-              type="button"
-              className="btn-outline"
-              onClick={() => toast.dismiss(t.id)}
-              style={{ flex: 1 }}
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              className="btn-danger"
-              onClick={() => {
-                toast.dismiss(t.id);
-                executeReturn(details, trimmedReason);
-              }}
-              style={{ flex: 1 }}
-            >
-              Ya, Retur
-            </button>
-          </div>
-        </div>
-      ),
-      { duration: Infinity, id: 'confirm-return' }
-    );
+    setPendingReturn({ details, trimmedReason });
   };
 
-  const executeReturn = async (details, trimmedReason) => {
-    if (isSubmitting) return;
+  const executeReturn = async () => {
+    if (isSubmitting || !pendingReturn || !selectedSale) return;
+    const { details, trimmedReason } = pendingReturn;
     setIsSubmitting(true);
     try {
       await api.post(`/sales/${selectedSale.id}/returns`, {
@@ -182,6 +156,7 @@ const SaleReturns = () => {
       toast.success('Retur berhasil diproses!');
       setReturnItems({});
       setReason('');
+      setPendingReturn(null);
 
       await fetchSales(true, currentPage, itemsPerPage, debouncedSearch);
       try {
@@ -192,6 +167,7 @@ const SaleReturns = () => {
       }
     } catch (e) {
       toast.error(e.response?.data?.message || 'Gagal memproses retur.');
+      setPendingReturn(null);
     } finally {
       setIsSubmitting(false);
     }
@@ -571,6 +547,27 @@ const SaleReturns = () => {
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={Boolean(pendingReturn)}
+        title="Konfirmasi Retur Barang"
+        message={
+          selectedSale ? (
+            <>
+              Yakin ingin memproses retur barang untuk transaksi{' '}
+              <strong style={{ color: 'var(--text-main)' }}>#TRX-{selectedSale.id}</strong>?
+            </>
+          ) : (
+            'Yakin memproses retur barang ini?'
+          )
+        }
+        confirmText="Ya, Retur"
+        cancelText="Batal"
+        confirmVariant="danger"
+        onConfirm={executeReturn}
+        onCancel={() => !isSubmitting && setPendingReturn(null)}
+        loading={isSubmitting}
+      />
     </div>
   );
 };

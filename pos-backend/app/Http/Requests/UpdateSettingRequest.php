@@ -32,6 +32,7 @@ class UpdateSettingRequest extends FormRequest
         }
 
         $nullableTrimKeys = [
+            'store_logo',
             'tax_rate_percent',
             'ppn_percentage',
             'payout_bank_name',
@@ -64,7 +65,30 @@ class UpdateSettingRequest extends FormRequest
         return [
             'settings' => 'required|array', // Pastikan data yang dikirim adalah sebuah object/array
             'settings.store_name' => 'nullable|string|max:150',
-            'settings.store_logo' => 'nullable|string',
+            'settings.store_logo' => [
+                'nullable',
+                'string',
+                'max:524288',
+                function ($attribute, $value, $fail) {
+                    if ($value === null || $value === '') {
+                        return;
+                    }
+
+                    $trimmed = trim((string) $value);
+                    $isHttpUrl = (bool) preg_match('/^https?:\/\//i', $trimmed)
+                        && filter_var($trimmed, FILTER_VALIDATE_URL) !== false;
+                    $isStoragePath = (bool) preg_match('/^\/storage\/[A-Za-z0-9._\/-]+$/', $trimmed)
+                        && !str_contains($trimmed, '..');
+                    $isSafeRasterDataUri = (bool) preg_match(
+                        '/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/i',
+                        $trimmed
+                    );
+
+                    if (!$isHttpUrl && !$isStoragePath && !$isSafeRasterDataUri) {
+                        $fail('Format logo toko tidak valid. Gunakan URL http(s), path /storage/..., atau gambar base64 (PNG, JPG, GIF, WEBP).');
+                    }
+                },
+            ],
             'settings.store_address' => 'nullable|string|max:500',
             'settings.tax_rate_percent' => 'nullable|numeric|min:0|max:100',
             'settings.ppn_percentage' => 'nullable|numeric|min:0|max:100',
@@ -83,6 +107,7 @@ class UpdateSettingRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'settings.store_logo.max' => 'Ukuran logo toko terlalu besar (maksimal 512 KB).',
             'settings.tax_rate_percent.numeric' => 'Tarif pajak (PPN) harus berupa angka.',
             'settings.tax_rate_percent.min' => 'Tarif pajak (PPN) minimal 0%.',
             'settings.tax_rate_percent.max' => 'Tarif pajak (PPN) maksimal 100%.',

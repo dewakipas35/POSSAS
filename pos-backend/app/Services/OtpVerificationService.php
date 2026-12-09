@@ -134,6 +134,102 @@ class OtpVerificationService
     }
 
     /**
+     * Kirim Kode OTP ke kontak pengguna (Email atau WhatsApp) untuk keperluan umum
+     * seperti reset password atau perubahan kontak Superadmin.
+     */
+    public function sendOtpToContact(
+        string $contact,
+        string $otp,
+        string $purpose = 'verifikasi akun',
+        ?string $recipientName = null,
+        int $expiryMinutes = 15
+    ): bool {
+        $contact = trim($contact);
+        if ($contact === '') {
+            return false;
+        }
+
+        $greetingName = !empty($recipientName) ? $recipientName : 'Pengguna';
+
+        if (filter_var($contact, FILTER_VALIDATE_EMAIL)) {
+            $maskedEmail = $this->maskTarget($contact, 'email');
+            $subject = "Kode OTP {$purpose} - POS System";
+            $body = "Halo {$greetingName},\n\n"
+                . "Kode verifikasi OTP Anda untuk {$purpose} adalah: {$otp}\n\n"
+                . "Kode ini berlaku selama {$expiryMinutes} menit.\n"
+                . "Demi keamanan, jangan berikan kode ini kepada siapapun.";
+
+            try {
+                Mail::raw($body, function ($message) use ($contact, $subject) {
+                    $message->to($contact)->subject($subject);
+                });
+                Log::info("OTP Email ({$purpose}) dispatched to {$maskedEmail}");
+                if (app()->environment('local')) {
+                    Log::debug("[LOCAL DEV] OTP ({$purpose}) for {$maskedEmail}: {$otp}");
+                }
+                return true;
+            } catch (\Throwable $e) {
+                Log::error("Failed to send OTP Email ({$purpose}) to {$maskedEmail}: " . $e->getMessage());
+                if (app()->environment('local')) {
+                    Log::debug("[LOCAL DEV] OTP ({$purpose}) for {$maskedEmail}: {$otp}");
+                }
+                return app()->environment(['local', 'testing']);
+            }
+        }
+
+        $formattedPhone = $this->formatPhoneNumber($contact);
+        $maskedPhone = $this->maskTarget($formattedPhone, 'whatsapp');
+        $message = "Halo *{$greetingName}*,\n\n"
+            . "Kode verifikasi OTP untuk *{$purpose}* Anda adalah:\n\n"
+            . "*{$otp}*\n\n"
+            . "⏱️ Kode ini berlaku selama *{$expiryMinutes} menit*.\n"
+            . "🔒 Demi keamanan, jangan berikan kode ini kepada siapapun.";
+
+        Log::info("OTP WhatsApp ({$purpose}) generated for {$maskedPhone}");
+        if (app()->environment('local')) {
+            Log::debug("[LOCAL DEV] OTP ({$purpose}) for {$maskedPhone}: {$otp}");
+        }
+
+        $gatewayUrl = (string) config('services.whatsapp.gateway_url', 'https://api.fonnte.com/send');
+        $apiToken = config('services.whatsapp.api_token');
+
+        if (!empty($apiToken)) {
+            try {
+                $response = Http::withHeaders([
+                    'Authorization' => $apiToken,
+                ])->timeout(10)->post($gatewayUrl, [
+                    'target' => $formattedPhone,
+                    'message' => $message,
+                ]);
+
+                if (!$response->successful()) {
+                    Log::warning("WhatsApp Gateway returned non-success ({$response->status()}) for {$maskedPhone}");
+                    return false;
+                }
+
+                $body = $response->json();
+                if (is_array($body) && array_key_exists('status', $body) && $body['status'] === false) {
+                    Log::warning("WhatsApp Gateway rejected OTP ({$purpose}) for {$maskedPhone}: " . ($body['reason'] ?? 'unknown error'));
+                    return false;
+                }
+
+                Log::info("WhatsApp OTP ({$purpose}) sent successfully via Gateway to {$maskedPhone}");
+                return true;
+            } catch (\Throwable $e) {
+                Log::error("Failed to connect to WhatsApp Gateway ({$purpose}) for {$maskedPhone}: " . $e->getMessage());
+                return false;
+            }
+        }
+
+        if (app()->environment(['local', 'testing'])) {
+            return true;
+        }
+
+        Log::warning("WhatsApp API token is not configured; cannot send OTP ({$purpose}) to {$maskedPhone}");
+        return false;
+    }
+
+    /**
      * Simpan data registrasi pending dan OTP ke Cache
      */
     public function storePendingRegistration(string $regKey, array $data, string $otp, string $method): void

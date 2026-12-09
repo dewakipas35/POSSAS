@@ -16,9 +16,15 @@ class AdjustStockRequest extends FormRequest
     }
     public function rules(): array
     {
+        $isMaterial = $this->is('*materials*') || $this->route('material') !== null;
+
         return [
-            'new_stock' => 'required|numeric|min:0',
-            'notes' => 'required|string|min:5',
+            'new_stock' => $isMaterial
+                ? ['required', 'numeric', 'min:0', 'max:100000000']
+                : ['required', 'integer', 'min:0', 'max:100000000'],
+            'notes' => ['required', 'string', 'min:5'],
+            'is_initial_stock' => ['sometimes', 'boolean'],
+            'adjustment_reason' => ['sometimes', 'nullable', 'string', 'max:100'],
         ];
     }
 }

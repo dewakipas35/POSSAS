@@ -22,6 +22,7 @@ import { useAuth } from '../../AuthContext';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import CustomSelect from '../../components/CustomSelect';
 import Pagination from '../../components/Pagination';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 
 const Stores = () => {
@@ -50,6 +51,8 @@ const Stores = () => {
   const [editingStore, setEditingStore] = useState(null);
   const [editingUser, setEditingUser] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [deleteUserTarget, setDeleteUserTarget] = useState(null);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
 
   // Store Form State
   const [storeForm, setStoreForm] = useState({
@@ -105,11 +108,11 @@ const Stores = () => {
   // Handle Store Form Submit
   const handleStoreSubmit = async (e) => {
     e.preventDefault();
-    if (!editingStore && (!storeForm.password || storeForm.password.length < 6)) {
-      return toast.error('Password akun toko minimal 6 karakter!');
+    if (!editingStore && (!storeForm.password || storeForm.password.length < 8)) {
+      return toast.error('Password minimal 8 karakter untuk role Superadmin/Developer!');
     }
-    if (editingStore && storeForm.password && storeForm.password.length < 6) {
-      return toast.error('Password baru minimal 6 karakter!');
+    if (editingStore && storeForm.password && storeForm.password.length < 8) {
+      return toast.error('Password minimal 8 karakter untuk role Superadmin/Developer!');
     }
 
     const bankName = (storeForm.payout_bank_name || '').trim();
@@ -182,15 +185,21 @@ const Stores = () => {
   // Handle User Submit
   const handleUserSubmit = async (e) => {
     e.preventDefault();
+    const selectedRole = userForm.roles?.[0] || 'Kasir';
+    const isPrivilegedRole = selectedRole === 'Superadmin' || selectedRole === 'Developer';
+    const minPasswordLength = isPrivilegedRole ? 8 : 6;
+    const minPasswordError = isPrivilegedRole
+      ? 'Password minimal 8 karakter untuk role Superadmin/Developer!'
+      : 'PIN / Password Kasir minimal 6 karakter!';
+
     if (!userForm.name.trim()) return toast.error('Nama lengkap wajib diisi!');
-    if (!editingUser && (!userForm.password || userForm.password.length < 6)) {
-      return toast.error('Password minimal 6 karakter!');
+    if (!editingUser && (!userForm.password || userForm.password.length < minPasswordLength)) {
+      return toast.error(minPasswordError);
     }
-    if (editingUser && userForm.password && userForm.password.length < 6) {
-      return toast.error('Password baru minimal 6 karakter!');
+    if (editingUser && userForm.password && userForm.password.length < minPasswordLength) {
+      return toast.error(minPasswordError);
     }
 
-    const selectedRole = userForm.roles?.[0] || 'Kasir';
     if (selectedRole !== 'Developer' && !userForm.store_id) {
       return toast.error('Pilih toko untuk pengguna dengan role Kasir atau Superadmin!');
     }
@@ -229,46 +238,23 @@ const Stores = () => {
     if (currentUser && String(currentUser.id) === String(userId)) {
       return toast.error('Anda tidak bisa menghapus akun Anda sendiri!');
     }
-    toast(
-      (t) => (
-        <div style={{ textAlign: 'center' }}>
-          <p style={{ fontWeight: 700, marginBottom: '0.5rem' }}>
-            Yakin ingin menghapus pengguna &ldquo;{userName}&rdquo;?
-          </p>
-          <p style={{ color: 'var(--danger)', fontSize: '0.82rem', marginBottom: '0.85rem' }}>
-            Tindakan ini tidak dapat dibatalkan.
-          </p>
-          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-            <button
-              type="button"
-              className="btn-outline"
-              onClick={() => toast.dismiss(t.id)}
-              style={{ flex: 1 }}
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              className="btn-danger"
-              onClick={async () => {
-                toast.dismiss(t.id);
-                try {
-                  await api.delete(`/users/${userId}`);
-                  toast.success('Pengguna berhasil dihapus');
-                  fetchData(true);
-                } catch (e) {
-                  toast.error(e.response?.data?.message || 'Gagal menghapus pengguna');
-                }
-              }}
-              style={{ flex: 1 }}
-            >
-              Ya, Hapus
-            </button>
-          </div>
-        </div>
-      ),
-      { duration: Infinity, id: 'delete-dev-user' }
-    );
+    setDeleteUserTarget({ id: userId, name: userName });
+  };
+
+  const confirmDeleteUser = async () => {
+    if (!deleteUserTarget || isDeletingUser) return;
+    setIsDeletingUser(true);
+    try {
+      await api.delete(`/users/${deleteUserTarget.id}`);
+      toast.success('Pengguna berhasil dihapus');
+      setDeleteUserTarget(null);
+      fetchData(true);
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Gagal menghapus pengguna');
+      setDeleteUserTarget(null);
+    } finally {
+      setIsDeletingUser(false);
+    }
   };
 
   const q = searchQuery.toLowerCase();
@@ -654,6 +640,7 @@ const Stores = () => {
                             <button
                               type="button"
                               onClick={() => {
+                                const resolvedStoreId = u.store_id ?? u.store?.id ?? '';
                                 setEditingUser(u);
                                 setUserForm({
                                   name: u.name || '',
@@ -663,7 +650,7 @@ const Stores = () => {
                                     u.roles?.map((r) => (typeof r === 'string' ? r : r.name)) || [
                                       'Kasir',
                                     ],
-                                  store_id: u.store_id != null ? String(u.store_id) : (u.store?.id != null ? String(u.store.id) : ''),
+                                  store_id: resolvedStoreId !== '' ? String(resolvedStoreId) : '',
                                 });
                                 setIsUserModalOpen(true);
                               }}
@@ -831,10 +818,11 @@ const Stores = () => {
                 <input
                   type="password"
                   required={!editingStore}
+                  minLength={8}
                   value={storeForm.password}
                   onChange={(e) => setStoreForm({ ...storeForm, password: e.target.value })}
                   className="premium-input"
-                  placeholder="Minimal 6 karakter"
+                  placeholder="Minimal 8 karakter"
                 />
               </div>
 
@@ -1023,10 +1011,21 @@ const Stores = () => {
                 <input
                   type="password"
                   required={!editingUser}
+                  minLength={
+                    (userForm.roles[0] || 'Kasir') === 'Superadmin' ||
+                    (userForm.roles[0] || 'Kasir') === 'Developer'
+                      ? 8
+                      : 6
+                  }
                   value={userForm.password}
                   onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
                   className="premium-input"
-                  placeholder="Minimal 6 karakter"
+                  placeholder={
+                    (userForm.roles[0] || 'Kasir') === 'Superadmin' ||
+                    (userForm.roles[0] || 'Kasir') === 'Developer'
+                      ? 'Minimal 8 karakter (Superadmin / Developer)'
+                      : 'Minimal 6 karakter (PIN / Password Kasir)'
+                  }
                 />
               </div>
 
@@ -1086,6 +1085,27 @@ const Stores = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(deleteUserTarget)}
+        title="Hapus Pengguna"
+        message={
+          <>
+            Yakin ingin menghapus pengguna{' '}
+            <strong style={{ color: 'var(--text-main)' }}>&ldquo;{deleteUserTarget?.name}&rdquo;</strong>?
+            <br />
+            <span style={{ color: 'var(--danger)', fontSize: '0.82rem' }}>
+              Tindakan ini tidak dapat dibatalkan.
+            </span>
+          </>
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        confirmVariant="danger"
+        onConfirm={confirmDeleteUser}
+        onCancel={() => !isDeletingUser && setDeleteUserTarget(null)}
+        loading={isDeletingUser}
+      />
     </div>
   );
 };

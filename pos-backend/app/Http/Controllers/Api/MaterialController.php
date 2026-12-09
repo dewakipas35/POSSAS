@@ -35,7 +35,7 @@ class MaterialController extends Controller
                 ),
             ],
             'unit' => 'required|string',
-            'cost' => 'required|numeric|min:0',
+            'cost' => 'required|numeric|min:0|max:999999999999',
         ]);
 
         // Perbaikan: Stok awal selalu 0, gunakan fitur Adjust Stock agar tercatat Jurnal
@@ -71,7 +71,7 @@ class MaterialController extends Controller
                     ->where(fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')),
             ],
             'unit' => 'required|string',
-            'cost' => 'required|numeric|min:0',
+            'cost' => 'required|numeric|min:0|max:999999999999',
         ]);
 
         $material->update($validated);
@@ -192,13 +192,18 @@ class MaterialController extends Controller
                     'journalable_type' => get_class($adjustment),
                 ]);
             } elseif ($quantityChange > 0) {
-                // Jika stok bertambah (keuntungan/ditemukan)
+                $isInitialStock = filter_var($validatedData['is_initial_stock'] ?? false, FILTER_VALIDATE_BOOLEAN)
+                    || strtolower((string) ($validatedData['adjustment_reason'] ?? '')) === 'initial_stock';
+                $creditCode = $isInitialStock ? '3101' : '4102';
                 $gainAmount = $quantityChange * (float) $material->cost;
-                // Akun '4102' adalah 'Pendapatan Lain-lain'
-                $incomeAccount = Account::withoutGlobalScopes()
+                $creditAccount = Account::withoutGlobalScopes()
                     ->where('store_id', $storeId)
-                    ->where('code', '4102')
-                    ->first() ?? Account::where('code', '4102')->firstOrFail();
+                    ->where('code', $creditCode)
+                    ->first() ?? Account::where('code', $creditCode)->firstOrFail();
+
+                $description = $isInitialStock
+                    ? "Penyesuaian Stok Awal (Modal): {$material->name}"
+                    : "Penyesuaian Stok: {$material->name}";
 
                 // Jurnal Debit: Persediaan bertambah
                 JournalEntry::create([
@@ -207,19 +212,19 @@ class MaterialController extends Controller
                     'date'             => now(),
                     'debit'            => $gainAmount,
                     'credit'           => 0,
-                    'description'      => "Penyesuaian Stok: {$material->name}",
+                    'description'      => $description,
                     'journalable_id'   => $adjustment->id,
                     'journalable_type' => get_class($adjustment),
                 ]);
 
-                // Jurnal Kredit: Pendapatan bertambah
+                // Jurnal Kredit: Modal Awal (3101) untuk stok awal, atau Pendapatan Lain-lain (4102)
                 JournalEntry::create([
                     'store_id'         => $storeId,
-                    'account_id'       => $incomeAccount->id,
+                    'account_id'       => $creditAccount->id,
                     'date'             => now(),
                     'debit'            => 0,
                     'credit'           => $gainAmount,
-                    'description'      => "Penyesuaian Stok: {$material->name}",
+                    'description'      => $description,
                     'journalable_id'   => $adjustment->id,
                     'journalable_type' => get_class($adjustment),
                 ]);

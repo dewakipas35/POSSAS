@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { CreditCard, Banknote, Edit2, Trash2, Plus, X, Search, CheckCircle, XCircle, Info } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -12,6 +13,8 @@ const PaymentMethods = () => {
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isConfirmLoading, setIsConfirmLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   
   const [formData, setFormData] = useState({
@@ -96,25 +99,23 @@ const PaymentMethods = () => {
     }
   };
 
-  const handleDelete = async (id) => {
-    toast((t) => (
-      <div style={{ textAlign: 'center' }}>
-        <p style={{ fontWeight: 'bold', marginBottom: '1rem' }}>Yakin ingin menghapus metode pembayaran ini?</p>
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-          <button className="btn-outline" onClick={() => toast.dismiss(t.id)} style={{ padding: '0.5rem 1rem', borderRadius: '8px', flex: 1 }}>Batal</button>
-          <button onClick={async () => {
-            toast.dismiss(t.id);
-            try {
-              await api.delete(`/payment-methods/${id}`);
-              toast.success('Metode pembayaran berhasil dihapus');
-              fetchPaymentMethods();
-            } catch (error) {
-              toast.error(error.response?.data?.message || 'Metode pembayaran ini sedang digunakan dan tidak dapat dihapus');
-            }
-          }} style={{ background: 'var(--danger)', color: 'white', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer', flex: 1, fontWeight: 'bold' }}>Ya, Hapus</button>
-        </div>
-      </div>
-    ), { duration: Infinity, id: 'delete-payment-method' });
+  const handleDelete = (id, name = '') => {
+    setDeleteTarget({ id, name });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || isConfirmLoading) return;
+    setIsConfirmLoading(true);
+    try {
+      await api.delete(`/payment-methods/${deleteTarget.id}`);
+      toast.success('Metode pembayaran berhasil dihapus');
+      fetchPaymentMethods();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Metode pembayaran ini sedang digunakan dan tidak dapat dihapus');
+    } finally {
+      setIsConfirmLoading(false);
+      setDeleteTarget(null);
+    }
   };
 
   const filteredMethods = paymentMethods.filter(method => 
@@ -211,7 +212,7 @@ const PaymentMethods = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDelete(method.id)}
+                          onClick={() => handleDelete(method.id, method.name)}
                           className="dt-action-btn icon-only danger"
                           title="Hapus Metode"
                           aria-label="Hapus Metode"
@@ -344,6 +345,26 @@ const PaymentMethods = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Hapus Metode Pembayaran"
+        message={
+          deleteTarget?.name ? (
+            <>
+              Yakin ingin menghapus metode pembayaran <strong>&ldquo;{deleteTarget.name}&rdquo;</strong>?
+            </>
+          ) : (
+            'Yakin ingin menghapus metode pembayaran ini?'
+          )
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        confirmVariant="danger"
+        onConfirm={handleConfirmDelete}
+        onCancel={() => { if (!isConfirmLoading) setDeleteTarget(null); }}
+        loading={isConfirmLoading}
+      />
     </div>
   );
 };

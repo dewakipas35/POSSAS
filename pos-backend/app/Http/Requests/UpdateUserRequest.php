@@ -27,6 +27,15 @@ class UpdateUserRequest extends FormRequest
                 : $targetUser?->store_id)
             : Auth::user()?->store_id;
 
+        $incomingRoles = $this->input('roles');
+        $effectiveRoles = is_array($incomingRoles) && count($incomingRoles) > 0
+            ? $incomingRoles
+            : ($targetUser ? $targetUser->getRoleNames()->all() : []);
+        $isPrivilegedRole = collect($effectiveRoles)->contains(
+            fn ($role) => in_array(strtolower((string) $role), ['superadmin', 'developer'], true)
+        );
+        $minPasswordLength = $isPrivilegedRole ? 8 : 6;
+
         return [
             'store_id' => ['sometimes', 'nullable', 'integer', 'exists:stores,id'],
             'name' => 'required|string|max:255',
@@ -42,7 +51,7 @@ class UpdateUserRequest extends FormRequest
             'phone' => ['nullable', 'string', 'max:25', Rule::unique('users', 'phone')->ignore($targetUserId)],
             'otp' => 'nullable|string|size:6',
             'current_password' => 'nullable|string',
-            'password' => 'nullable|string|min:6',
+            'password' => ['nullable', 'string', "min:{$minPasswordLength}"],
             'roles' => 'sometimes|required|array|min:1',
             'roles.*' => [
                 'string',
@@ -53,6 +62,13 @@ class UpdateUserRequest extends FormRequest
                     }
                 },
             ],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'password.min' => 'Kata sandi minimal :min karakter.',
         ];
     }
 

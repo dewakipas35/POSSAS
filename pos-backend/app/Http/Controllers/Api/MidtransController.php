@@ -7,6 +7,7 @@ use App\Models\Account;
 use App\Models\JournalEntry;
 use App\Models\Sale;
 use App\Models\Product;
+use App\Models\Setting;
 use App\Models\StockMovement;
 use App\Services\MidtransService;
 use App\Support\StoreBroadcaster;
@@ -33,7 +34,7 @@ class MidtransController extends Controller
         $fraudStatus = $payload['fraud_status'] ?? null;
         $transactionId = $payload['transaction_id'] ?? null;
 
-        if (!$orderId || !$statusCode || !$grossAmount || !$signatureKey) {
+        if (!$orderId || !$statusCode || !isset($payload['gross_amount']) || $payload['gross_amount'] === '' || !$signatureKey) {
             return response()->json(['message' => 'Invalid webhook payload'], 400);
         }
 
@@ -56,16 +57,80 @@ class MidtransController extends Controller
         $midtransService->forStore($sale->store_id);
 
         // 2. Verifikasi Keamanan Signature Hash
-        if (!$midtransService->verifySignature($orderId, $statusCode, $grossAmount, $signatureKey)) {
+        if (!$midtransService->verifySignature((string) $orderId, (string) $statusCode, (string) $grossAmount, (string) $signatureKey)) {
             Log::warning('Midtrans Webhook Signature Mismatch: ' . json_encode($payload));
             return response()->json(['message' => 'Invalid signature hash'], 403);
         }
 
-        // 3. Proses Status Pembayaran
+        // 3. Proses Status Pembayaran + Validasi gross_amount
         $broadcastEvents = [];
-        DB::transaction(function () use ($sale, $transactionStatus, $paymentType, $fraudStatus, $transactionId, &$broadcastEvents) {
+        $amountMismatch = false;
+
+        DB::transaction(function () use (
+            $sale,
+            $payload,
+            $orderId,
+            $grossAmount,
+            $transactionStatus,
+            $paymentType,
+            $fraudStatus,
+            $transactionId,
+            &$broadcastEvents,
+            &$amountMismatch
+        ) {
             $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
             if (!$lockedSale) {
+                return;
+            }
+
+            // Validasi kecocokan nominal gross_amount terhadap final_amount transaksi
+            if (
+                !isset($payload['gross_amount'])
+                || !is_numeric($payload['gross_amount'])
+                || abs((float) $payload['gross_amount'] - (float) $lockedSale->final_amount) > 0.01
+            ) {
+                Log::warning('Midtrans Webhook gross_amount mismatch rejected', [
+                    'sale_id' => $lockedSale->id,
+                    'store_id' => $lockedSale->store_id,
+                    'order_id' => $orderId,
+                    'webhook_gross_amount' => $payload['gross_amount'] ?? null,
+                    'sale_final_amount' => $lockedSale->final_amount,
+                    'transaction_status' => $transactionStatus,
+                ]);
+                $amountMismatch = true;
+                return;
+            }
+
+            // Tangani status refund, partial_refund, chargeback secara eksplisit (JANGAN perlakukan sebagai settlement baru)
+            if (in_array($transactionStatus, ['refund', 'partial_refund', 'chargeback', 'partial_chargeback'], true)) {
+                $mappedStatus = match ($transactionStatus) {
+                    'refund' => 'refunded',
+                    'partial_refund' => 'partial_refund',
+                    default => 'chargeback',
+                };
+
+                Log::error("Midtrans Webhook ALERT [{$transactionStatus}] untuk Sale #{$lockedSale->id}", [
+                    'sale_id' => $lockedSale->id,
+                    'store_id' => $lockedSale->store_id,
+                    'order_id' => $orderId,
+                    'transaction_id' => $transactionId,
+                    'transaction_status' => $transactionStatus,
+                    'previous_payment_status' => $lockedSale->payment_status,
+                    'gross_amount' => $grossAmount,
+                    'refund_amount' => $payload['refund_amount'] ?? null,
+                ]);
+
+                $lockedSale->payment_status = $mappedStatus;
+                if ($transactionId) {
+                    $lockedSale->midtrans_transaction_id = $transactionId;
+                }
+                if ($paymentType) {
+                    $lockedSale->midtrans_payment_type = $paymentType;
+                }
+                $lockedSale->save();
+
+                $broadcastEvents[] = [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', $mappedStatus, $lockedSale->id];
+                $broadcastEvents[] = [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', $mappedStatus, $lockedSale->id];
                 return;
             }
 
@@ -77,26 +142,65 @@ class MidtransController extends Controller
             }
 
             if ($isSuccess) {
-                if ($lockedSale->payment_status !== 'paid') {
-                    $lockedSale->payment_status = 'paid';
-                    $lockedSale->midtrans_transaction_id = $transactionId;
-                    $lockedSale->midtrans_payment_type = $paymentType;
+                if ($lockedSale->payment_status === 'paid') {
+                    return;
+                }
+
+                // Late settlement setelah cancel/expire -> WAJIB flag needs_reconciliation & log critical (jangan abaikan & jangan potong stok diam-diam)
+                if (in_array($lockedSale->payment_status, ['cancelled', 'expired'], true)) {
+                    Log::critical('[LATE_SETTLEMENT_AFTER_CANCEL] Midtrans mengirim settlement/capture untuk transaksi yang sudah dibatalkan/kedaluwarsa.', [
+                        'sale_id' => $lockedSale->id,
+                        'store_id' => $lockedSale->store_id,
+                        'order_id' => $orderId,
+                        'transaction_id' => $transactionId,
+                        'transaction_status' => $transactionStatus,
+                        'previous_payment_status' => $lockedSale->payment_status,
+                        'gross_amount' => $grossAmount,
+                        'payment_type' => $paymentType,
+                    ]);
+
+                    $lockedSale->payment_status = 'needs_reconciliation';
+                    if ($transactionId) {
+                        $lockedSale->midtrans_transaction_id = $transactionId;
+                    }
+                    if ($paymentType) {
+                        $lockedSale->midtrans_payment_type = $paymentType;
+                    }
                     $lockedSale->save();
 
-                    // 1. Potong stok produk & catat mutasi keluar saat pembayaran QRIS lunas
-                    $this->deductStock($lockedSale);
-
-                    // 2. Buat Jurnal Akuntansi Non-Tunai ke Akun Bank (1102) jika belum ada
-                    $this->createAccountingJournals($lockedSale);
-
-                    $broadcastEvents = [
-                        [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $lockedSale->id],
-                        [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $lockedSale->id],
-                        [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $lockedSale->id],
-                    ];
+                    $broadcastEvents[] = [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'needs_reconciliation', $lockedSale->id];
+                    return;
                 }
-            } elseif (in_array($transactionStatus, ['cancel', 'deny', 'expire'])) {
-                if (!in_array($lockedSale->payment_status, ['paid', 'expired', 'cancelled'], true)) {
+
+                // Jangan timpa status rekonsiliasi/refund/chargeback kembali menjadi paid
+                if (in_array($lockedSale->payment_status, ['needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
+                    Log::warning('Midtrans Webhook ignored settlement for terminal/reconciliation sale', [
+                        'sale_id' => $lockedSale->id,
+                        'current_payment_status' => $lockedSale->payment_status,
+                        'order_id' => $orderId,
+                        'transaction_id' => $transactionId,
+                    ]);
+                    return;
+                }
+
+                $lockedSale->payment_status = 'paid';
+                $lockedSale->midtrans_transaction_id = $transactionId;
+                $lockedSale->midtrans_payment_type = $paymentType;
+                $lockedSale->save();
+
+                // 1. Potong stok produk & catat mutasi keluar saat pembayaran QRIS lunas
+                $this->deductStock($lockedSale);
+
+                // 2. Buat Jurnal Akuntansi Non-Tunai ke Akun Bank (1102) + MDR/Fee (5102) jika ada
+                $this->createAccountingJournals($lockedSale);
+
+                $broadcastEvents = [
+                    [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $lockedSale->id],
+                    [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $lockedSale->id],
+                    [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $lockedSale->id],
+                ];
+            } elseif (in_array($transactionStatus, ['cancel', 'deny', 'expire'], true)) {
+                if (!in_array($lockedSale->payment_status, ['paid', 'expired', 'cancelled', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
                     $lockedSale->payment_status = 'expired';
                     $lockedSale->save();
 
@@ -108,7 +212,7 @@ class MidtransController extends Controller
                     }
                 }
             } elseif ($transactionStatus === 'pending') {
-                if (!in_array($lockedSale->payment_status, ['paid', 'expired', 'cancelled'], true)) {
+                if (!in_array($lockedSale->payment_status, ['paid', 'expired', 'cancelled', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
                     $lockedSale->payment_status = 'pending';
                     $lockedSale->midtrans_transaction_id = $transactionId;
                     $lockedSale->midtrans_payment_type = $paymentType;
@@ -116,6 +220,12 @@ class MidtransController extends Controller
                 }
             }
         });
+
+        if ($amountMismatch) {
+            return response()->json([
+                'message' => 'Nominal gross_amount tidak sesuai dengan total transaksi.',
+            ], 422);
+        }
 
         if (!empty($broadcastEvents)) {
             StoreBroadcaster::dispatchMany($sale->store_id, $broadcastEvents);
@@ -129,8 +239,8 @@ class MidtransController extends Controller
      */
     public function checkStatus(Sale $sale, MidtransService $midtransService)
     {
-        // 1. Jika sudah lunas, kedaluwarsa, atau dibatalkan, langsung kembalikan status DB lokal (cepat < 2ms)
-        if (in_array($sale->payment_status, ['paid', 'expired', 'cancelled'])) {
+        // 1. Jika sudah berstatus terminal/rekonsiliasi, langsung kembalikan status DB lokal (cepat < 2ms)
+        if (in_array($sale->payment_status, ['paid', 'expired', 'cancelled', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
             return response()->json([
                 'status' => $sale->payment_status,
                 'sale' => $sale->load(['details.product', 'paymentMethod']),
@@ -159,66 +269,125 @@ class MidtransController extends Controller
                 $paymentType = $midtransStatus['payment_type'] ?? 'qris';
                 $transactionId = $midtransStatus['transaction_id'] ?? null;
 
-                $isSuccess = false;
-                if ($transactionStatus === 'capture') {
-                    $isSuccess = ($fraudStatus === 'accept');
-                } elseif ($transactionStatus === 'settlement') {
-                    $isSuccess = true;
-                }
-
-                if ($isSuccess && $sale->payment_status !== 'paid') {
-                    $didMarkPaid = false;
-                    DB::transaction(function () use ($sale, $transactionId, $paymentType, &$didMarkPaid) {
+                if (in_array($transactionStatus, ['refund', 'partial_refund', 'chargeback', 'partial_chargeback'], true)) {
+                    $mappedStatus = match ($transactionStatus) {
+                        'refund' => 'refunded',
+                        'partial_refund' => 'partial_refund',
+                        default => 'chargeback',
+                    };
+                    Log::error("Midtrans checkStatus ALERT [{$transactionStatus}] untuk Sale #{$sale->id}", [
+                        'sale_id' => $sale->id,
+                        'order_id' => $sale->midtrans_order_id,
+                        'transaction_id' => $transactionId,
+                    ]);
+                    DB::transaction(function () use ($sale, $mappedStatus, $transactionId, $paymentType) {
                         $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
-                        if (!$lockedSale || $lockedSale->payment_status === 'paid') {
+                        if (!$lockedSale) {
                             return;
                         }
-
-                        $lockedSale->payment_status = 'paid';
-                        $lockedSale->midtrans_transaction_id = $transactionId;
-                        $lockedSale->midtrans_payment_type = $paymentType;
+                        $lockedSale->payment_status = $mappedStatus;
+                        if ($transactionId) {
+                            $lockedSale->midtrans_transaction_id = $transactionId;
+                        }
+                        if ($paymentType) {
+                            $lockedSale->midtrans_payment_type = $paymentType;
+                        }
                         $lockedSale->save();
-
-                        // Potong stok produk & catat mutasi keluar saat pembayaran QRIS lunas
-                        $this->deductStock($lockedSale);
-
-                        $this->createAccountingJournals($lockedSale);
-                        $didMarkPaid = true;
                     });
-
                     $sale->refresh();
-
-                    if ($didMarkPaid) {
-                        StoreBroadcaster::dispatchMany($sale->store_id, [
-                            [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $sale->id],
-                            [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $sale->id],
-                            [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $sale->id],
-                        ]);
+                } else {
+                    $isSuccess = false;
+                    if ($transactionStatus === 'capture') {
+                        $isSuccess = ($fraudStatus === 'accept');
+                    } elseif ($transactionStatus === 'settlement') {
+                        $isSuccess = true;
                     }
-                } elseif (in_array($transactionStatus, ['cancel', 'deny', 'expire']) && !in_array($sale->payment_status, ['paid', 'expired', 'cancelled'], true)) {
-                    $didMarkExpired = false;
-                    $restoredStock = false;
-                    DB::transaction(function () use ($sale, &$didMarkExpired, &$restoredStock) {
-                        $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
-                        if (!$lockedSale || in_array($lockedSale->payment_status, ['paid', 'expired', 'cancelled'], true)) {
-                            return;
+
+                    if ($isSuccess && $sale->payment_status !== 'paid') {
+                        $didMarkPaid = false;
+                        $didFlagReconciliation = false;
+                        DB::transaction(function () use ($sale, $transactionId, $paymentType, $transactionStatus, &$didMarkPaid, &$didFlagReconciliation) {
+                            $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
+                            if (!$lockedSale || $lockedSale->payment_status === 'paid') {
+                                return;
+                            }
+
+                            if (in_array($lockedSale->payment_status, ['cancelled', 'expired'], true)) {
+                                Log::critical('[LATE_SETTLEMENT_AFTER_CANCEL] Midtrans checkStatus menemukan settlement/capture untuk transaksi yang sudah dibatalkan/kedaluwarsa.', [
+                                    'sale_id' => $lockedSale->id,
+                                    'store_id' => $lockedSale->store_id,
+                                    'order_id' => $lockedSale->midtrans_order_id,
+                                    'transaction_id' => $transactionId,
+                                    'transaction_status' => $transactionStatus,
+                                    'previous_payment_status' => $lockedSale->payment_status,
+                                    'gross_amount' => $lockedSale->final_amount,
+                                ]);
+                                $lockedSale->payment_status = 'needs_reconciliation';
+                                if ($transactionId) {
+                                    $lockedSale->midtrans_transaction_id = $transactionId;
+                                }
+                                if ($paymentType) {
+                                    $lockedSale->midtrans_payment_type = $paymentType;
+                                }
+                                $lockedSale->save();
+                                $didFlagReconciliation = true;
+                                return;
+                            }
+
+                            if (in_array($lockedSale->payment_status, ['needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
+                                return;
+                            }
+
+                            $lockedSale->payment_status = 'paid';
+                            $lockedSale->midtrans_transaction_id = $transactionId;
+                            $lockedSale->midtrans_payment_type = $paymentType;
+                            $lockedSale->save();
+
+                            // Potong stok produk & catat mutasi keluar saat pembayaran QRIS lunas
+                            $this->deductStock($lockedSale);
+
+                            $this->createAccountingJournals($lockedSale);
+                            $didMarkPaid = true;
+                        });
+
+                        $sale->refresh();
+
+                        if ($didMarkPaid) {
+                            StoreBroadcaster::dispatchMany($sale->store_id, [
+                                [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $sale->id],
+                                [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $sale->id],
+                                [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $sale->id],
+                            ]);
+                        } elseif ($didFlagReconciliation) {
+                            StoreBroadcaster::dispatchMany($sale->store_id, [
+                                [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'needs_reconciliation', $sale->id],
+                            ]);
                         }
+                    } elseif (in_array($transactionStatus, ['cancel', 'deny', 'expire'], true) && !in_array($sale->payment_status, ['paid', 'expired', 'cancelled', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
+                        $didMarkExpired = false;
+                        $restoredStock = false;
+                        DB::transaction(function () use ($sale, &$didMarkExpired, &$restoredStock) {
+                            $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
+                            if (!$lockedSale || in_array($lockedSale->payment_status, ['paid', 'expired', 'cancelled', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
+                                return;
+                            }
 
-                        $lockedSale->payment_status = 'expired';
-                        $lockedSale->save();
-                        $didMarkExpired = true;
+                            $lockedSale->payment_status = 'expired';
+                            $lockedSale->save();
+                            $didMarkExpired = true;
 
-                        // Kembalikan stok produk HANYA jika sebelumnya sempat terpotong dan belum pernah direstorasi
-                        $restoredStock = $this->restoreStockIfDeducted($lockedSale);
-                    });
-                    $sale->refresh();
+                            // Kembalikan stok produk HANYA jika sebelumnya sempat terpotong dan belum pernah direstorasi
+                            $restoredStock = $this->restoreStockIfDeducted($lockedSale);
+                        });
+                        $sale->refresh();
 
-                    if ($didMarkExpired) {
-                        $events = [[StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'expired', $sale->id]];
-                        if ($restoredStock) {
-                            $events[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_restored', $sale->id];
+                        if ($didMarkExpired) {
+                            $events = [[StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'expired', $sale->id]];
+                            if ($restoredStock) {
+                                $events[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_restored', $sale->id];
+                            }
+                            StoreBroadcaster::dispatchMany($sale->store_id, $events);
                         }
-                        StoreBroadcaster::dispatchMany($sale->store_id, $events);
                     }
                 }
             }
@@ -247,11 +416,11 @@ class MidtransController extends Controller
         return DB::transaction(function () use ($sale) {
             $lockedSale = Sale::lockForUpdate()->find($sale->id);
 
-            // Jika transaksi sudah kedaluwarsa atau dibatalkan, tolak perubahan status menjadi paid
-            if (in_array($lockedSale->payment_status, ['expired', 'cancelled'])) {
+            // Jika transaksi sudah kedaluwarsa, dibatalkan, atau berstatus rekonsiliasi/refund, tolak perubahan status menjadi paid
+            if (in_array($lockedSale->payment_status, ['expired', 'cancelled', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
                 return response()->json([
                     'status' => $lockedSale->payment_status,
-                    'message' => 'Transaksi sudah kedaluwarsa atau dibatalkan.',
+                    'message' => 'Transaksi sudah kedaluwarsa, dibatalkan, atau tidak dapat dilunasi ulang.',
                     'sale' => $lockedSale->load(['details.product', 'paymentMethod']),
                 ], 422);
             }
@@ -295,7 +464,7 @@ class MidtransController extends Controller
         $storeId = $sale->store_id;
 
         // Ambil akun yang tepat khusus untuk toko ini (bahkan saat request webhook tanpa Auth)
-        $bankAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1102')->first() 
+        $bankAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1102')->first()
             ?? Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1101')->firstOrFail();
         $revenueAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '4101')->firstOrFail();
         $discountAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5103')->firstOrFail();
@@ -315,17 +484,87 @@ class MidtransController extends Controller
             $totalCost += $unitCost * $detail->quantity;
         }
 
-        // 1. Debit Bank/Midtrans (1102)
-        JournalEntry::create([
-            'store_id' => $storeId,
-            'account_id' => $bankAccount->id,
-            'date' => now(),
-            'debit' => $sale->final_amount,
-            'credit' => 0,
-            'description' => "Penjualan QRIS/Midtrans #{$sale->id}",
-            'journalable_id' => $sale->id,
-            'journalable_type' => Sale::class
-        ]);
+        // Hitung biaya MDR / Platform Fee untuk transaksi gateway platform (bukan store_custom)
+        // Jika setting global tidak dikonfigurasi (0/null), $mdrFee = 0 agar backward-compatible.
+        $mdrFee = 0.0;
+        if (($sale->gateway_type ?? 'platform_developer') !== 'store_custom') {
+            $feeSettings = Setting::withoutGlobalScopes()
+                ->whereNull('store_id')
+                ->whereIn('key', [
+                    'midtrans_mdr_percent',
+                    'platform_mdr_percent',
+                    'qris_mdr_percent',
+                    'platform_fee_percent',
+                    'platform_fee_fixed',
+                    'platform_fee_flat',
+                ])
+                ->pluck('value', 'key');
+
+            $mdrPercent = max(0.0, (float) (
+                $feeSettings['midtrans_mdr_percent']
+                ?? $feeSettings['platform_mdr_percent']
+                ?? $feeSettings['qris_mdr_percent']
+                ?? 0
+            ));
+            $platformPercent = max(0.0, (float) ($feeSettings['platform_fee_percent'] ?? 0));
+            $flatFee = max(0.0, (float) (
+                $feeSettings['platform_fee_fixed']
+                ?? $feeSettings['platform_fee_flat']
+                ?? 0
+            ));
+
+            if ($mdrPercent > 0 || $platformPercent > 0 || $flatFee > 0) {
+                $mdrAmount = $mdrPercent > 0 ? round(((float) $sale->final_amount * $mdrPercent) / 100, 2) : 0.0;
+                $platformAmount = $platformPercent > 0 ? round(((float) $sale->final_amount * $platformPercent) / 100, 2) : 0.0;
+                $mdrFee = min((float) $sale->final_amount, round($mdrAmount + $platformAmount + $flatFee, 2));
+            }
+        }
+
+        $mdrExpenseAccount = $mdrFee > 0
+            ? Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5102')->first()
+            : null;
+
+        if ($mdrFee > 0 && $mdrExpenseAccount) {
+            $netToBank = round((float) $sale->final_amount - $mdrFee, 2);
+
+            // 1a. Debit Bank/Midtrans (1102) sebesar nominal bersih setelah MDR & fee platform
+            if ($netToBank > 0) {
+                JournalEntry::create([
+                    'store_id' => $storeId,
+                    'account_id' => $bankAccount->id,
+                    'date' => now(),
+                    'debit' => $netToBank,
+                    'credit' => 0,
+                    'description' => "Penjualan QRIS/Midtrans #{$sale->id}",
+                    'journalable_id' => $sale->id,
+                    'journalable_type' => Sale::class
+                ]);
+            }
+
+            // 1b. Debit Biaya Operasional / MDR Platform (5102)
+            JournalEntry::create([
+                'store_id' => $storeId,
+                'account_id' => $mdrExpenseAccount->id,
+                'date' => now(),
+                'debit' => $mdrFee,
+                'credit' => 0,
+                'description' => "Biaya MDR / Platform QRIS/Midtrans #{$sale->id}",
+                'journalable_id' => $sale->id,
+                'journalable_type' => Sale::class
+            ]);
+        } else {
+            // 1. Debit Bank/Midtrans (1102) penuh
+            JournalEntry::create([
+                'store_id' => $storeId,
+                'account_id' => $bankAccount->id,
+                'date' => now(),
+                'debit' => $sale->final_amount,
+                'credit' => 0,
+                'description' => "Penjualan QRIS/Midtrans #{$sale->id}",
+                'journalable_id' => $sale->id,
+                'journalable_type' => Sale::class
+            ]);
+        }
 
         // 2. Debit Diskon jika ada
         if ($sale->discount_amount > 0) {
@@ -438,11 +677,9 @@ class MidtransController extends Controller
             $requiredByProduct[$detail->product_id] = ($requiredByProduct[$detail->product_id] ?? 0) + (int) $detail->quantity;
         }
 
-        $oversoldProducts = [];
         foreach ($requiredByProduct as $productId => $requiredQty) {
             $product = $lockedProducts[$productId];
             if ((int) $product->stock < $requiredQty) {
-                $oversoldProducts[$productId] = true;
                 Log::error("Midtrans deductStock OVERSOLD ALERT: Stok tidak mencukupi saat settlement untuk Product #{$product->id} ({$product->name}) pada Sale #{$sale->id}. Tersedia: {$product->stock}, Dibutuhkan: {$requiredQty}. Transaksi tetap dibukukan sebagai paid dan stok di-clamp ke 0.");
             }
         }
@@ -453,22 +690,24 @@ class MidtransController extends Controller
                 continue;
             }
 
-            $currentStock = (int) $product->stock;
+            $currentStock = max(0, (int) $product->stock);
             $qty = (int) $detail->quantity;
-            $newStock = max(0, $currentStock - $qty);
-            $product->stock = $newStock;
+            $deducted = min($currentStock, $qty);
+            $oversoldQty = $qty - $deducted;
+            $product->stock = $currentStock - $deducted;
             $product->save();
 
-            $oversoldNote = !empty($oversoldProducts[$detail->product_id])
-                ? ' [OVERSOLD - stok di-clamp ke 0, cek fisik stok]'
+            $oversoldNote = $oversoldQty > 0
+                ? " [OVERSOLD - oversold_qty={$oversoldQty}, stok di-clamp ke 0, cek fisik stok]"
                 : '';
 
+            // Catat quantity sesuai jumlah fisik yang benar-benar terpotong agar kartu stok tetap sinkron dengan products.stock
             StockMovement::create([
                 'store_id' => $sale->store_id,
                 'stockable_id' => $detail->product_id,
                 'stockable_type' => Product::class,
                 'movement_type' => 'OUT',
-                'quantity' => $qty,
+                'quantity' => $deducted,
                 'sourceable_id' => $sale->id,
                 'sourceable_type' => Sale::class,
                 'notes' => "Pemotongan stok pembayaran Midtrans/QRIS Sale #{$sale->id}{$oversoldNote}",
@@ -482,12 +721,14 @@ class MidtransController extends Controller
      */
     protected function restoreStockIfDeducted(Sale $lockedSale): bool
     {
-        $hadStockMoved = StockMovement::where('sourceable_id', $lockedSale->id)
+        $outByProduct = StockMovement::where('sourceable_id', $lockedSale->id)
             ->where('sourceable_type', Sale::class)
             ->where('movement_type', 'OUT')
-            ->exists();
+            ->selectRaw('stockable_id, COALESCE(SUM(quantity), 0) as total_out')
+            ->groupBy('stockable_id')
+            ->pluck('total_out', 'stockable_id');
 
-        if (!$hadStockMoved) {
+        if ($outByProduct->isEmpty()) {
             return false;
         }
 
@@ -500,14 +741,13 @@ class MidtransController extends Controller
             return false;
         }
 
-        // Agregasi kuantitas per produk agar aman meski terdapat baris detail produk yang sama
-        $qtyByProduct = [];
-        foreach ($lockedSale->details()->orderBy('product_id')->get() as $detail) {
-            $qtyByProduct[$detail->product_id] = ($qtyByProduct[$detail->product_id] ?? 0) + (int) $detail->quantity;
-        }
-
         $restored = false;
-        foreach ($qtyByProduct as $productId => $qty) {
+        foreach ($outByProduct as $productId => $qtyRaw) {
+            $qty = (int) $qtyRaw;
+            if ($qty <= 0) {
+                continue;
+            }
+
             $itemAlreadyRestored = StockMovement::where('store_id', $lockedSale->store_id)
                 ->where('stockable_id', $productId)
                 ->where('stockable_type', Product::class)
@@ -545,12 +785,66 @@ class MidtransController extends Controller
     }
 
     /**
-     * Batalkan transaksi QRIS yang masih berstatus pending oleh kasir
+     * Batalkan transaksi QRIS yang masih berstatus pending oleh kasir.
+     * Sebelum membatalkan secara lokal, hubungi Midtrans Cancel API untuk mencegah
+     * pembatalan lokal pada transaksi yang sebenarnya sudah dibayar pelanggan.
      */
-    public function cancelPendingPayment(Sale $sale)
+    public function cancelPendingPayment(Sale $sale, MidtransService $midtransService)
     {
-        if ($sale->payment_status === 'paid') {
-            return response()->json(['message' => 'Transaksi yang sudah lunas tidak dapat dibatalkan.'], 422);
+        if (in_array($sale->payment_status, ['paid', 'needs_reconciliation'], true)) {
+            return response()->json([
+                'status' => $sale->payment_status,
+                'message' => 'Transaksi yang sudah lunas atau menunggu rekonsiliasi tidak dapat dibatalkan.',
+            ], 422);
+        }
+
+        $isDemo = (!empty($sale->midtrans_snap_token) && str_starts_with((string) $sale->midtrans_snap_token, 'DEMO-'))
+            || (!empty($sale->midtrans_order_id) && str_starts_with((string) $sale->midtrans_order_id, 'DEMO-'));
+
+        // Untuk transaksi real yang masih pending, batalkan terlebih dahulu di sisi Midtrans
+        if (!$isDemo && !empty($sale->midtrans_order_id) && !in_array($sale->payment_status, ['expired', 'cancelled'], true)) {
+            $midtransService->forStore($sale->store_id);
+            $cancelResult = $midtransService->cancelTransaction($sale->midtrans_order_id);
+
+            if (!empty($cancelResult['already_paid'])) {
+                $didSyncPaid = false;
+                DB::transaction(function () use ($sale, $cancelResult, &$didSyncPaid) {
+                    $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
+                    if (!$lockedSale || $lockedSale->payment_status === 'paid') {
+                        return;
+                    }
+
+                    $lockedSale->payment_status = 'paid';
+                    if (!empty($cancelResult['transaction_id'])) {
+                        $lockedSale->midtrans_transaction_id = $cancelResult['transaction_id'];
+                    }
+                    if (!empty($cancelResult['payment_type'])) {
+                        $lockedSale->midtrans_payment_type = $cancelResult['payment_type'];
+                    }
+                    $lockedSale->save();
+
+                    $this->deductStock($lockedSale);
+                    $this->createAccountingJournals($lockedSale);
+                    $didSyncPaid = true;
+                });
+
+                $sale->refresh();
+
+                if ($didSyncPaid) {
+                    StoreBroadcaster::dispatchMany($sale->store_id, [
+                        [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $sale->id],
+                        [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $sale->id],
+                        [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $sale->id],
+                    ]);
+                }
+
+                return response()->json([
+                    'status' => 'paid',
+                    'already_paid' => true,
+                    'message' => 'Pembayaran sudah berhasil (lunas) di Midtrans sehingga tidak dapat dibatalkan. Status transaksi telah disinkronkan menjadi paid.',
+                    'sale' => $sale->load(['details.product', 'paymentMethod']),
+                ], 422);
+            }
         }
 
         $didCancel = false;
@@ -561,8 +855,8 @@ class MidtransController extends Controller
                 return;
             }
 
-            if ($lockedSale->payment_status === 'paid') {
-                abort(422, 'Transaksi yang sudah lunas tidak dapat dibatalkan.');
+            if (in_array($lockedSale->payment_status, ['paid', 'needs_reconciliation'], true)) {
+                abort(422, 'Transaksi yang sudah lunas atau menunggu rekonsiliasi tidak dapat dibatalkan.');
             }
 
             if (!in_array($lockedSale->payment_status, ['expired', 'cancelled'], true)) {

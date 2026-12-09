@@ -121,16 +121,10 @@ class SaleReturnController extends Controller
             $return->total_refund_amount = $totalNetReturnAmount;
             $return->save();
 
-            // Bagian Jurnal Akuntansi — Tentukan akun pengembalian dana (Kas 1101 atau Bank 1102 sesuai metode bayar asal)
-            $isNonCash = false;
-            $paymentMethod = $lockedSale->paymentMethod;
-            if ($paymentMethod) {
-                $pmName = strtolower($paymentMethod->name ?? '');
-                $pmType = strtolower($paymentMethod->type ?? '');
-                $isNonCash = ($pmType !== 'cash' && !str_contains($pmName, 'tunai') && !str_contains($pmName, 'cash'));
-            }
-
-            $refundAccountCode = $isNonCash ? '1102' : '1101';
+            // Bagian Jurnal Akuntansi — Tentukan akun pengembalian dana secara seragam (Kas 1101 untuk type=cash, Bank 1102 untuk non-cash)
+            $paymentMethod = $lockedSale->paymentMethod()->withoutGlobalScopes()->first();
+            $isCash = $paymentMethod ? $paymentMethod->isCash() : true;
+            $refundAccountCode = $isCash ? '1101' : '1102';
             // Kunci akun kas/bank di dalam transaksi untuk mencegah race condition saldo
             $cashAccount = Account::where('code', $refundAccountCode)->lockForUpdate()->first()
                 ?? Account::where('code', '1101')->lockForUpdate()->firstOrFail();

@@ -243,12 +243,18 @@ class ProductController extends Controller
                     'journalable_type' => \App\Models\StockAdjustment::class
                 ]);
             } else if ($quantityChange > 0) {
-                // Laba/ditemukan
+                $isInitialStock = filter_var($validatedData['is_initial_stock'] ?? false, FILTER_VALIDATE_BOOLEAN)
+                    || strtolower((string) ($validatedData['adjustment_reason'] ?? '')) === 'initial_stock';
+                $creditCode = $isInitialStock ? '3101' : '4102';
                 $gainAmount = $quantityChange * $product->cost;
-                $incomeAccount = \App\Models\Account::withoutGlobalScopes()
+                $creditAccount = \App\Models\Account::withoutGlobalScopes()
                     ->where('store_id', $storeId)
-                    ->where('code', '4102')
-                    ->first() ?? \App\Models\Account::where('code', '4102')->firstOrFail();
+                    ->where('code', $creditCode)
+                    ->first() ?? \App\Models\Account::where('code', $creditCode)->firstOrFail();
+
+                $description = $isInitialStock
+                    ? "Penyesuaian Stok Awal (Modal): {$product->name}"
+                    : "Penyesuaian Stok: {$product->name}";
 
                 \App\Models\JournalEntry::create([
                     'store_id' => $storeId,
@@ -256,18 +262,18 @@ class ProductController extends Controller
                     'date' => now(),
                     'debit' => $gainAmount,
                     'credit' => 0,
-                    'description' => "Penyesuaian Stok: {$product->name}",
+                    'description' => $description,
                     'journalable_id' => $adjustment->id,
                     'journalable_type' => \App\Models\StockAdjustment::class
                 ]);
 
                 \App\Models\JournalEntry::create([
                     'store_id' => $storeId,
-                    'account_id' => $incomeAccount->id,
+                    'account_id' => $creditAccount->id,
                     'date' => now(),
                     'debit' => 0,
                     'credit' => $gainAmount,
-                    'description' => "Penyesuaian Stok: {$product->name}",
+                    'description' => $description,
                     'journalable_id' => $adjustment->id,
                     'journalable_type' => \App\Models\StockAdjustment::class
                 ]);

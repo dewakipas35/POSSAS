@@ -16,13 +16,16 @@ class PaymentController extends Controller
     public function payPurchase(Request $request, ProductPlanning $productPlanning)
     {
         $storeId = $request->user()?->store_id;
-        $accountExists = Rule::exists('accounts', 'id');
-        if (!empty($storeId)) {
-            $accountExists->where(fn ($q) => $q->where('store_id', $storeId));
-        }
+        $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId) {
+            if (!empty($storeId)) {
+                $q->where('store_id', $storeId);
+            }
+            (new Account())->scopeLiquidCashOrBank($q);
+        });
 
         $validated = $request->validate([
             'account_id' => ['required', 'integer', $accountExists], // Akun kas/bank untuk membayar
+            'amount' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999999'],
         ]);
 
         return DB::transaction(function () use ($validated, $productPlanning) {
@@ -64,8 +67,8 @@ class PaymentController extends Controller
             // 1. Ambil dan kunci akun kas/bank di dalam transaksi untuk mencegah race condition saldo
             $cashAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
             
-            if ($cashAccount->code === '1103' || !in_array(strtolower($cashAccount->type), ['aset', 'asset'])) {
-                abort(422, "Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan nilai barang gudang).");
+            if (!$cashAccount->isLiquidCashOrBank()) {
+                abort(422, "Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan persediaan, piutang, atau aset tetap).");
             }
 
             // Validasi saldo terhadap NOMINAL BERSIH setelah retur

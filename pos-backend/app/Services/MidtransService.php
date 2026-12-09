@@ -176,9 +176,13 @@ class MidtransService
 
         if (!$response->successful()) {
             Log::warning('Midtrans Snap API Notice: ' . $response->body());
-            
-            // Jika dalam mode testing / sandbox / dummy key, berikan fallback token demo agar kasir tetap bisa melihat UI QRIS
-            if (!$this->isProduction || str_contains($this->serverKey, 'TEST') || empty($this->serverKey) || str_contains($this->serverKey, 'SB-Mid-server')) {
+
+            // Fallback token demo HANYA diizinkan di local/testing non-production dengan key sandbox/kosong
+            $isDemoKey = empty($this->serverKey)
+                || str_contains($this->serverKey, 'TEST')
+                || str_contains($this->serverKey, 'SB-Mid-server');
+
+            if (!$this->isProduction && app()->environment(['local', 'testing']) && $isDemoKey) {
                 return [
                     'token' => 'DEMO-SNAP-' . $orderId,
                     'redirect_url' => '#',
@@ -248,5 +252,157 @@ class MidtransService
         }
 
         return null;
+    }
+
+    /**
+     * Alias untuk checkStatus() guna konsistensi pemanggilan status transaksi Midtrans
+     */
+    public function getTransactionStatus(string $orderId): ?array
+    {
+        return $this->checkStatus($orderId);
+    }
+
+    /**
+     * Batalkan transaksi di sisi server Midtrans via POST /v2/{orderId}/cancel.
+     * Jika Midtrans mengembalikan 412 (tidak dapat dimodifikasi, misalnya sudah settlement/capture),
+     * periksa status aktual transaksi agar sistem tidak membatalkan transaksi yang sudah dibayar pelanggan.
+     */
+    public function cancelTransaction(string $orderId): array
+    {
+        if (empty($this->serverKey) || str_starts_with($orderId, 'DEMO-')) {
+            return [
+                'cancelled' => true,
+                'already_paid' => false,
+                'status_code' => '200',
+                'transaction_status' => 'cancel',
+                'transaction_id' => null,
+                'payment_type' => null,
+                'fraud_status' => null,
+                'raw' => null,
+                'skipped' => true,
+            ];
+        }
+
+        $url = "{$this->getApiBaseUrl()}/{$orderId}/cancel";
+
+        try {
+            $response = Http::withBasicAuth($this->serverKey, '')
+                ->timeout(5)
+                ->post($url);
+
+            $body = $response->json();
+            if (!is_array($body)) {
+                $body = [];
+            }
+
+            $httpStatus = $response->status();
+            $midtransStatusCode = (string) ($body['status_code'] ?? $httpStatus);
+            $txStatus = $body['transaction_status'] ?? null;
+
+            // 1. Berhasil dibatalkan di Midtrans
+            if ($midtransStatusCode === '200' && $txStatus === 'cancel') {
+                return [
+                    'cancelled' => true,
+                    'already_paid' => false,
+                    'status_code' => '200',
+                    'transaction_status' => 'cancel',
+                    'transaction_id' => $body['transaction_id'] ?? null,
+                    'payment_type' => $body['payment_type'] ?? null,
+                    'fraud_status' => $body['fraud_status'] ?? null,
+                    'raw' => $body,
+                ];
+            }
+
+            // 2. Transaksi belum pernah dibuka/diinisiasi di Midtrans (404) -> aman dibatalkan lokal
+            if ($httpStatus === 404 || $midtransStatusCode === '404') {
+                return [
+                    'cancelled' => true,
+                    'already_paid' => false,
+                    'status_code' => '404',
+                    'transaction_status' => 'not_found',
+                    'transaction_id' => null,
+                    'payment_type' => null,
+                    'fraud_status' => null,
+                    'raw' => $body,
+                ];
+            }
+
+            // 3. 412 (tidak dapat diubah: mungkin sudah settlement/capture atau sudah expire/cancel)
+            //    atau respon sudah memuat status settlement/capture -> cek status aktual
+            if (
+                $httpStatus === 412
+                || $midtransStatusCode === '412'
+                || in_array($txStatus, ['settlement', 'capture'], true)
+            ) {
+                $statusData = $this->checkStatus($orderId);
+                $effective = is_array($statusData) ? $statusData : $body;
+                $effectiveStatus = $effective['transaction_status'] ?? $txStatus;
+                $fraudStatus = $effective['fraud_status'] ?? null;
+
+                $alreadyPaid = $effectiveStatus === 'settlement'
+                    || ($effectiveStatus === 'capture' && ($fraudStatus === 'accept' || $fraudStatus === null));
+
+                return [
+                    'cancelled' => !$alreadyPaid && in_array($effectiveStatus, ['cancel', 'expire', 'deny'], true),
+                    'already_paid' => $alreadyPaid,
+                    'status_code' => $midtransStatusCode,
+                    'transaction_status' => $effectiveStatus,
+                    'transaction_id' => $effective['transaction_id'] ?? null,
+                    'payment_type' => $effective['payment_type'] ?? 'qris',
+                    'fraud_status' => $fraudStatus,
+                    'raw' => $effective,
+                ];
+            }
+
+            // 4. Respon tidak terduga -> cek status sebagai pengaman agar tidak membatalkan transaksi yang sudah dibayar
+            Log::warning("Midtrans cancelTransaction unexpected response for {$orderId}", [
+                'http_status' => $httpStatus,
+                'body' => $body,
+            ]);
+
+            $statusData = $this->checkStatus($orderId);
+            if (is_array($statusData)) {
+                $effectiveStatus = $statusData['transaction_status'] ?? null;
+                $fraudStatus = $statusData['fraud_status'] ?? null;
+                $alreadyPaid = $effectiveStatus === 'settlement'
+                    || ($effectiveStatus === 'capture' && ($fraudStatus === 'accept' || $fraudStatus === null));
+
+                return [
+                    'cancelled' => !$alreadyPaid && in_array($effectiveStatus, ['cancel', 'expire', 'deny'], true),
+                    'already_paid' => $alreadyPaid,
+                    'status_code' => (string) ($statusData['status_code'] ?? $midtransStatusCode),
+                    'transaction_status' => $effectiveStatus,
+                    'transaction_id' => $statusData['transaction_id'] ?? null,
+                    'payment_type' => $statusData['payment_type'] ?? 'qris',
+                    'fraud_status' => $fraudStatus,
+                    'raw' => $statusData,
+                ];
+            }
+
+            return [
+                'cancelled' => false,
+                'already_paid' => false,
+                'status_code' => $midtransStatusCode,
+                'transaction_status' => $txStatus,
+                'transaction_id' => $body['transaction_id'] ?? null,
+                'payment_type' => $body['payment_type'] ?? null,
+                'fraud_status' => $body['fraud_status'] ?? null,
+                'raw' => $body,
+            ];
+        } catch (\Throwable $e) {
+            Log::warning("Midtrans cancelTransaction network/timeout notice for {$orderId}: " . $e->getMessage());
+
+            return [
+                'cancelled' => false,
+                'already_paid' => false,
+                'status_code' => '0',
+                'transaction_status' => null,
+                'transaction_id' => null,
+                'payment_type' => null,
+                'fraud_status' => null,
+                'error' => $e->getMessage(),
+                'raw' => null,
+            ];
+        }
     }
 }

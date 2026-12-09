@@ -164,6 +164,10 @@ class SettingController extends Controller
             }
         }
 
+        if (array_key_exists('store_logo', $normalizedSettings)) {
+            $normalizedSettings['store_logo'] = trim((string) $normalizedSettings['store_logo']);
+        }
+
         // Strict allowlist untuk non-Developer: abaikan seluruh key sistem platform / key tak dikenal
         $isDeveloper = $user && $user->hasRole('Developer');
         if (!$isDeveloper) {
@@ -282,6 +286,18 @@ class SettingController extends Controller
         $mode = $validated['mode'] ?? 'all_data';
         $storeId = $store->id;
 
+        // Blokir reset apabila masih ada payout aktif agar tidak merusak rekonsiliasi pencairan dana
+        $hasActivePayouts = DB::table('payout_requests')
+            ->where('store_id', $storeId)
+            ->whereIn('status', ['pending', 'processing', 'needs_reconciliation'])
+            ->exists();
+
+        if ($hasActivePayouts) {
+            return response()->json([
+                'message' => 'Data toko tidak dapat di-reset karena masih terdapat pengajuan pencairan dana (payout) yang sedang aktif. Harap selesaikan proses pencairan dana terlebih dahulu.',
+            ], 422);
+        }
+
         DB::transaction(function () use ($storeId, $mode) {
             // 1. Ambil ID relasi untuk toko ini
             $saleIds = DB::table('sales')->where('store_id', $storeId)->pluck('id');
@@ -332,9 +348,10 @@ class SettingController extends Controller
             DB::table('purchase_orders')->where('store_id', $storeId)->delete();
             DB::table('productions')->where('store_id', $storeId)->delete();
             DB::table('product_plannings')->where('store_id', $storeId)->delete();
-            DB::table('cashier_sessions')->where('store_id', $storeId)->delete();
-            DB::table('payout_requests')->where('store_id', $storeId)->delete();
+            // Hapus expenses sebelum cashier_sessions agar FK expenses.cashier_session_id tidak dilanggar
             DB::table('expenses')->where('store_id', $storeId)->delete();
+            DB::table('cashier_sessions')->where('store_id', $storeId)->delete();
+            // payout_requests sengaja dipertahankan demi jejak audit keuangan platform
             DB::table('capital_deposits')->where('store_id', $storeId)->delete();
             DB::table('journal_entries')->where('store_id', $storeId)->delete();
             DB::table('stock_adjustments')->where('store_id', $storeId)->delete();

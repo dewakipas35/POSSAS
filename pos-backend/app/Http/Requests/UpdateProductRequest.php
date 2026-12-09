@@ -28,13 +28,13 @@ class UpdateProductRequest extends FormRequest
         return [
             'name' => 'sometimes|required|string|max:255',
             'description' => 'sometimes|nullable|string',
-            'price' => 'sometimes|required|numeric|min:1',
+            'price' => 'sometimes|required|numeric|min:1|max:999999999999',
             'category_id' => [
                 'nullable',
                 'integer',
                 Rule::exists('categories', 'id')->where(fn($q) => $q->where('store_id', $storeId)),
             ],
-            'cost' => 'sometimes|required|numeric|min:0',
+            'cost' => 'sometimes|required|numeric|min:0|max:999999999999',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',
         ];
     }

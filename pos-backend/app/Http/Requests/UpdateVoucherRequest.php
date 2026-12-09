@@ -57,6 +57,7 @@ class UpdateVoucherRequest extends FormRequest
                 'required',
                 'numeric',
                 'min:0',
+                'max:999999999999',
                 function ($attribute, $value, $fail) use ($voucherModel) {
                     $type = $this->input('type', $voucherModel?->type ?? 'fixed');
                     if ($type === 'percent' && (float) $value > 100) {

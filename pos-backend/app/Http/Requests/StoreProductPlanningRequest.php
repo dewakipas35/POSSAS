@@ -28,7 +28,7 @@ class StoreProductPlanningRequest extends FormRequest
             'notes' => 'nullable|string',
             'details' => 'required|array|min:1',
             'details.*.quantity' => 'required|integer|min:1',
-            'details.*.price_per_unit' => 'required|numeric|min:0',
+            'details.*.price_per_unit' => 'required|numeric|min:0|max:999999999999',
             'details.*.item_type' => ['required', Rule::in(['material', 'product'])],
             'details.*.item_id' => ['required', 'integer', function ($attribute, $value, $fail) {
                 // Cek apakah item_id ada di tabel yang benar (materials atau products)

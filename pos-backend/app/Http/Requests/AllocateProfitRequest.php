@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Account;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -22,8 +23,7 @@ class AllocateProfitRequest extends FormRequest
             if (!empty($storeId)) {
                 $q->where('store_id', $storeId);
             }
-            $q->whereIn('type', ['Aset', 'asset'])
-              ->where('code', '!=', '1103');
+            (new Account())->scopeLiquidCashOrBank($q);
             if ($actionType === 'tabung_bank') {
                 $q->where('code', '!=', '1101');
             }
@@ -36,8 +36,7 @@ class AllocateProfitRequest extends FormRequest
             $q->where(function ($sub) {
                 $sub->where('code', '3101')
                     ->orWhere(function ($asset) {
-                        $asset->whereIn('type', ['Aset', 'asset'])
-                              ->where('code', '!=', '1103');
+                        (new Account())->scopeLiquidCashOrBank($asset);
                     });
             });
         });
@@ -51,14 +50,14 @@ class AllocateProfitRequest extends FormRequest
                 'integer',
                 $bankAccountExists,
             ],
-            'amount' => 'required_with:action_type|nullable|numeric|min:1',
+            'amount' => 'required_with:action_type|nullable|numeric|min:1|max:999999999999',
             'allocations' => 'nullable|array|min:1',
             'allocations.*.account_id' => [
                 'required_with:allocations',
                 'integer',
                 $allocationAccountExists,
             ],
-            'allocations.*.amount' => 'required_with:allocations|numeric|min:1',
+            'allocations.*.amount' => 'required_with:allocations|numeric|min:1|max:999999999999',
         ];
     }
 

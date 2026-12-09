@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { Plus, Edit2, Trash2, Search, X, Tags } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -13,6 +14,8 @@ const Categories = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({ id: null, name: '', description: '' });
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const fetchCategories = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -75,30 +78,23 @@ const Categories = () => {
   };
 
   const handleDelete = (id, name) => {
-    toast((t) => (
-      <div style={{ textAlign: 'center' }}>
-        <p style={{ fontWeight: 'bold', marginBottom: '1rem' }}>Yakin ingin menghapus kategori "{name}"?</p>
-        <p style={{ color: 'var(--danger)', fontSize: '0.85rem', marginBottom: '1rem' }}>Peringatan: Kategori yang digunakan oleh produk mungkin tidak bisa dihapus.</p>
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-          <button className="btn-outline" onClick={() => toast.dismiss(t.id)} style={{ padding: '0.5rem 1rem', borderRadius: '8px', flex: 1 }}>Batal</button>
-          <button 
-            onClick={async () => {
-              toast.dismiss(t.id);
-              try {
-                await api.delete(`/categories/${id}`);
-                toast.success('Kategori berhasil dihapus');
-                fetchCategories();
-              } catch (error) {
-                toast.error(error.response?.data?.message || 'Gagal menghapus kategori');
-              }
-            }} 
-            style={{ background: 'var(--danger)', color: 'white', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer', flex: 1, fontWeight: 'bold' }}
-          >
-            Ya, Hapus
-          </button>
-        </div>
-      </div>
-    ), { duration: Infinity, id: 'delete-category' });
+    setDeleteTarget({ id, name });
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      await api.delete(`/categories/${deleteTarget.id}`);
+      toast.success('Kategori berhasil dihapus');
+      setDeleteTarget(null);
+      fetchCategories();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Gagal menghapus kategori');
+      setDeleteTarget(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const filteredCategories = categories.filter(c => (c.name || '').toLowerCase().includes(search.toLowerCase()));
@@ -253,6 +249,27 @@ const Categories = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Hapus Kategori"
+        message={
+          <>
+            Yakin ingin menghapus kategori{' '}
+            <strong style={{ color: 'var(--text-main)' }}>&ldquo;{deleteTarget?.name}&rdquo;</strong>?
+            <br />
+            <span style={{ color: 'var(--danger)', fontSize: '0.82rem' }}>
+              Peringatan: Kategori yang digunakan oleh produk mungkin tidak bisa dihapus.
+            </span>
+          </>
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        confirmVariant="danger"
+        onConfirm={confirmDelete}
+        onCancel={() => !isDeleting && setDeleteTarget(null)}
+        loading={isDeleting}
+      />
     </div>
   );
 };

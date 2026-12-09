@@ -25,6 +25,7 @@ class PaymentMethodController extends Controller
             'name' => [
                 'required',
                 'string',
+                'max:100',
                 Rule::unique('payment_methods', 'name')->where(
                     fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')
                 ),
@@ -33,7 +34,15 @@ class PaymentMethodController extends Controller
             'is_active' => 'required|boolean',
         ]);
 
-        $paymentMethod = PaymentMethod::create($validated);
+        // Jangan pernah izinkan tenant memalsukan flag sistem atau payment gateway
+        $paymentMethod = PaymentMethod::create([
+            'name' => $validated['name'],
+            'type' => $validated['type'],
+            'is_active' => (bool) $validated['is_active'],
+            'is_gateway' => false,
+            'is_system' => false,
+            'system_code' => null,
+        ]);
 
         StoreBroadcaster::dispatch(
             $paymentMethod->store_id,
@@ -55,15 +64,50 @@ class PaymentMethodController extends Controller
             'name' => [
                 'required',
                 'string',
+                'max:100',
                 Rule::unique('payment_methods', 'name')
                     ->ignore($paymentMethod->id)
                     ->where(fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')),
             ],
-            'type' => 'required|in:cash,non-cash',
-            'is_active' => 'required|boolean',
+            'type' => $paymentMethod->isSystem() ? 'sometimes|in:cash,non-cash' : 'required|in:cash,non-cash',
+            'is_active' => $paymentMethod->isSystem() ? 'sometimes|boolean' : 'required|boolean',
+            'is_gateway' => 'sometimes|boolean',
         ]);
 
-        $paymentMethod->update($validated);
+        if ($paymentMethod->isSystem()) {
+            if (array_key_exists('type', $validated) && strtolower((string) $validated['type']) !== strtolower((string) $paymentMethod->type)) {
+                return response()->json([
+                    'message' => 'Tipe metode pembayaran sistem bawaan tidak dapat diubah.',
+                    'errors' => [
+                        'type' => ['Tipe metode pembayaran sistem bawaan tidak dapat diubah.'],
+                    ],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            if (array_key_exists('is_gateway', $validated) && (bool) $validated['is_gateway'] !== $paymentMethod->isGateway()) {
+                return response()->json([
+                    'message' => 'Status payment gateway pada metode pembayaran sistem bawaan tidak dapat diubah.',
+                    'errors' => [
+                        'is_gateway' => ['Status payment gateway pada metode pembayaran sistem bawaan tidak dapat diubah.'],
+                    ],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            // Hanya izinkan ubah nama atau status aktif; jaga type, is_gateway, is_system, system_code tetap utuh
+            $paymentMethod->update([
+                'name' => $validated['name'],
+                'is_active' => array_key_exists('is_active', $validated)
+                    ? (bool) $validated['is_active']
+                    : (bool) $paymentMethod->is_active,
+            ]);
+        } else {
+            // Metode non-sistem tidak pernah boleh mengubah flag sistem atau gateway secara sepihak
+            $paymentMethod->update([
+                'name' => $validated['name'],
+                'type' => $validated['type'],
+                'is_active' => (bool) $validated['is_active'],
+            ]);
+        }
 
         StoreBroadcaster::dispatch(
             $paymentMethod->store_id,
@@ -73,18 +117,24 @@ class PaymentMethodController extends Controller
             $paymentMethod->id
         );
 
-        return response()->json($paymentMethod);
+        return response()->json($paymentMethod->fresh());
     }
 
     public function destroy($id)
     {
         $paymentMethod = PaymentMethod::findOrFail($id);
-        
+
+        if ($paymentMethod->isSystem()) {
+            return response()->json([
+                'message' => 'Metode pembayaran sistem bawaan tidak dapat dihapus.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         // Cek apakah ada penjualan yang menggunakan metode ini
         if (\App\Models\Sale::where('payment_method_id', $paymentMethod->id)->exists()) {
             return response()->json(['message' => 'Tidak dapat menghapus metode pembayaran karena sedang digunakan.'], 422);
         }
-        
+
         $storeId = $paymentMethod->store_id;
         $paymentMethodId = $paymentMethod->id;
         $paymentMethod->delete();

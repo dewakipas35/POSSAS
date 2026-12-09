@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { Plus, Edit2, Trash2, Search, X, Users as UsersIcon, Shield, ShieldCheck, Building2, Copy, Check, KeyRound, Info } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -15,6 +16,8 @@ const Users = () => {
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isConfirmLoading, setIsConfirmLoading] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const [selectedUser, setSelectedUser] = useState(null);
@@ -74,6 +77,8 @@ const Users = () => {
   };
 
   const isEditingSelf = Boolean(formData.id && currentUser && String(formData.id) === String(currentUser.id));
+  const isPrivilegedRole = formData.role === 'Superadmin' || formData.role === 'Developer';
+  const minPasswordLength = isPrivilegedRole ? 8 : 6;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -95,7 +100,14 @@ const Users = () => {
     }
 
     if (!formData.id && !formData.password) return toast.error('PIN / Password wajib diisi untuk pengguna baru!');
-    if (formData.password && formData.password.length < 6) return toast.error('PIN / Password minimal 6 karakter!');
+    if (formData.password) {
+      if (isPrivilegedRole && formData.password.length < 8) {
+        return toast.error('Password Superadmin minimal 8 karakter!');
+      }
+      if (!isPrivilegedRole && formData.password.length < 6) {
+        return toast.error('PIN / Password Kasir minimal 6 karakter!');
+      }
+    }
 
     if (isSubmitting) return;
 
@@ -182,30 +194,22 @@ const Users = () => {
     if (currentUser && currentUser.id === id) {
       return toast.error('Anda tidak bisa menghapus akun Anda sendiri!');
     }
-    toast((t) => (
-      <div style={{ textAlign: 'center' }}>
-        <p style={{ fontWeight: 'bold', marginBottom: '1rem' }}>Yakin ingin menghapus pengguna "{name}"?</p>
-        <p style={{ color: 'var(--danger)', fontSize: '0.85rem', marginBottom: '1rem' }}>Tindakan ini tidak dapat dibatalkan.</p>
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-          <button className="btn-outline" onClick={() => toast.dismiss(t.id)} style={{ padding: '0.5rem 1rem', borderRadius: '8px', flex: 1 }}>Batal</button>
-          <button
-            onClick={async () => {
-              toast.dismiss(t.id);
-              try {
-                await api.delete(`/users/${id}`);
-                toast.success('Pengguna berhasil dihapus');
-                fetchUsers();
-              } catch (error) {
-                toast.error(error.response?.data?.message || 'Gagal menghapus pengguna');
-              }
-            }}
-            style={{ background: 'var(--danger)', color: 'white', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer', flex: 1, fontWeight: 'bold' }}
-          >
-            Ya, Hapus
-          </button>
-        </div>
-      </div>
-    ), { duration: Infinity, id: 'delete-user' });
+    setDeleteTarget({ id, name });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || isConfirmLoading) return;
+    setIsConfirmLoading(true);
+    try {
+      await api.delete(`/users/${deleteTarget.id}`);
+      toast.success('Pengguna berhasil dihapus');
+      fetchUsers();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Gagal menghapus pengguna');
+    } finally {
+      setIsConfirmLoading(false);
+      setDeleteTarget(null);
+    }
   };
 
   const storeCode = currentUser?.store?.code || '';
@@ -502,8 +506,8 @@ const Users = () => {
               <div>
                 <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
                   {formData.id
-                    ? (formData.role === 'Kasir' ? 'PIN / Password Baru Kasir (Kosongkan jika tidak diubah)' : 'Password Baru Superadmin (Kosongkan jika tidak diubah)')
-                    : 'PIN / Password *'
+                    ? (isPrivilegedRole ? 'Password Baru Superadmin (Kosongkan jika tidak diubah)' : 'PIN / Password Baru Kasir (Kosongkan jika tidak diubah)')
+                    : (isPrivilegedRole ? 'Password Superadmin *' : 'PIN / Password Kasir *')
                   }
                 </label>
                 <input
@@ -512,8 +516,12 @@ const Users = () => {
                   onChange={e => setFormData({ ...formData, password: e.target.value })}
                   className="premium-input"
                   disabled={isSubmitting}
-                  placeholder={formData.id ? (formData.role === 'Kasir' ? 'Contoh: 123456 (Langsung ganti PIN kasir)' : 'Kosongkan jika tidak diubah') : 'Contoh: 123456 (Min. 6 angka/karakter)'}
-                  minLength={6}
+                  placeholder={
+                    formData.id
+                      ? (isPrivilegedRole ? 'Min. 8 karakter (Kosongkan jika tidak diubah)' : 'Contoh: 123456 (Langsung ganti PIN kasir, min. 6 karakter)')
+                      : (isPrivilegedRole ? 'Minimal 8 karakter' : 'Contoh: 123456 (Min. 6 angka/karakter)')
+                  }
+                  minLength={minPasswordLength}
                 />
               </div>
 
@@ -614,6 +622,29 @@ const Users = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Hapus Pengguna"
+        message={
+          deleteTarget ? (
+            <>
+              <p style={{ margin: '0 0 0.35rem 0' }}>
+                Yakin ingin menghapus pengguna <strong>&ldquo;{deleteTarget.name}&rdquo;</strong>?
+              </p>
+              <p style={{ margin: 0, color: 'var(--danger)', fontSize: '0.82rem' }}>
+                Tindakan ini tidak dapat dibatalkan.
+              </p>
+            </>
+          ) : ''
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        confirmVariant="danger"
+        onConfirm={handleConfirmDelete}
+        onCancel={() => { if (!isConfirmLoading) setDeleteTarget(null); }}
+        loading={isConfirmLoading}
+      />
     </div>
   );
 };

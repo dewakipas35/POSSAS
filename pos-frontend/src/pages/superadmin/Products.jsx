@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
 import CustomSelect from '../../components/CustomSelect';
+import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { Plus, Edit2, Trash2, Search, X, Package, SlidersHorizontal, Loader2, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -18,6 +19,8 @@ const Products = () => {
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isConfirmLoading, setIsConfirmLoading] = useState(false);
 
   const initialFormState = {
     id: null,
@@ -192,37 +195,22 @@ const Products = () => {
   };
 
   const handleDelete = (id, name) => {
-    toast(
-      (t) => (
-        <div style={{ textAlign: 'center' }}>
-          <p style={{ fontWeight: 700, marginBottom: '0.85rem' }}>
-            Yakin ingin menghapus produk &ldquo;{name}&rdquo;?
-          </p>
-          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-            <button className="btn-outline" onClick={() => toast.dismiss(t.id)} style={{ flex: 1 }}>
-              Batal
-            </button>
-            <button
-              className="btn-danger"
-              onClick={async () => {
-                toast.dismiss(t.id);
-                try {
-                  await api.delete(`/products/${id}`);
-                  toast.success('Produk berhasil dihapus');
-                  emitRealtimeSync('products');
-                } catch (error) {
-                  toast.error(error.response?.data?.message || 'Gagal menghapus produk');
-                }
-              }}
-              style={{ flex: 1 }}
-            >
-              Ya, Hapus
-            </button>
-          </div>
-        </div>
-      ),
-      { duration: Infinity, id: 'delete-product' }
-    );
+    setDeleteTarget({ id, name });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || isConfirmLoading) return;
+    setIsConfirmLoading(true);
+    try {
+      await api.delete(`/products/${deleteTarget.id}`);
+      toast.success('Produk berhasil dihapus');
+      emitRealtimeSync('products');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Gagal menghapus produk');
+    } finally {
+      setIsConfirmLoading(false);
+      setDeleteTarget(null);
+    }
   };
 
   const categoryNameMap = useMemo(() => {
@@ -811,6 +799,24 @@ const Products = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Hapus Produk"
+        message={
+          deleteTarget ? (
+            <>
+              Yakin ingin menghapus produk <strong>&ldquo;{deleteTarget.name}&rdquo;</strong>?
+            </>
+          ) : ''
+        }
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        confirmVariant="danger"
+        onConfirm={handleConfirmDelete}
+        onCancel={() => { if (!isConfirmLoading) setDeleteTarget(null); }}
+        loading={isConfirmLoading}
+      />
     </div>
   );
 };

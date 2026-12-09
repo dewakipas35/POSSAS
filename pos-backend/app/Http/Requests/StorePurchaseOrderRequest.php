@@ -30,7 +30,7 @@ class StorePurchaseOrderRequest extends FormRequest
             'details' => 'required|array|min:1', // Pastikan 'details' adalah array dan tidak kosong
             'details.*.product_id' => ['required', 'integer', 'distinct', $productExists], // Validasi setiap item di dalam array
             'details.*.quantity' => 'required|integer|min:1',
-            'details.*.price_per_unit' => 'required|numeric|min:0',
+            'details.*.price_per_unit' => 'required|numeric|min:0|max:999999999999',
         ];
     }
 }

@@ -89,10 +89,8 @@ class TaxPaymentController extends Controller
             ];
         });
 
-        // 3. Akun Kas/Bank untuk dropdown pembayaran (termasuk akun Bank/Digital 1102, kecualikan Persediaan 1103)
-        $rawCashAccounts = Account::whereIn('type', ['Aset', 'asset'])
-            ->where('code', '!=', '1103')
-            ->get();
+        // 3. Akun Kas/Bank likuid untuk dropdown pembayaran (whitelist Kas/Bank/E-Wallet)
+        $rawCashAccounts = Account::liquidCashOrBank()->get();
 
         $cashBalances = $rawCashAccounts->isEmpty()
             ? collect()
@@ -129,13 +127,15 @@ class TaxPaymentController extends Controller
     public function store(Request $request)
     {
         $storeId = $request->user()?->store_id;
-        $accountExists = Rule::exists('accounts', 'id');
-        if (!empty($storeId)) {
-            $accountExists->where(fn ($q) => $q->where('store_id', $storeId));
-        }
+        $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId) {
+            if (!empty($storeId)) {
+                $q->where('store_id', $storeId);
+            }
+            (new Account())->scopeLiquidCashOrBank($q);
+        });
 
         $validated = $request->validate([
-            'amount' => 'required|numeric|min:1',
+            'amount' => 'required|numeric|min:1|max:999999999999',
             'account_id' => ['required', 'integer', $accountExists],
             'date' => 'nullable|date',
             'reference_no' => 'nullable|string|max:100',
@@ -163,11 +163,11 @@ class TaxPaymentController extends Controller
                 ]);
             }
 
-            // 2. Ambil dan kunci akun sumber dana kas/bank (termasuk Bank/Digital 1102, kecualikan Persediaan 1103)
+            // 2. Ambil dan kunci akun sumber dana kas/bank (whitelist Kas/Bank/E-Wallet likuid)
             $cashAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
-            if (!in_array(strtolower($cashAccount->type), ['aset', 'asset']) || $cashAccount->code === '1103') {
+            if (!$cashAccount->isLiquidCashOrBank()) {
                 throw ValidationException::withMessages([
-                    'account_id' => 'Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan nilai barang gudang).',
+                    'account_id' => 'Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan persediaan, piutang, atau aset tetap).',
                 ]);
             }
 

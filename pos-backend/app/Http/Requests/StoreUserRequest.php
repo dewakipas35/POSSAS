@@ -23,6 +23,12 @@ class StoreUserRequest extends FormRequest
             ? ($this->filled('store_id') ? (int) $this->input('store_id') : null)
             : Auth::user()?->store_id;
 
+        $incomingRoles = is_array($this->input('roles')) ? $this->input('roles') : [];
+        $isPrivilegedRole = collect($incomingRoles)->contains(
+            fn ($role) => in_array(strtolower((string) $role), ['superadmin', 'developer'], true)
+        );
+        $minPasswordLength = $isPrivilegedRole ? 8 : 6;
+
         return [
             'store_id' => ['nullable', 'integer', 'exists:stores,id'],
             'name' => 'required|string|max:255',
@@ -36,7 +42,7 @@ class StoreUserRequest extends FormRequest
             ],
             'email' => ['nullable', 'string', 'email', 'max:255', Rule::unique('users', 'email')],
             'phone' => ['nullable', 'string', 'max:25', Rule::unique('users', 'phone')],
-            'password' => 'required|string|min:6',
+            'password' => ['required', 'string', "min:{$minPasswordLength}"],
             'roles' => 'required|array|min:1',
             'roles.*' => [
                 'string',
@@ -47,6 +53,13 @@ class StoreUserRequest extends FormRequest
                     }
                 },
             ],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'password.min' => 'Kata sandi minimal :min karakter.',
         ];
     }
 

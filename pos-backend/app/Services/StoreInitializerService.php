@@ -44,12 +44,24 @@ class StoreInitializerService
             // 2. Inisialisasi Metode Pembayaran Bawaan
             PaymentMethod::withoutGlobalScopes()->updateOrCreate(
                 ['store_id' => $storeId, 'name' => 'Tunai'],
-                ['type' => 'cash', 'is_active' => true]
+                [
+                    'type' => 'cash',
+                    'is_active' => true,
+                    'is_gateway' => false,
+                    'is_system' => true,
+                    'system_code' => PaymentMethod::SYSTEM_CODE_CASH,
+                ]
             );
 
             PaymentMethod::withoutGlobalScopes()->updateOrCreate(
                 ['store_id' => $storeId, 'name' => 'QRIS / Midtrans'],
-                ['type' => 'non-cash', 'is_active' => true]
+                [
+                    'type' => 'non-cash',
+                    'is_active' => true,
+                    'is_gateway' => true,
+                    'is_system' => true,
+                    'system_code' => PaymentMethod::SYSTEM_CODE_QRIS_MIDTRANS,
+                ]
             );
 
             // 3. Inisialisasi Kategori Pengeluaran Standar
