@@ -86,20 +86,31 @@ class ProductPlanningController extends Controller
 
     public function destroy($id)
     {
-        $planning = ProductPlanning::findOrFail($id);
-        if ($planning->status !== 'pending') {
+        $deletedMeta = DB::transaction(function () use ($id) {
+            $planning = ProductPlanning::lockForUpdate()->findOrFail($id);
+            if ($planning->status !== 'pending') {
+                return null;
+            }
+
+            $meta = [
+                'store_id' => $planning->store_id,
+                'id' => $planning->id,
+            ];
+            $planning->delete();
+
+            return $meta;
+        });
+
+        if ($deletedMeta === null) {
             return response()->json(['message' => 'Tidak bisa membatalkan/menghapus pembelian yang sudah diproses.'], 422);
         }
-        $storeId = $planning->store_id;
-        $planningId = $planning->id;
-        $planning->delete();
 
         StoreBroadcaster::dispatch(
-            $storeId,
+            $deletedMeta['store_id'],
             StoreBroadcaster::EVENT_STOCK_UPDATED,
             'product_plannings',
             'deleted',
-            $planningId
+            $deletedMeta['id']
         );
 
         return response()->noContent();
@@ -120,28 +131,40 @@ class ProductPlanningController extends Controller
             foreach ($plan->details as $detail) {
                 // Laravel otomatis mengambil model yang benar (Material atau Product)
                 $item = $detail->purchasable;
-                
-                // Fix: Gunakan lockForUpdate untuk mencegah Race Condition saat update stok massal
-                $item = get_class($item)::lockForUpdate()->find($item->id);
-                
-                // Hitung Moving Average Cost (MAC) untuk memperbarui HPP/Harga Beli rata-rata
-                $oldStock = $item->stock;
-                $oldCost = $item->cost;
-                $newQuantity = $detail->quantity;
-                $newCostPerUnit = $detail->price_per_unit;
-                
-                $totalStockValue = ($oldStock * $oldCost) + ($newQuantity * $newCostPerUnit);
-                $totalQuantity = $oldStock + $newQuantity;
-                
-                if ($totalQuantity > 0) {
-                    $item->cost = $totalStockValue / $totalQuantity;
+                if (!$item) {
+                    abort(422, 'Salah satu produk atau bahan baku dalam PO ini sudah dihapus sehingga penerimaan tidak dapat diproses.');
                 }
-                $item->stock = $totalQuantity;
+
+                // Fix: Gunakan lockForUpdate untuk mencegah Race Condition saat update stok massal
+                $modelClass = get_class($item);
+                $item = $modelClass::withoutGlobalScopes()->lockForUpdate()->find($item->id);
+                if (!$item) {
+                    abort(422, 'Salah satu produk atau bahan baku dalam PO ini sudah dihapus sehingga penerimaan tidak dapat diproses.');
+                }
+
+                // Hitung Moving Average Cost (MAC) untuk memperbarui HPP/Harga Beli rata-rata
+                // Lindungi rumus MAC jika stok sebelumnya negatif (clamp ke 0 agar biaya tidak menjadi negatif/NaN)
+                $oldStock = (float) $item->stock;
+                $oldCost = (float) $item->cost;
+                $newQuantity = (float) $detail->quantity;
+                $newCostPerUnit = (float) $detail->price_per_unit;
+
+                $effectiveOldStock = max(0.0, $oldStock);
+                $macQuantity = $effectiveOldStock + $newQuantity;
+
+                if ($macQuantity > 0) {
+                    $totalStockValue = ($effectiveOldStock * $oldCost) + ($newQuantity * $newCostPerUnit);
+                    $item->cost = $totalStockValue / $macQuantity;
+                }
+
+                $item->stock = $oldStock + $newQuantity;
                 $item->save();
+
                 // Tambahkan pencatatan Stock Movement
                 StockMovement::create([
+                    'store_id' => $plan->store_id,
                     'stockable_id' => $item->id,
-                    'stockable_type' => get_class($item),
+                    'stockable_type' => $modelClass,
                     'movement_type' => 'IN',
                     'quantity' => $detail->quantity,
                     'sourceable_id' => $plan->id,

@@ -34,8 +34,9 @@ use App\Http\Controllers\Api\PurchaseReturnController;
 
 // Rute Publik
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
-Route::post('/register-store', [StoreRegistrationController::class, 'register']);
-Route::post('/register-store/check-availability', [StoreRegistrationController::class, 'checkAvailability']);
+// Legacy direct registration dinonaktifkan (410 Gone) agar tidak melewati verifikasi OTP & rate limiting
+Route::post('/register-store', [StoreRegistrationController::class, 'register'])->middleware('throttle:5,1');
+Route::post('/register-store/check-availability', [StoreRegistrationController::class, 'checkAvailability'])->middleware('throttle:15,1');
 Route::post('/register-store/request-otp', [StoreRegistrationController::class, 'requestOtp'])->middleware('throttle:5,1');
 Route::post('/register-store/resend-otp', [StoreRegistrationController::class, 'resendOtp'])->middleware('throttle:5,1');
 Route::post('/register-store/verify-otp', [StoreRegistrationController::class, 'verifyAndRegister'])->middleware('throttle:5,1');

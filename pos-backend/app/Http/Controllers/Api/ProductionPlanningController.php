@@ -81,20 +81,29 @@ class ProductionPlanningController extends Controller
 
     public function destroy($id)
     {
-        $production = Production::findOrFail($id);
-        if ($production->status !== 'draft') {
+        $deletedMeta = DB::transaction(function () use ($id) {
+            $production = Production::lockForUpdate()->findOrFail($id);
+            if ($production->status !== 'draft') {
+                return null;
+            }
+            $meta = [
+                'store_id' => $production->store_id,
+                'id' => $production->id,
+            ];
+            $production->delete();
+            return $meta;
+        });
+
+        if ($deletedMeta === null) {
             return response()->json(['message' => 'Tidak bisa membatalkan/menghapus produksi yang sudah diproses.'], 422);
         }
-        $storeId = $production->store_id;
-        $productionId = $production->id;
-        $production->delete();
 
         StoreBroadcaster::dispatch(
-            $storeId,
+            $deletedMeta['store_id'],
             StoreBroadcaster::EVENT_STOCK_UPDATED,
             'productions',
             'deleted',
-            $productionId
+            $deletedMeta['id']
         );
 
         return response()->noContent();
@@ -104,51 +113,44 @@ class ProductionPlanningController extends Controller
     {
         $production = DB::transaction(function () use ($id) {
             $prod = Production::lockForUpdate()->findOrFail($id);
+            $storeId = $prod->store_id;
 
             if ($prod->status === 'completed') {
                 abort(400, 'Produksi ini sudah diselesaikan.');
             }
 
-            $finishedGood = Product::lockForUpdate()->findOrFail($prod->product_id);
-
-            // 1. Update status produksi
-            $prod->status = 'completed';
-            $prod->save();
-
-            // 2. Tambah stok produk jadi & perbarui HPP-nya menggunakan metode Moving Average Cost (Rata-rata Bergerak)
-            $oldStock = $finishedGood->stock;
-            $oldCost = $finishedGood->cost;
-            $newQuantity = $prod->quantity_target;
-            $newProductionCost = $prod->total_cost;
-            
-            $totalStockValue = ($oldStock * $oldCost) + $newProductionCost;
-            $totalQuantity = $oldStock + $newQuantity;
-            
-            $finishedGood->stock = $totalQuantity;
-            if ($totalQuantity > 0) {
-                $finishedGood->cost = $totalStockValue / $totalQuantity; // HPP per unit (MAC)
+            $finishedGoodQuery = Product::withoutGlobalScopes()->lockForUpdate();
+            if (!empty($storeId)) {
+                $finishedGoodQuery->where('store_id', $storeId);
             }
-            $finishedGood->save();
+            $finishedGood = $finishedGoodQuery->find($prod->product_id);
+            if (!$finishedGood) {
+                abort(422, 'Produk hasil produksi sudah dihapus atau tidak ditemukan pada toko ini.');
+            }
 
-            StockMovement::create([
-                'stockable_id' => $finishedGood->id,
-                'stockable_type' => Product::class,
-                'movement_type' => 'IN',
-                'quantity' => $prod->quantity_target,
-                'sourceable_id' => $prod->id,
-                'sourceable_type' => Production::class,
-            ]);
-
-            // 3. Kurangi stok bahan baku (dengan validasi kecukupan stok)
+            // 1. Validasi & kurangi stok bahan baku, sekaligus hitung ulang biaya produksi aktual berdasarkan harga bahan baku terkini
+            $actualTotalCost = 0.0;
             foreach ($prod->materials as $materialRelation) {
-                $materialModel = Material::lockForUpdate()->findOrFail($materialRelation->material_id);
-                if ($materialModel->stock < $materialRelation->quantity_used) {
+                $materialQuery = Material::withoutGlobalScopes()->lockForUpdate();
+                if (!empty($storeId)) {
+                    $materialQuery->where('store_id', $storeId);
+                }
+                $materialModel = $materialQuery->find($materialRelation->material_id);
+                if (!$materialModel) {
+                    abort(422, 'Salah satu bahan baku produksi sudah dihapus atau tidak ditemukan pada toko ini.');
+                }
+
+                $qtyUsed = (float) $materialRelation->quantity_used;
+                if ((float) $materialModel->stock < $qtyUsed) {
                     abort(422, "Stok bahan baku {$materialModel->name} tidak cukup (Sisa: {$materialModel->stock}, Butuh: {$materialRelation->quantity_used}).");
                 }
-                $materialModel->stock -= $materialRelation->quantity_used;
+
+                $actualTotalCost += (float) $materialModel->cost * $qtyUsed;
+                $materialModel->stock = (float) $materialModel->stock - $qtyUsed;
                 $materialModel->save();
 
                 StockMovement::create([
+                    'store_id' => $storeId,
                     'stockable_id' => $materialModel->id,
                     'stockable_type' => Material::class,
                     'movement_type' => 'OUT',
@@ -158,32 +160,75 @@ class ProductionPlanningController extends Controller
                 ]);
             }
 
-            // 4. Buat Jurnal Akuntansi Otomatis
-            $storeId = \Illuminate\Support\Facades\Auth::user()->store_id;
-            $finishedGoodsAccount = Account::where('code', '1103')->where('store_id', $storeId)->first() ?? Account::where('code', '1103')->firstOrFail(); // Nilai Barang Gudang
-            $rawMaterialAccount = Account::where('code', '1103')->where('store_id', $storeId)->first() ?? Account::where('code', '1103')->firstOrFail(); // Nilai Barang Gudang
+            // 2. Update status & total_cost produksi aktual
+            $prod->total_cost = $actualTotalCost;
+            $prod->status = 'completed';
+            $prod->save();
 
-            // Debit: Menambah nilai Stok Barang Jadi
-            JournalEntry::create([
-                'account_id' => $finishedGoodsAccount->id,
-                'date' => now(),
-                'debit' => $prod->total_cost,
-                'credit' => 0,
-                'description' => "Hasil Produksi {$finishedGood->name} #{$prod->id}",
-                'journalable_id' => $prod->id,
-                'journalable_type' => Production::class,
+            // 3. Tambah stok produk jadi & perbarui HPP-nya menggunakan metode Moving Average Cost (MAC)
+            $oldStock = (float) $finishedGood->stock;
+            $oldCost = (float) $finishedGood->cost;
+            $newQuantity = (float) $prod->quantity_target;
+            $effectiveOldStock = max(0.0, $oldStock);
+            $macQuantity = $effectiveOldStock + $newQuantity;
+
+            if ($macQuantity > 0) {
+                $totalStockValue = ($effectiveOldStock * $oldCost) + $actualTotalCost;
+                $finishedGood->cost = $totalStockValue / $macQuantity; // HPP per unit (MAC)
+            }
+            $finishedGood->stock = $oldStock + $newQuantity;
+            $finishedGood->save();
+
+            StockMovement::create([
+                'store_id' => $storeId,
+                'stockable_id' => $finishedGood->id,
+                'stockable_type' => Product::class,
+                'movement_type' => 'IN',
+                'quantity' => $prod->quantity_target,
+                'sourceable_id' => $prod->id,
+                'sourceable_type' => Production::class,
             ]);
 
-            // Kredit: Mengurangi nilai Stok Bahan Baku
-            JournalEntry::create([
-                'account_id' => $rawMaterialAccount->id,
-                'date' => now(),
-                'debit' => 0,
-                'credit' => $prod->total_cost,
-                'description' => "Penggunaan Bahan Baku untuk {$finishedGood->name} #{$prod->id}",
-                'journalable_id' => $prod->id,
-                'journalable_type' => Production::class,
-            ]);
+            // 4. Jurnal Akuntansi Transfer Persediaan (Bahan Baku -> Barang Jadi)
+            // Hanya catat jurnal reklasifikasi jika toko memiliki akun sub-persediaan bahan baku terpisah (mis. 1103-BB / 1103.1 / 1103-RM)
+            // yang berbeda dari akun Persediaan Barang Jadi (1103), agar tidak membuat debit & kredit identik ke akun 1103 yang sama.
+            if ($actualTotalCost > 0) {
+                $finishedGoodsAccount = Account::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('code', '1103')
+                    ->first();
+
+                $rawMaterialAccount = Account::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->whereIn('code', ['1103-BB', '1103.1', '1103-RM'])
+                    ->first();
+
+                if ($finishedGoodsAccount && $rawMaterialAccount && $finishedGoodsAccount->id !== $rawMaterialAccount->id) {
+                    // Debit: Menambah nilai Stok Barang Jadi
+                    JournalEntry::create([
+                        'store_id' => $storeId,
+                        'account_id' => $finishedGoodsAccount->id,
+                        'date' => now(),
+                        'debit' => $actualTotalCost,
+                        'credit' => 0,
+                        'description' => "Hasil Produksi {$finishedGood->name} #{$prod->id}",
+                        'journalable_id' => $prod->id,
+                        'journalable_type' => Production::class,
+                    ]);
+
+                    // Kredit: Mengurangi nilai Stok Bahan Baku
+                    JournalEntry::create([
+                        'store_id' => $storeId,
+                        'account_id' => $rawMaterialAccount->id,
+                        'date' => now(),
+                        'debit' => 0,
+                        'credit' => $actualTotalCost,
+                        'description' => "Penggunaan Bahan Baku untuk {$finishedGood->name} #{$prod->id}",
+                        'journalable_id' => $prod->id,
+                        'journalable_type' => Production::class,
+                    ]);
+                }
+            }
 
             return $prod;
         });

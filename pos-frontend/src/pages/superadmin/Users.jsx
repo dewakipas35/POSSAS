@@ -52,7 +52,7 @@ const Users = () => {
         id: user.id,
         name: user.name,
         username: user.username || '',
-        email: user.email,
+        email: user.email || '',
         phone: user.phone || '',
         current_password: '',
         password: '',
@@ -73,9 +73,27 @@ const Users = () => {
     setFormData(initialFormState);
   };
 
+  const isEditingSelf = Boolean(formData.id && currentUser && String(formData.id) === String(currentUser.id));
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.name) return toast.error('Nama wajib diisi!');
+    if (!formData.name.trim()) return toast.error('Nama wajib diisi!');
+
+    const trimmedUsername = (formData.username || '').trim();
+    const trimmedEmail = (formData.email || '').trim();
+    const trimmedPhone = (formData.phone || '').trim();
+
+    if (!trimmedUsername && !trimmedEmail && !trimmedPhone) {
+      return toast.error('Minimal satu identitas login (Username, Email, atau Nomor HP) wajib diisi!');
+    }
+
+    if (isEditingSelf) {
+      const originalSelfRole = (selectedUser?.roles && selectedUser.roles[0]) || currentUser?.roles?.[0] || 'Superadmin';
+      if (formData.role !== originalSelfRole) {
+        return toast.error('Anda tidak dapat mengubah role akun Anda sendiri!');
+      }
+    }
+
     if (!formData.id && !formData.password) return toast.error('PIN / Password wajib diisi untuk pengguna baru!');
     if (formData.password && formData.password.length < 4) return toast.error('PIN / Password minimal 4 karakter!');
 
@@ -83,10 +101,10 @@ const Users = () => {
 
     try {
       const payload = {
-        name: formData.name,
-        username: formData.username || undefined,
-        email: formData.email || undefined,
-        phone: formData.phone || undefined,
+        name: formData.name.trim(),
+        username: trimmedUsername || (formData.id ? '' : undefined),
+        email: trimmedEmail || (formData.id ? '' : undefined),
+        phone: trimmedPhone || (formData.id ? '' : undefined),
         roles: [formData.role],
       };
 
@@ -97,10 +115,10 @@ const Users = () => {
         }
       }
 
-      // Cek apakah akun Superadmin/Pemilik sedang mengubah Email atau Nomor HP
+      // Cek apakah akun Superadmin/Pemilik sedang mengubah atau mengosongkan Email atau Nomor HP
       const isSuperadminOrSelf = selectedUser && ((selectedUser.roles && selectedUser.roles.includes('Superadmin')) || selectedUser.id === currentUser?.id);
-      const isEmailChanging = selectedUser && formData.email && formData.email !== selectedUser.email;
-      const isPhoneChanging = selectedUser && formData.phone !== (selectedUser.phone || '');
+      const isEmailChanging = selectedUser && trimmedEmail !== (selectedUser.email || '').trim();
+      const isPhoneChanging = selectedUser && trimmedPhone !== (selectedUser.phone || '').trim();
 
       if (formData.id && isSuperadminOrSelf && (isEmailChanging || isPhoneChanging)) {
         setIsSubmitting(true);
@@ -190,9 +208,10 @@ const Users = () => {
     ), { duration: Infinity, id: 'delete-user' });
   };
 
-  const storeCode = currentUser?.store?.code || 'TOKO01';
+  const storeCode = currentUser?.store?.code || '';
 
   const copyStoreCode = () => {
+    if (!storeCode) return;
     navigator.clipboard.writeText(storeCode);
     setCopiedCode(true);
     toast.success('Kode Toko berhasil disalin!');
@@ -235,43 +254,45 @@ const Users = () => {
       />
 
       {/* Store Code Callout Banner */}
-      <div
-        className="ui-card"
-        style={{
-          padding: '1rem 1.25rem',
-          marginBottom: '1.25rem',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          borderColor: 'var(--accent-border)',
-          background: 'var(--bg-panel)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-          <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'var(--accent-soft)', color: 'var(--accent)', border: '1px solid var(--accent-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Building2 size={18} />
-          </div>
-          <div>
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>Kode Toko Anda (Untuk Login Kasir):</div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '3px' }}>
-              <span className="dt-code" style={{ fontSize: '1rem', padding: '3px 10px', letterSpacing: '0.08em', color: 'var(--accent)', borderColor: 'var(--accent-border)', backgroundColor: 'var(--accent-soft)' }}>
-                {storeCode}
-              </span>
-              <button type="button" onClick={copyStoreCode} className="dt-action-btn">
-                {copiedCode ? <Check size={13} style={{ color: 'var(--success)' }} /> : <Copy size={13} />}
-                <span>{copiedCode ? 'Tersalin' : 'Salin Kode'}</span>
-              </button>
+      {storeCode && (
+        <div
+          className="ui-card"
+          style={{
+            padding: '1rem 1.25rem',
+            marginBottom: '1.25rem',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '1rem',
+            borderColor: 'var(--accent-border)',
+            background: 'var(--bg-panel)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+            <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: 'var(--accent-soft)', color: 'var(--accent)', border: '1px solid var(--accent-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Building2 size={18} />
+            </div>
+            <div>
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>Kode Toko Anda (Untuk Login Kasir):</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '3px' }}>
+                <span className="dt-code" style={{ fontSize: '1rem', padding: '3px 10px', letterSpacing: '0.08em', color: 'var(--accent)', borderColor: 'var(--accent-border)', backgroundColor: 'var(--accent-soft)' }}>
+                  {storeCode}
+                </span>
+                <button type="button" onClick={copyStoreCode} className="dt-action-btn">
+                  {copiedCode ? <Check size={13} style={{ color: 'var(--success)' }} /> : <Copy size={13} />}
+                  <span>{copiedCode ? 'Tersalin' : 'Salin Kode'}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12.5px', color: 'var(--text-muted)', maxWidth: '380px' }}>
-          <Info size={15} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: '2px' }} />
-          <span>Berikan <strong style={{ color: 'var(--text-main)' }}>Kode Toko</strong> ini kepada kasir Anda untuk login di tablet kasir bersama Username dan PIN kasir.</span>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12.5px', color: 'var(--text-muted)', maxWidth: '380px' }}>
+            <Info size={15} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: '2px' }} />
+            <span>Berikan <strong style={{ color: 'var(--text-main)' }}>Kode Toko</strong> ini kepada kasir Anda untuk login di tablet kasir bersama Username dan PIN kasir.</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main DataTable Card */}
       <div className="dt-card">
@@ -452,8 +473,13 @@ const Users = () => {
                     { value: 'Kasir', label: 'Kasir', sublabel: 'Hanya Akses Mesin Kasir' },
                     { value: 'Superadmin', label: 'Superadmin', sublabel: 'Akses Penuh Manajemen Toko' }
                   ]}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isEditingSelf}
                 />
+                {isEditingSelf && (
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '3px', display: 'block' }}>
+                    Role akun Anda sendiri tidak dapat diubah.
+                  </span>
+                )}
               </div>
 
               {/* Field Password Lama (Khusus Akun Superadmin yang sedang diedit) */}

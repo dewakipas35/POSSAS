@@ -71,7 +71,7 @@ const ProfitAllocation = () => {
     const profitAccount = accounts.find(a => String(a.code) === '3102');
     const kasFisikAccount = accounts.find(a => String(a.code) === '1101');
     const equityAccount = accounts.find(a => String(a.code) === '3101');
-    const bankAccounts = accounts.filter(a => a.type === 'Aset' && String(a.code) !== '1101' && !['1102', '1103'].includes(String(a.code)));
+    const bankAccounts = accounts.filter(a => a.type === 'Aset' && String(a.code) !== '1101' && String(a.code) !== '1103');
 
     const availableProfit = Number(profitAccount?.balance || 0);
     const cashBalance = Number(kasFisikAccount?.balance || 0);

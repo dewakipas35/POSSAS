@@ -92,6 +92,11 @@ class ProfitAllocationController extends Controller
                 } elseif ($actionType === 'tarik_bank') {
                     // CAIRKAN UANG DARI BANK TOKO KE REKENING PRIBADI BOS
                     $bankAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($validated['account_id']);
+                    if ($bankAccount->code === '1103' || !in_array(strtolower($bankAccount->type), ['aset', 'asset'])) {
+                        throw ValidationException::withMessages([
+                            'account_id' => "Akun '{$bankAccount->name}' bukan akun kas atau bank yang valid untuk pencairan."
+                        ]);
+                    }
                     if ($bankAccount->balance < $amount) {
                         throw ValidationException::withMessages([
                             'amount' => "Saldo di {$bankAccount->name} tidak mencukupi (Tersedia: Rp " . number_format($bankAccount->balance, 0, ',', '.') . ')'
@@ -152,6 +157,16 @@ class ProfitAllocationController extends Controller
                 } elseif ($actionType === 'tabung_bank') {
                     // TABUNG LABA DARI LACI KASIR KE BANK TOKO SEBAGAI MODAL RESMI USAHA
                     $bankAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($validated['account_id']);
+                    if ($bankAccount->code === '1103' || !in_array(strtolower($bankAccount->type), ['aset', 'asset'])) {
+                        throw ValidationException::withMessages([
+                            'account_id' => "Akun '{$bankAccount->name}' bukan akun kas atau bank yang valid untuk penyetoran tabungan laba."
+                        ]);
+                    }
+                    if ($bankAccount->id === $kasFisik->id || $bankAccount->code === '1101') {
+                        throw ValidationException::withMessages([
+                            'account_id' => 'Akun tujuan tabungan tidak boleh sama dengan akun sumber (Kas Tunai 1101).'
+                        ]);
+                    }
                     if ($kasFisik->balance < $amount) {
                         throw ValidationException::withMessages([
                             'amount' => 'Uang tunai di laci kasir tidak mencukupi untuk disetor ke bank (Tersedia: Rp ' . number_format($kasFisik->balance, 0, ',', '.') . ').'
@@ -299,10 +314,22 @@ class ProfitAllocationController extends Controller
                         'journalable_type' => Account::class,
                     ]);
                 } else {
-                    // Setor ke bank
+                    // Setor ke bank: validasi akun tujuan adalah akun Aset kas/bank likuid (bukan 1103 Persediaan / non-Aset)
+                    if ($targetAccount->code === '1103' || !in_array(strtolower($targetAccount->type), ['aset', 'asset'])) {
+                        throw ValidationException::withMessages([
+                            'allocations' => "Akun '{$targetAccount->name}' bukan akun kas atau bank yang valid untuk alokasi laba."
+                        ]);
+                    }
+                    if ($targetAccount->id === $kasFisik->id || $targetAccount->code === '1101') {
+                        throw ValidationException::withMessages([
+                            'allocations' => 'Akun tujuan tidak boleh sama dengan akun sumber (Kas Tunai 1101).'
+                        ]);
+                    }
                     if ($kasFisik->balance < $amount) {
                         throw ValidationException::withMessages(['allocations' => 'Uang tunai di laci kasir tidak mencukupi untuk disetor ke bank.']);
                     }
+
+                    // 1. Pindahkan Fisik Uang: Kas Laci (Kredit) -> Bank Toko (Debit)
                     JournalEntry::create([
                         'store_id' => $storeId,
                         'account_id' => $kasFisik->id,
@@ -321,6 +348,28 @@ class ProfitAllocationController extends Controller
                         'credit' => 0,
                         'description' => "Penerimaan Tabungan Laba: {$desc}",
                         'journalable_id' => $targetAccount->id,
+                        'journalable_type' => Account::class,
+                    ]);
+
+                    // 2. Alokasikan Status Laba: Laba Ditahan 3102 (Debit) -> Modal Pokok Pemilik 3101 (Kredit)
+                    JournalEntry::create([
+                        'store_id' => $storeId,
+                        'account_id' => $retainedEarningsAccount->id,
+                        'date' => now(),
+                        'debit' => $amount,
+                        'credit' => 0,
+                        'description' => "Penyetoran Tabungan Laba: {$desc}",
+                        'journalable_id' => $retainedEarningsAccount->id,
+                        'journalable_type' => Account::class,
+                    ]);
+                    JournalEntry::create([
+                        'store_id' => $storeId,
+                        'account_id' => $equityAccount->id,
+                        'date' => now(),
+                        'debit' => 0,
+                        'credit' => $amount,
+                        'description' => "Penyetoran Tabungan Laba: {$desc}",
+                        'journalable_id' => $equityAccount->id,
                         'journalable_type' => Account::class,
                     ]);
                 }
@@ -347,8 +396,13 @@ class ProfitAllocationController extends Controller
         }
 
         $entries = JournalEntry::where('store_id', $storeId)
+            // Batasi ke jurnal alokasi (journalable_type = Account) sehingga transaksi CapitalDeposit, PayoutRequest, dll tidak ikut tertarik
+            ->where('journalable_type', Account::class)
+            // Kecualikan transaksi Penyetoran PPN (TaxPayment)
+            ->where('description', 'not like', 'Penyetoran PPN%')
+            ->where('description', 'not like', '%PPN ke Kas Negara%')
             ->where(function ($q) use ($retainedEarningsAccount) {
-                // 1. Tarik Tunai Kasir & Reinvestasi Modal (Debit Laba Ditahan)
+                // 1. Tarik Tunai Kasir & Reinvestasi Modal (Debit Laba Ditahan 3102)
                 $q->where(function ($sub) use ($retainedEarningsAccount) {
                     $sub->where('account_id', $retainedEarningsAccount->id)
                         ->where('debit', '>', 0)
@@ -358,22 +412,25 @@ class ProfitAllocationController extends Controller
                         ->where('description', 'not like', '%Cairkan%')
                         ->where('description', 'not like', '%Potong%');
                 })
-                // 2. Tabung ke Bank Toko (Debit Bank Toko)
+                // 2. Tabung ke Bank Toko (Debit akun Bank Aset, bukan 1101/1103/2102/3102)
                 ->orWhere(function ($sub) {
-                    $sub->where(function ($s) {
-                        $s->where('description', 'like', '%Tabung%')
-                          ->orWhere('description', 'like', '%Penyetoran%');
-                    })->where('debit', '>', 0);
+                    $sub->whereHas('account', fn($a) => $a->whereIn('type', ['Aset', 'asset'])->whereNotIn('code', ['1101', '1103']))
+                        ->where(function ($s) {
+                            $s->where('description', 'like', '%Tabung%')
+                              ->orWhere('description', 'like', '%Penyetoran Tabungan%');
+                        })
+                        ->where('debit', '>', 0);
                 })
-                // 3. Cairkan dari Bank Toko (Kredit Bank Toko)
+                // 3. Cairkan dari Bank Toko (Kredit akun Bank Aset, bukan 1101/1103/2102)
                 ->orWhere(function ($sub) {
-                    $sub->where(function ($s) {
-                        $s->where('description', 'like', '%Cairkan%')
-                          ->orWhere('description', 'like', '%Transfer%')
-                          ->orWhere('description', 'like', '%Ambil via Bank%');
-                    })
-                    ->where('credit', '>', 0)
-                    ->where('description', 'not like', '%Potong%');
+                    $sub->whereHas('account', fn($a) => $a->whereIn('type', ['Aset', 'asset'])->whereNotIn('code', ['1101', '1103']))
+                        ->where(function ($s) {
+                            $s->where('description', 'like', '%Cairkan%')
+                              ->orWhere('description', 'like', '%Transfer%')
+                              ->orWhere('description', 'like', '%Ambil via Bank%');
+                        })
+                        ->where('credit', '>', 0)
+                        ->where('description', 'not like', '%Potong%');
                 });
             })
             ->with('account')

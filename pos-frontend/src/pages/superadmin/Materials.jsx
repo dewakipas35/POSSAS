@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
-import { Box, Plus, Edit2, Trash2, Search, X } from 'lucide-react';
+import { Box, Plus, Edit2, Trash2, Search, X, SlidersHorizontal } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
@@ -14,6 +14,16 @@ const Materials = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({ id: null, name: '', unit: '', cost: '', stock: '' });
+
+  const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
+  const [adjustData, setAdjustData] = useState({
+    id: null,
+    name: '',
+    unit: '',
+    current_stock: 0,
+    new_stock: '',
+    notes: '',
+  });
 
   const fetchMaterials = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -39,8 +49,8 @@ const Materials = () => {
         id: material.id, 
         name: material.name, 
         unit: material.unit || '',
-        cost: material.cost || '',
-        stock: material.stock || ''
+        cost: material.cost ?? '',
+        stock: material.stock ?? ''
       });
     } else {
       setFormData({ id: null, name: '', unit: '', cost: '', stock: '' });
@@ -51,6 +61,52 @@ const Materials = () => {
   const handleCloseModal = () => {
     setIsModalOpen(false);
     setFormData({ id: null, name: '', unit: '', cost: '', stock: '' });
+  };
+
+  const handleOpenAdjustModal = (material) => {
+    setAdjustData({
+      id: material.id,
+      name: material.name,
+      unit: material.unit || '',
+      current_stock: material.stock ?? 0,
+      new_stock: material.stock ?? 0,
+      notes: '',
+    });
+    setIsAdjustModalOpen(true);
+  };
+
+  const handleCloseAdjustModal = () => {
+    if (isSubmitting) return;
+    setIsAdjustModalOpen(false);
+    setAdjustData({ id: null, name: '', unit: '', current_stock: 0, new_stock: '', notes: '' });
+  };
+
+  const handleAdjustSubmit = async (e) => {
+    e.preventDefault();
+    const parsedStock = Number(adjustData.new_stock);
+    if (adjustData.new_stock === '' || Number.isNaN(parsedStock) || parsedStock < 0) {
+      return toast.error('Stok baru tidak valid!');
+    }
+    if (!adjustData.notes.trim() || adjustData.notes.trim().length < 5) {
+      return toast.error('Catatan penyesuaian stok minimal 5 karakter!');
+    }
+    if (isSubmitting) return;
+
+    setIsSubmitting(true);
+    try {
+      await api.post(`/materials/${adjustData.id}/adjust-stock`, {
+        new_stock: parsedStock,
+        notes: adjustData.notes.trim(),
+      });
+      toast.success('Stok bahan baku berhasil disesuaikan!');
+      setIsAdjustModalOpen(false);
+      setAdjustData({ id: null, name: '', unit: '', current_stock: 0, new_stock: '', notes: '' });
+      fetchMaterials();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Gagal menyesuaikan stok bahan baku');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -156,7 +212,7 @@ const Materials = () => {
                 <th style={{ width: '130px' }}>Satuan (Unit)</th>
                 <th className="dt-num" style={{ width: '160px' }}>Harga / Unit</th>
                 <th className="dt-num" style={{ width: '160px' }}>Stok Saat Ini</th>
-                <th className="text-right" style={{ width: '110px' }}>Aksi</th>
+                <th className="text-right" style={{ width: '130px' }}>Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -188,6 +244,15 @@ const Materials = () => {
                     </td>
                     <td style={{ textAlign: 'right' }}>
                       <div className="dt-actions">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAdjustModal(material)}
+                          className="dt-action-btn icon-only"
+                          title="Penyesuaian Stok"
+                          aria-label="Penyesuaian Stok"
+                        >
+                          <SlidersHorizontal size={14} />
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleOpenModal(material)}
@@ -276,6 +341,145 @@ const Materials = () => {
                 <button type="button" onClick={handleCloseModal} className="btn-outline" disabled={isSubmitting}>Batal</button>
                 <button type="submit" className="btn-primary" disabled={isSubmitting}>
                   {isSubmitting ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {isAdjustModalOpen && (
+        <div
+          className="modal-overlay"
+          onClick={handleCloseAdjustModal}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(9, 9, 11, 0.55)',
+            zIndex: 1050,
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'center',
+            padding: '1rem',
+            paddingTop: 'clamp(2.5rem, 8vh, 4.5rem)',
+            overflowY: 'auto',
+          }}
+        >
+          <div
+            className="modal-content animate-slide-up ui-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              padding: 0,
+              borderRadius: '14px',
+              width: '100%',
+              maxWidth: '420px',
+              overflow: 'hidden',
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              boxShadow: 'var(--shadow-xl)',
+            }}
+          >
+            <div
+              style={{
+                padding: '1.1rem 1.35rem',
+                borderBottom: '1px solid var(--border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                  Penyesuaian Stok Bahan Baku
+                </h2>
+                <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  {adjustData.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseAdjustModal}
+                className="btn-icon"
+                style={{ width: '32px', height: '32px' }}
+                aria-label="Tutup"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleAdjustSubmit}>
+              <div style={{ padding: '1.25rem 1.35rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)' }}>
+                    Stok Saat Ini {adjustData.unit ? `(${adjustData.unit})` : ''}
+                  </label>
+                  <input
+                    type="number"
+                    value={adjustData.current_stock}
+                    className="premium-input tabular-nums"
+                    disabled
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)' }}>
+                    Stok Aktual / Baru {adjustData.unit ? `(${adjustData.unit})` : ''} <span style={{ color: 'var(--danger)' }}>*</span>
+                  </label>
+                  <input
+                    type="number"
+                    value={adjustData.new_stock}
+                    onChange={(e) => setAdjustData({ ...adjustData, new_stock: e.target.value })}
+                    className="premium-input tabular-nums"
+                    min="0"
+                    step="any"
+                    required
+                    disabled={isSubmitting}
+                    autoFocus
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)' }}>
+                    Catatan / Alasan <span style={{ color: 'var(--danger)' }}>*</span>
+                  </label>
+                  <textarea
+                    value={adjustData.notes}
+                    onChange={(e) => setAdjustData({ ...adjustData, notes: e.target.value })}
+                    className="premium-input"
+                    rows="2"
+                    minLength={5}
+                    placeholder="Misal: Hasil stock opname, bahan rusak, dll (min. 5 karakter)"
+                    required
+                    disabled={isSubmitting}
+                  />
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  gap: '0.6rem',
+                  padding: '0.9rem 1.35rem',
+                  borderTop: '1px solid var(--border)',
+                  background: 'var(--bg-subtle)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={handleCloseAdjustModal}
+                  className="btn-outline"
+                  disabled={isSubmitting}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  style={{ background: 'var(--success)', borderColor: 'var(--success)', color: '#ffffff' }}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? 'Menyimpan...' : 'Sesuaikan Stok'}
                 </button>
               </div>
             </form>

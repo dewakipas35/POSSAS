@@ -10,6 +10,7 @@ import {
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import { getLocalToday } from '../../utils/date';
 
 const TaxPayments = () => {
     const [summary, setSummary] = useState({
@@ -28,7 +29,7 @@ const TaxPayments = () => {
     const [formData, setFormData] = useState({
         amount: '',
         account_id: '',
-        date: new Date().toISOString().split('T')[0],
+        date: getLocalToday(),
         reference_no: '',
         notes: 'Penyetoran PPN ke Kas Negara'
     });
@@ -83,13 +84,13 @@ const TaxPayments = () => {
     const unpaidBalance = Number(summary.unpaid_tax_balance) || 0;
 
     const handleOpenModal = () => {
-        const validCashAccounts = cashAccounts.filter(a => !['1102', '1103'].includes(String(a.code)));
+        const validCashAccounts = cashAccounts.filter(a => String(a.code) !== '1103');
         const defaultCash = validCashAccounts.find(a => String(a.code) === '1101') || validCashAccounts[0];
 
         setFormData({
             amount: unpaidBalance > 0 ? unpaidBalance : '',
             account_id: defaultCash ? defaultCash.id : '',
-            date: new Date().toISOString().split('T')[0],
+            date: getLocalToday(),
             reference_no: '',
             notes: 'Penyetoran PPN ke Kas Negara'
         });
@@ -556,7 +557,7 @@ const TaxPayments = () => {
                                         >
                                             <option value="" disabled>-- Pilih Kas atau Rekening Bank --</option>
                                             {cashAccounts
-                                                .filter(acc => !['1102', '1103'].includes(String(acc.code)))
+                                                .filter(acc => String(acc.code) !== '1103')
                                                 .map(acc => (
                                                     <option key={acc.id} value={acc.id}>
                                                         {acc.code} - {acc.name} (Saldo: {formatCurrency(acc.balance)})

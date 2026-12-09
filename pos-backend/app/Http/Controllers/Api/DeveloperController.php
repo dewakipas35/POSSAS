@@ -5,11 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Sale;
 use App\Models\Setting;
+use App\Models\Store;
 use App\Models\User;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class DeveloperController extends Controller
@@ -89,11 +92,12 @@ class DeveloperController extends Controller
      */
     public function getPlatformStats()
     {
-        $totalStores = User::role('Superadmin')->count();
+        $totalStores = Store::count();
         $totalCashiers = User::role('Kasir')->count();
 
         // Cari transaksi QRIS / Midtrans (hanya QRIS / Midtrans, bukan EDC offline)
-        $qrisSalesQuery = Sale::where('payment_status', 'paid')
+        $qrisSalesQuery = Sale::withoutGlobalScopes()
+            ->where('payment_status', 'paid')
             ->where(function ($q) {
                 $q->whereNotNull('midtrans_transaction_id')
                   ->orWhereHas('paymentMethod', function ($sq) {
@@ -103,7 +107,18 @@ class DeveloperController extends Controller
             });
 
         $totalQrisTransactions = (clone $qrisSalesQuery)->count();
-        $totalQrisVolume = (float) ((clone $qrisSalesQuery)->sum('final_amount') ?? 0);
+        $totalQrisGrossVolume = (float) ((clone $qrisSalesQuery)->sum('final_amount') ?? 0);
+        $totalQrisReturns = (float) (DB::table('sale_returns')
+            ->join('sales', 'sale_returns.sale_id', '=', 'sales.id')
+            ->leftJoin('payment_methods', 'sales.payment_method_id', '=', 'payment_methods.id')
+            ->where('sales.payment_status', 'paid')
+            ->where(function ($q) {
+                $q->whereNotNull('sales.midtrans_transaction_id')
+                  ->orWhere('payment_methods.name', 'like', '%Midtrans%')
+                  ->orWhere('payment_methods.name', 'like', '%QRIS%');
+            })
+            ->sum('sale_returns.total_refund_amount') ?? 0);
+        $totalQrisVolume = max(0.0, $totalQrisGrossVolume - $totalQrisReturns);
 
         // Hitung estimasi pendapatan platform dari fee komisi QRIS + Biaya Admin Penarikan
         $feePercent = (float) (Setting::withoutGlobalScopes()->whereNull('store_id')->where('key', 'platform_fee_percent')->value('value') ?? 0.3);
@@ -251,28 +266,54 @@ class DeveloperController extends Controller
             'payout_account_holder' => 'nullable|string|max:100',
         ]);
 
-        $store = \App\Models\Store::create([
-            'name' => $validated['store_name'],
-            'slug' => \Illuminate\Support\Str::slug($validated['store_name']) . '-' . time(),
-            'address' => $validated['store_address'] ?? null,
-            'payout_bank_name' => $validated['payout_bank_name'] ?? null,
-            'payout_account_number' => $validated['payout_account_number'] ?? null,
-            'payout_account_holder' => $validated['payout_account_holder'] ?? null,
-            'status' => 'active',
-        ]);
+        $result = DB::transaction(function () use ($validated, $initializer) {
+            $prefix = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $validated['store_name']), 0, 5)) ?: 'STORE';
+            $code = $prefix . random_int(10, 99);
+            $attempts = 0;
+            while (Store::where('code', $code)->lockForUpdate()->exists()) {
+                $attempts++;
+                $code = $attempts < 20
+                    ? ($prefix . random_int(100, 999))
+                    : ($prefix . strtoupper(Str::random(4)));
+            }
 
-        $initializer->initializeStore($store);
+            $baseSlug = Str::slug($validated['store_name']) ?: 'store';
+            $slug = $baseSlug . '-' . time();
+            while (Store::where('slug', $slug)->exists()) {
+                $slug = $baseSlug . '-' . time() . '-' . strtolower(Str::random(4));
+            }
 
-        $user = User::create([
-            'store_id' => $store->id,
-            'name' => $validated['owner_name'],
-            'email' => $validated['owner_email'],
-            'password' => bcrypt($validated['password']),
-        ]);
+            $store = Store::create([
+                'name' => $validated['store_name'],
+                'code' => $code,
+                'slug' => $slug,
+                'address' => $validated['store_address'] ?? null,
+                'payout_bank_name' => $validated['payout_bank_name'] ?? null,
+                'payout_account_number' => $validated['payout_account_number'] ?? null,
+                'payout_account_holder' => $validated['payout_account_holder'] ?? null,
+                'status' => 'active',
+            ]);
 
-        $user->assignRole('Superadmin');
+            $initializer->initializeStore($store);
 
-        return response()->json(['message' => 'Toko & Akun Pemilik berhasil didaftarkan.', 'store' => $store, 'user' => $user], 201);
+            $user = User::create([
+                'store_id' => $store->id,
+                'name' => $validated['owner_name'],
+                'username' => 'admin',
+                'email' => $validated['owner_email'],
+                'password' => Hash::make($validated['password']),
+            ]);
+
+            $user->assignRole('Superadmin');
+
+            return ['store' => $store, 'user' => $user];
+        });
+
+        return response()->json([
+            'message' => 'Toko & Akun Pemilik berhasil didaftarkan.',
+            'store' => $result['store'],
+            'user' => $result['user'],
+        ], 201);
     }
 
     /**

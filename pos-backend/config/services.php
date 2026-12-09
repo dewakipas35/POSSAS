@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'whatsapp' => [
+        'gateway_url' => env('WHATSAPP_GATEWAY_URL', 'https://api.fonnte.com/send'),
+        'api_token' => env('WHATSAPP_API_TOKEN'),
+    ],
+
 ];

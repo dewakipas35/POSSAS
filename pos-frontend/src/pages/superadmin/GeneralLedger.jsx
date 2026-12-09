@@ -9,6 +9,7 @@ import useAutoRefresh from '../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
 import Pagination from '../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
+import { formatLocalDate, getLocalFirstDayOfMonth, getLocalLastDayOfMonth } from '../../utils/date';
 
 const GeneralLedger = () => {
   const [data, setData] = useState([]);
@@ -18,15 +19,11 @@ const GeneralLedger = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [itemsPerPage, setItemsPerPage] = useState(50);
   
-  // Default to current month
-  const today = new Date();
-  const firstDay = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
-  const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString().split('T')[0];
-  
-  const [dateRange, setDateRange] = useState({
-    start_date: firstDay,
-    end_date: lastDay
-  });
+  // Default to current month (local timezone)
+  const [dateRange, setDateRange] = useState(() => ({
+    start_date: getLocalFirstDayOfMonth(),
+    end_date: getLocalLastDayOfMonth()
+  }));
 
   const [totals, setTotals] = useState({ debit: 0, credit: 0 });
   const [pagination, setPagination] = useState({ current_page: 1, last_page: 1, total: 0 });
@@ -278,8 +275,7 @@ const GeneralLedger = () => {
                   selected={dateRange.start_date ? new Date(dateRange.start_date) : null}
                   onChange={(date) => {
                     if (date) {
-                      const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                      setDateRange({...dateRange, start_date: localDate});
+                      setDateRange({...dateRange, start_date: formatLocalDate(date)});
                     }
                   }}
                   dateFormat="dd/MM/yyyy"
@@ -300,8 +296,7 @@ const GeneralLedger = () => {
                   selected={dateRange.end_date ? new Date(dateRange.end_date) : null}
                   onChange={(date) => {
                     if (date) {
-                      const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                      setDateRange({...dateRange, end_date: localDate});
+                      setDateRange({...dateRange, end_date: formatLocalDate(date)});
                     }
                   }}
                   dateFormat="dd/MM/yyyy"

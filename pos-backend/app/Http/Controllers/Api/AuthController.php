@@ -11,6 +11,7 @@ use OpenApi\Annotations as OA;
 
 class AuthController extends Controller
 {
+    private const MAX_RESET_OTP_ATTEMPTS = 5;
     /**
      * @OA\Post(
      * path="/api/v1/login",
@@ -101,19 +102,44 @@ class AuthController extends Controller
         }
 
         // 2. Mode Login Pemilik / Developer via Email / No. HP / Username & Password
-        $credentials = $request->validate([
-            'email' => 'required|string',
-            'password' => 'required|string',
-        ]);
+        if (!$request->filled('email') && $request->filled('username')) {
+            $credentials = $request->validate([
+                'username' => 'required|string',
+                'password' => 'required|string',
+            ]);
+            $identifier = trim($credentials['username']);
+        } else {
+            $credentials = $request->validate([
+                'email' => 'required|string',
+                'password' => 'required|string',
+            ]);
+            $identifier = trim($credentials['email']);
+        }
 
-        $identifier = trim($credentials['email']);
-
-        // Cari user berdasarkan email, phone, atau username
+        // Cari user berdasarkan email atau phone terlebih dahulu (unik secara global)
         $user = User::withoutGlobalScopes()
             ->where('email', $identifier)
             ->orWhere('phone', $identifier)
-            ->orWhere('username', $identifier)
             ->first();
+
+        // Jika tidak cocok dengan email/phone, cek berdasarkan username.
+        // Tolak jika username sama dipakai di >1 toko tanpa store_code agar tidak salah pilih toko.
+        if (!$user) {
+            $usernameMatches = User::withoutGlobalScopes()
+                ->where('username', $identifier)
+                ->get();
+
+            if ($usernameMatches->count() > 1) {
+                return response()->json([
+                    'message' => 'Username ini digunakan di beberapa toko. Silakan masukkan Kode Toko (store_code) untuk login.',
+                    'errors' => [
+                        'store_code' => ['Username digunakan di lebih dari satu toko. Silakan masukkan Kode Toko (store_code).'],
+                    ],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            $user = $usernameMatches->first();
+        }
 
         if (!$user || !\Illuminate\Support\Facades\Hash::check($credentials['password'], $user->password)) {
             return response()->json(['message' => 'Email/No. HP atau password salah.'], Response::HTTP_UNAUTHORIZED);
@@ -184,6 +210,7 @@ class AuthController extends Controller
         );
         \Illuminate\Support\Facades\Cache::put("reset_otp_{$user->email}", $otp, 900);
         \Illuminate\Support\Facades\Cache::put("reset_token_{$resetToken}", $user->email, 900);
+        \Illuminate\Support\Facades\Cache::forget("reset_otp_attempts_{$user->email}");
 
         // 5. Masking kontak untuk privasi (jangan bocorkan raw email saat dicari via username/phone)
         $displayTarget = $this->maskContact($user->phone ?: $user->email);
@@ -216,6 +243,72 @@ class AuthController extends Controller
     }
 
     /**
+     * Invalidate OTP reset password (Cache & DB)
+     */
+    private function invalidateResetOtp(string $email, ?string $resetToken = null): void
+    {
+        \Illuminate\Support\Facades\DB::table('password_reset_tokens')->where('email', $email)->delete();
+        \Illuminate\Support\Facades\Cache::forget("reset_otp_{$email}");
+        if (!empty($resetToken)) {
+            \Illuminate\Support\Facades\Cache::forget("reset_token_{$resetToken}");
+        }
+    }
+
+    /**
+     * Verifikasi OTP reset password dengan hash_equals() dan batas maksimal 5 kali percobaan gagal.
+     * Mengembalikan JsonResponse jika gagal, atau null jika valid.
+     */
+    private function verifyOrFailResetOtp(string $email, string $otpInput, ?string $resetToken = null)
+    {
+        $attemptsKey = "reset_otp_attempts_{$email}";
+        $attempts = (int) \Illuminate\Support\Facades\Cache::get($attemptsKey, 0);
+
+        if ($attempts >= self::MAX_RESET_OTP_ATTEMPTS) {
+            $this->invalidateResetOtp($email, $resetToken);
+            return response()->json([
+                'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.'
+            ], Response::HTTP_TOO_MANY_REQUESTS);
+        }
+
+        $cachedOtp = \Illuminate\Support\Facades\Cache::get("reset_otp_{$email}");
+        $isValid = false;
+
+        if ($cachedOtp !== null && $cachedOtp !== '') {
+            $isValid = hash_equals((string) $cachedOtp, $otpInput);
+        } else {
+            $record = \Illuminate\Support\Facades\DB::table('password_reset_tokens')
+                ->where('email', $email)
+                ->first();
+
+            if (
+                $record &&
+                !\Carbon\Carbon::parse($record->created_at)->addMinutes(15)->isPast() &&
+                \Illuminate\Support\Facades\Hash::check($otpInput, $record->token)
+            ) {
+                $isValid = true;
+            }
+        }
+
+        if (!$isValid) {
+            $attempts++;
+            \Illuminate\Support\Facades\Cache::put($attemptsKey, $attempts, 900);
+
+            if ($attempts >= self::MAX_RESET_OTP_ATTEMPTS) {
+                $this->invalidateResetOtp($email, $resetToken);
+                return response()->json([
+                    'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.'
+                ], Response::HTTP_TOO_MANY_REQUESTS);
+            }
+
+            return response()->json([
+                'message' => 'Kode OTP salah atau telah kadaluarsa.'
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return null;
+    }
+
+    /**
      * Verifikasi Kode OTP
      */
     public function verifyResetOtp(Request $request)
@@ -234,28 +327,9 @@ class AuthController extends Controller
         }
 
         $otpInput = trim($validated['otp']);
-        $cachedOtp = \Illuminate\Support\Facades\Cache::get("reset_otp_{$email}");
-
-        if (!$cachedOtp) {
-            $record = \Illuminate\Support\Facades\DB::table('password_reset_tokens')
-                ->where('email', $email)
-                ->first();
-
-            if (
-                !$record ||
-                \Carbon\Carbon::parse($record->created_at)->addMinutes(15)->isPast() ||
-                !\Illuminate\Support\Facades\Hash::check($otpInput, $record->token)
-            ) {
-                return response()->json([
-                    'message' => 'Kode OTP salah atau telah kadaluarsa.'
-                ], Response::HTTP_UNPROCESSABLE_ENTITY);
-            }
-        } else {
-            if ($cachedOtp !== $otpInput) {
-                return response()->json([
-                    'message' => 'Kode OTP yang Anda masukkan salah.'
-                ], Response::HTTP_UNPROCESSABLE_ENTITY);
-            }
+        $errorResponse = $this->verifyOrFailResetOtp($email, $otpInput, $validated['reset_token'] ?? null);
+        if ($errorResponse) {
+            return $errorResponse;
         }
 
         return response()->json([
@@ -284,30 +358,9 @@ class AuthController extends Controller
         }
 
         $otpInput = trim($validated['otp']);
-
-        // Verifikasi OTP terlebih dahulu (Cache atau DB dengan batas kadaluarsa 15 menit)
-        $cachedOtp = \Illuminate\Support\Facades\Cache::get("reset_otp_{$email}");
-        $isValid = false;
-
-        if ($cachedOtp && $cachedOtp === $otpInput) {
-            $isValid = true;
-        } else {
-            $record = \Illuminate\Support\Facades\DB::table('password_reset_tokens')
-                ->where('email', $email)
-                ->first();
-            if (
-                $record &&
-                !\Carbon\Carbon::parse($record->created_at)->addMinutes(15)->isPast() &&
-                \Illuminate\Support\Facades\Hash::check($otpInput, $record->token)
-            ) {
-                $isValid = true;
-            }
-        }
-
-        if (!$isValid) {
-            return response()->json([
-                'message' => 'Kode OTP tidak valid atau telah kedaluwarsa. Mohon minta OTP baru.'
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        $errorResponse = $this->verifyOrFailResetOtp($email, $otpInput, $validated['reset_token'] ?? null);
+        if ($errorResponse) {
+            return $errorResponse;
         }
 
         // Perbarui password user
@@ -319,12 +372,12 @@ class AuthController extends Controller
         $user->password = \Illuminate\Support\Facades\Hash::make($validated['password']);
         $user->save();
 
-        // Hapus token reset yang sudah digunakan
-        \Illuminate\Support\Facades\DB::table('password_reset_tokens')->where('email', $user->email)->delete();
-        \Illuminate\Support\Facades\Cache::forget("reset_otp_{$user->email}");
-        if (!empty($validated['reset_token'])) {
-            \Illuminate\Support\Facades\Cache::forget("reset_token_{$validated['reset_token']}");
-        }
+        // Cabut seluruh token Sanctum aktif setelah reset password
+        $user->tokens()->delete();
+
+        // Hapus token reset & counter percobaan yang sudah digunakan
+        $this->invalidateResetOtp($user->email, $validated['reset_token'] ?? null);
+        \Illuminate\Support\Facades\Cache::forget("reset_otp_attempts_{$user->email}");
 
         return response()->json([
             'message' => 'Password berhasil diperbarui! Silakan login menggunakan password baru Anda.'

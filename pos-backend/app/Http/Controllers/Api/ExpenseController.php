@@ -59,17 +59,9 @@ class ExpenseController extends Controller
         }
 
         $expense = DB::transaction(function () use ($validated, $user, $cashierSessionId) {
-            $expense = Expense::create([
-                'user_id'     => $user->id,
-                'description' => $validated['description'],
-                'amount'      => $validated['amount'],
-                'expense_category_id' => $validated['expense_category_id'],
-                'account_id'  => $validated['account_id'],
-                'cashier_session_id' => $cashierSessionId,
-            ]);
+            // Kunci akun sumber dana di dalam transaksi untuk mencegah race condition saldo negatif
+            $fundSourceAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
 
-            $fundSourceAccount = Account::findOrFail($validated['account_id']);
-            
             // Validasi tipe akun sumber dana (harus kas fisik atau rekening bank yang likuid, bukan gudang persediaan)
             if ($fundSourceAccount->code === '1103' || !in_array(strtolower($fundSourceAccount->type), ['aset', 'asset'])) {
                 abort(422, "Akun '{$fundSourceAccount->name}' bukan akun kas atau bank yang valid untuk pembayaran pengeluaran.");
@@ -79,6 +71,15 @@ class ExpenseController extends Controller
             if ($fundSourceAccount->balance < $validated['amount']) {
                 abort(400, "Saldo akun '{$fundSourceAccount->name}' tidak mencukupi untuk mencatat pengeluaran sebesar Rp " . number_format($validated['amount'], 0, ',', '.'));
             }
+
+            $expense = Expense::create([
+                'user_id'     => $user->id,
+                'description' => $validated['description'],
+                'amount'      => $validated['amount'],
+                'expense_category_id' => $validated['expense_category_id'],
+                'account_id'  => $validated['account_id'],
+                'cashier_session_id' => $cashierSessionId,
+            ]);
 
             $expenseAccount  = Account::where('code', '5102')->firstOrFail(); // Biaya Operasional
 

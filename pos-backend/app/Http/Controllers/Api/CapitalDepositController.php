@@ -134,6 +134,10 @@ class CapitalDepositController extends Controller
                 // KASUS 2: PINDAH KAS / BANK (Mutasi Internal Kas ⟷ Bank)
                 $kasFisik = Account::where('code', '1101')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
 
+                if ($selectedAccount->id === $kasFisik->id || $selectedAccount->code === '1101') {
+                    abort(422, 'Tidak dapat melakukan mutasi dana ke akun yang sama (Kas Tunai 1101 ke Kas Tunai 1101). Pilih akun Bank atau Kas tujuan yang berbeda.');
+                }
+
                 if (!$isWithdrawal) {
                     // DANA MASUK KE KAS LACI: Tarik dari Bank ke Kas Laci
                     // -> Saldo Bank BERKURANG (Kredit)

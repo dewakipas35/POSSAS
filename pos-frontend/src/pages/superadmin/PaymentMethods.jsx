@@ -65,14 +65,25 @@ const PaymentMethods = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const trimmedName = (formData.name || '').trim();
+    if (!trimmedName) {
+      return toast.error('Nama metode pembayaran wajib diisi!');
+    }
+    if (!formData.type || !['cash', 'non-cash'].includes(formData.type)) {
+      return toast.error('Tipe pembayaran wajib dipilih!');
+    }
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
+      const payload = {
+        ...formData,
+        name: trimmedName,
+      };
       if (formData.id) {
-        await api.put(`/payment-methods/${formData.id}`, formData);
+        await api.put(`/payment-methods/${formData.id}`, payload);
         toast.success('Metode pembayaran berhasil diperbarui');
       } else {
-        await api.post('/payment-methods', formData);
+        await api.post('/payment-methods', payload);
         toast.success('Metode pembayaran berhasil ditambahkan');
       }
       fetchPaymentMethods();

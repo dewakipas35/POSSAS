@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Account;
 use App\Models\JournalEntry;
+use App\Models\SaleReturn;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -29,17 +31,37 @@ class TaxPaymentController extends Controller
             ]);
         }
 
-        // 1. Ringkasan PPN (gabung 2 query sum menjadi 1 query)
-        $taxTotals = JournalEntry::where('account_id', $taxAccount->id)
-            ->selectRaw('COALESCE(SUM(credit), 0) as total_collected, COALESCE(SUM(debit), 0) as total_paid')
-            ->first();
-        $totalCollected = (float) ($taxTotals->total_collected ?? 0);
-        $totalPaid = (float) ($taxTotals->total_paid ?? 0);
-        $unpaidBalance = max(0, $totalCollected - $totalPaid);
+        // Filter untuk membedakan penyetoran pajak resmi ke negara dari jurnal retur PPN pelanggan
+        $officialTaxPaymentScope = function ($query) {
+            $query->where(function ($q) {
+                $q->whereNull('journalable_type')
+                  ->orWhere('journalable_type', '!=', SaleReturn::class);
+            })->where(function ($q) {
+                $q->whereNull('description')
+                  ->orWhere('description', 'NOT LIKE', 'Retur%');
+            });
+        };
 
-        // 2. Riwayat Penyetoran Pajak (Debit di akun 2102) + batch-load pasangan kredit (hindari N+1)
+        // 1. Ringkasan PPN: pisahkan total debit penyetoran resmi vs retur PPN pelanggan
+        $taxTotals = JournalEntry::where('account_id', $taxAccount->id)
+            ->selectRaw('COALESCE(SUM(credit), 0) as gross_collected, COALESCE(SUM(debit), 0) as total_all_debits')
+            ->first();
+        $grossCollected = (float) ($taxTotals->gross_collected ?? 0);
+        $totalAllDebits = (float) ($taxTotals->total_all_debits ?? 0);
+
+        $totalPaid = (float) JournalEntry::where('account_id', $taxAccount->id)
+            ->where('debit', '>', 0)
+            ->tap($officialTaxPaymentScope)
+            ->sum('debit');
+
+        $totalTaxReturned = max(0.0, $totalAllDebits - $totalPaid);
+        $totalCollected = max(0.0, $grossCollected - $totalTaxReturned);
+        $unpaidBalance = max(0.0, $grossCollected - $totalAllDebits);
+
+        // 2. Riwayat Penyetoran Pajak Resmi (Debit di akun 2102 selain retur PPN pelanggan) + batch-load pasangan kredit
         $debitEntries = JournalEntry::where('account_id', $taxAccount->id)
             ->where('debit', '>', 0)
+            ->tap($officialTaxPaymentScope)
             ->orderBy('date', 'desc')
             ->orderBy('id', 'desc')
             ->get();
@@ -67,9 +89,9 @@ class TaxPaymentController extends Controller
             ];
         });
 
-        // 3. Akun Kas/Bank untuk dropdown pembayaran (pre-agregasi saldo dalam 1 query, hindari N+1)
-        $rawCashAccounts = Account::where('type', 'Aset')
-            ->whereNotIn('code', ['1102', '1103'])
+        // 3. Akun Kas/Bank untuk dropdown pembayaran (termasuk akun Bank/Digital 1102, kecualikan Persediaan 1103)
+        $rawCashAccounts = Account::whereIn('type', ['Aset', 'asset'])
+            ->where('code', '!=', '1103')
             ->get();
 
         $cashBalances = $rawCashAccounts->isEmpty()
@@ -141,9 +163,9 @@ class TaxPaymentController extends Controller
                 ]);
             }
 
-            // 2. Ambil dan kunci akun sumber dana kas/bank
+            // 2. Ambil dan kunci akun sumber dana kas/bank (termasuk Bank/Digital 1102, kecualikan Persediaan 1103)
             $cashAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
-            if (!in_array(strtolower($cashAccount->type), ['aset', 'asset']) || in_array($cashAccount->code, ['1102', '1103'])) {
+            if (!in_array(strtolower($cashAccount->type), ['aset', 'asset']) || $cashAccount->code === '1103') {
                 throw ValidationException::withMessages([
                     'account_id' => 'Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan nilai barang gudang).',
                 ]);
@@ -160,7 +182,14 @@ class TaxPaymentController extends Controller
                 ]);
             }
 
-            $date = !empty($validated['date']) ? $validated['date'] . ' ' . date('H:i:s') : now();
+            if (!empty($validated['date'])) {
+                $parsedDate = Carbon::parse($validated['date']);
+                $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string) $validated['date']))
+                    ? $parsedDate->setTimeFrom(now())
+                    : $parsedDate;
+            } else {
+                $date = now();
+            }
             $refText = !empty($validated['reference_no']) ? " (NTPN/Ref: {$validated['reference_no']})" : '';
             $desc = !empty($validated['notes']) 
                 ? "Penyetoran PPN ke Kas Negara{$refText} - {$validated['notes']}"

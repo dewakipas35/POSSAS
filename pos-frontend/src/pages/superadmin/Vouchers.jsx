@@ -6,6 +6,7 @@ import { Plus, Edit2, Trash2, Search, X, Ticket, Percent, Banknote, CheckCircle,
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import { toLocalDateTimeInputValue } from '../../utils/date';
 
 export default function Vouchers() {
   const [vouchers, setVouchers] = useState([]);
@@ -56,8 +57,8 @@ export default function Vouchers() {
         type: voucher.type,
         value: voucher.value,
         max_uses: voucher.max_uses || '',
-        valid_from: voucher.valid_from ? voucher.valid_from.substring(0, 16) : '',
-        valid_to: voucher.valid_to ? voucher.valid_to.substring(0, 16) : '',
+        valid_from: toLocalDateTimeInputValue(voucher.valid_from),
+        valid_to: toLocalDateTimeInputValue(voucher.valid_to),
         is_active: voucher.is_active
       });
     } else {
@@ -83,12 +84,39 @@ export default function Vouchers() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (saving) return;
+
+    const trimmedCode = String(formData.code || '').trim();
+    if (!trimmedCode) {
+      toast.error('Kode voucher wajib diisi.');
+      return;
+    }
+
+    const numericValue = Number(formData.value);
+    if (Number.isNaN(numericValue) || numericValue <= 0) {
+      toast.error('Nilai potongan harus lebih besar dari 0.');
+      return;
+    }
+    if (formData.type === 'percent' && numericValue > 100) {
+      toast.error('Persentase potongan tidak boleh melebihi 100%.');
+      return;
+    }
+
+    if (formData.valid_from && formData.valid_to) {
+      const fromDate = new Date(formData.valid_from);
+      const toDate = new Date(formData.valid_to);
+      if (toDate < fromDate) {
+        toast.error('Tanggal "Berlaku Sampai" tidak boleh lebih awal dari "Berlaku Dari".');
+        return;
+      }
+    }
+
     try {
       setSaving(true);
       
       const payload = {
         ...formData,
-        value: Number(formData.value),
+        code: trimmedCode,
+        value: numericValue,
         max_uses: formData.max_uses ? Number(formData.max_uses) : null,
         valid_from: formData.valid_from || null,
         valid_to: formData.valid_to || null
@@ -154,7 +182,7 @@ export default function Vouchers() {
           </button>
         </div>
       </div>
-    ), { duration: 5000 });
+    ), { duration: Infinity });
   };
 
   const formatCurrency = (amount) => {

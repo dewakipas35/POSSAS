@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use OpenApi\Annotations as OA;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
@@ -30,6 +31,7 @@ class SettingController extends Controller
         'payout_bank_name',
         'payout_account_number',
         'payout_account_holder',
+        'payout_account_name',
         'midtrans_server_key',
         'midtrans_client_key',
         'midtrans_is_production',
@@ -203,9 +205,13 @@ class SettingController extends Controller
             }
             if (isset($normalizedSettings['payout_account_holder'])) {
                 $store->payout_account_holder = $normalizedSettings['payout_account_holder'];
+            } elseif (isset($normalizedSettings['payout_account_name'])) {
+                $store->payout_account_holder = $normalizedSettings['payout_account_name'];
             }
-            if (isset($normalizedSettings['tax_rate_percent'])) {
+            if (array_key_exists('tax_rate_percent', $normalizedSettings) && $normalizedSettings['tax_rate_percent'] !== '') {
                 $store->tax_rate_percent = (float) $normalizedSettings['tax_rate_percent'];
+            } elseif (array_key_exists('ppn_percentage', $normalizedSettings) && $normalizedSettings['ppn_percentage'] !== '') {
+                $store->tax_rate_percent = (float) $normalizedSettings['ppn_percentage'];
             }
             if (isset($normalizedSettings['receipt_footer'])) {
                 $store->receipt_footer = $normalizedSettings['receipt_footer'];
@@ -213,7 +219,13 @@ class SettingController extends Controller
             $store->save();
         }
 
-        Cache::forget('system.settings');
+        if ($storeId) {
+            Cache::forget("store_{$storeId}_settings");
+            Cache::forget("store.{$storeId}.settings");
+        }
+        if ($isDeveloper) {
+            Cache::forget('system.settings');
+        }
 
         StoreBroadcaster::dispatch(
             $storeId,
@@ -253,7 +265,19 @@ class SettingController extends Controller
 
         $validated = $request->validate([
             'mode' => 'nullable|string|in:all_data,transactions_only',
+            'current_password' => 'required|string',
+        ], [
+            'current_password.required' => 'Password saat ini wajib diisi untuk mengonfirmasi reset data toko.',
         ]);
+
+        if (!Hash::check($validated['current_password'], $user->password)) {
+            return response()->json([
+                'message' => 'Password saat ini tidak sesuai.',
+                'errors' => [
+                    'current_password' => ['Password saat ini tidak sesuai.'],
+                ],
+            ], 422);
+        }
 
         $mode = $validated['mode'] ?? 'all_data';
         $storeId = $store->id;
@@ -355,7 +379,10 @@ class SettingController extends Controller
             }
         });
 
-        Cache::flush();
+        // Hanya bersihkan cache milik toko ini — JANGAN panggil Cache::flush() global
+        Cache::forget("store_{$storeId}_settings");
+        Cache::forget("store.{$storeId}.settings");
+        Cache::forget("store_{$storeId}_dashboard");
 
         StoreBroadcaster::dispatchMany($storeId, [
             [StoreBroadcaster::EVENT_DATA_UPDATED, 'all', 'reset', $storeId],

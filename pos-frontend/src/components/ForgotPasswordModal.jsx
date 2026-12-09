@@ -25,12 +25,26 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
     if (isOpen) {
       setStep(1);
       setIdentifier(initialIdentifier);
+      setTargetDisplay('');
+      setResetToken('');
+      setUserEmail('');
       setOtp('');
       setNewPassword('');
       setConfirmPassword('');
       setDebugOtp(null);
+      setResendCountdown(0);
     }
   }, [isOpen, initialIdentifier]);
+
+  const handleBackToStep1 = () => {
+    setStep(1);
+    setResetToken('');
+    setUserEmail('');
+    setTargetDisplay('');
+    setOtp('');
+    setDebugOtp(null);
+    setResendCountdown(0);
+  };
 
   // Countdown timer for OTP resend
   useEffect(() => {
@@ -61,9 +75,8 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
       setResetToken(data.reset_token || '');
       setUserEmail(data.email || '');
       setTargetDisplay(data.target || identifier);
-      if (data.debug_otp) {
-        setDebugOtp(data.debug_otp);
-      }
+      setOtp('');
+      setDebugOtp(data.debug_otp || null);
       setResendCountdown(60);
       setStep(2);
       toast.success(data.message || 'Kode OTP berhasil diterbitkan!');
@@ -333,7 +346,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
               <div style={{ display: 'flex', gap: '10px' }}>
                 <button
                   type="button"
-                  onClick={() => setStep(1)}
+                  onClick={handleBackToStep1}
                   style={{
                     flex: 1,
                     padding: '0.8rem',

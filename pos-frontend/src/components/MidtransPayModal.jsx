@@ -17,18 +17,83 @@ const MidtransPayModal = ({
   const [isChecking, setIsChecking] = useState(false);
   const pollIntervalRef = useRef(null);
   const countdownTimerRef = useRef(null);
+  const timeoutsRef = useRef(new Set());
   const isResolvedRef = useRef(false);
+  const isMountedRef = useRef(true);
 
   const isDemoMode = snapData?.is_demo || snapData?.token?.startsWith('DEMO-');
+
+  const clearAllTimers = () => {
+    if (countdownTimerRef.current) {
+      clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+    timeoutsRef.current.forEach((id) => clearTimeout(id));
+    timeoutsRef.current.clear();
+  };
+
+  const scheduleTimeout = (fn, delay) => {
+    const id = setTimeout(() => {
+      timeoutsRef.current.delete(id);
+      if (isMountedRef.current) {
+        fn();
+      }
+    }, delay);
+    timeoutsRef.current.add(id);
+    return id;
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearAllTimers();
+    };
+  }, []);
+
+  const verifyPaymentWithServer = async (attempt = 1) => {
+    if (isResolvedRef.current || !isMountedRef.current) return;
+    const saleId = sale?.id || snapData?.order_id?.split('-')[1];
+    if (!saleId) return;
+
+    try {
+      const res = await api.get(`/sales/${saleId}/status`);
+      if (isResolvedRef.current || !isMountedRef.current) return;
+
+      if (res.data?.status === 'paid') {
+        handlePaid(res.data?.sale || sale);
+      } else if (res.data?.status === 'expired' || res.data?.status === 'cancelled') {
+        clearAllTimers();
+        isResolvedRef.current = true;
+        setStatus('expired');
+        toast.error('Pembayaran kedaluwarsa atau dibatalkan.');
+      } else {
+        if (attempt === 1) {
+          toast('Memverifikasi status pembayaran ke server...', { icon: '⏳' });
+        }
+        if (attempt < 3) {
+          scheduleTimeout(() => verifyPaymentWithServer(attempt + 1), 1500);
+        }
+      }
+    } catch (e) {
+      if (attempt < 3 && !isResolvedRef.current && isMountedRef.current) {
+        scheduleTimeout(() => verifyPaymentWithServer(attempt + 1), 1500);
+      }
+    }
+  };
 
   // 1. Initialize timer, polling, and Snap popup
   useEffect(() => {
     if (!isOpen) {
-      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      clearAllTimers();
       return;
     }
 
+    let isEffectCancelled = false;
     isResolvedRef.current = false;
     setStatus('waiting');
     setTimeLeft(300);
@@ -38,8 +103,7 @@ const MidtransPayModal = ({
       setTimeLeft(prev => {
         if (isResolvedRef.current) return prev;
         if (prev <= 1) {
-          if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+          clearAllTimers();
           isResolvedRef.current = true;
           setStatus('expired');
           const saleId = sale?.id || snapData?.order_id?.split('-')[1];
@@ -62,13 +126,12 @@ const MidtransPayModal = ({
         }
         try {
           const res = await api.get(`/sales/${saleId}/status`);
-          if (isResolvedRef.current) return;
+          if (isResolvedRef.current || isEffectCancelled) return;
 
           if (res.data?.status === 'paid') {
             handlePaid(res.data?.sale || sale);
           } else if (res.data?.status === 'expired' || res.data?.status === 'cancelled') {
-            if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+            clearAllTimers();
             isResolvedRef.current = true;
             setStatus('expired');
           }
@@ -79,61 +142,93 @@ const MidtransPayModal = ({
     }
 
     // Hanya panggil window.snap jika BUKAN mode demo dan ada token snap asli
+    let pendingScriptRef = null;
+    const initSnap = () => {
+      if (!isEffectCancelled && window.snap && snapData?.token && !isResolvedRef.current) {
+        window.snap.pay(snapData.token, {
+          onSuccess: function () {
+            // Verifikasi terlebih dahulu ke backend sebelum menyelesaikan transaksi
+            verifyPaymentWithServer(1);
+          },
+          onPending: function () {
+            // Still pending, continue polling
+          },
+          onError: function () {
+            toast.error('Pembayaran gagal atau dibatalkan.');
+          },
+          onClose: function () {
+            // User closed snap modal, keep background polling active
+          }
+        });
+      }
+    };
+
     if (!isDemoMode && snapData?.token) {
       const scriptId = 'midtrans-snap-script';
-      let script = document.getElementById(scriptId);
+      const targetSrc =
+        snapData.snap_js_url ||
+        (snapData.is_production
+          ? 'https://app.midtrans.com/snap/snap.js'
+          : 'https://app.sandbox.midtrans.com/snap/snap.js');
+      const targetClientKey = snapData.client_key || '';
 
-      const initSnap = () => {
-        if (window.snap && snapData.token && !isResolvedRef.current) {
-          window.snap.pay(snapData.token, {
-            onSuccess: function (result) {
-              handlePaid();
-            },
-            onPending: function (result) {
-              // Still pending, continue polling
-            },
-            onError: function (result) {
-              toast.error('Pembayaran gagal atau dibatalkan.');
-            },
-            onClose: function () {
-              // User closed snap modal, keep background polling active
-            }
-          });
+      let script = document.getElementById(scriptId);
+      if (script) {
+        const currentSrc = script.getAttribute('src') || '';
+        const currentKey = script.getAttribute('data-client-key') || '';
+        if (currentSrc !== targetSrc || currentKey !== targetClientKey) {
+          script.remove();
+          try {
+            delete window.snap;
+          } catch {
+            window.snap = undefined;
+          }
+          script = null;
         }
-      };
+      }
 
       if (!script) {
         script = document.createElement('script');
         script.id = scriptId;
-        script.src = snapData.snap_js_url || 'https://app.sandbox.midtrans.com/snap/snap.js';
-        script.setAttribute('data-client-key', snapData.client_key || '');
+        script.src = targetSrc;
+        script.setAttribute('data-client-key', targetClientKey);
         script.async = true;
         script.onload = () => {
           initSnap();
         };
+        script.onerror = () => {
+          if (!isEffectCancelled) {
+            toast.error('Gagal memuat skrip pembayaran Midtrans.');
+          }
+        };
         document.body.appendChild(script);
+      } else if (!window.snap) {
+        pendingScriptRef = script;
+        script.addEventListener('load', initSnap, { once: true });
       } else {
         initSnap();
       }
     }
 
     return () => {
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+      isEffectCancelled = true;
+      if (pendingScriptRef) {
+        pendingScriptRef.removeEventListener('load', initSnap);
+      }
+      clearAllTimers();
     };
   }, [isOpen, snapData, isDemoMode, sale?.id]);
 
   const handlePaid = (saleData = null) => {
-    if (isResolvedRef.current) return;
+    if (isResolvedRef.current || !isMountedRef.current) return;
     isResolvedRef.current = true;
 
-    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+    clearAllTimers();
 
     setStatus('paid');
     toast.dismiss();
     toast.success('🎉 Pembayaran QRIS / Midtrans Berhasil!');
-    setTimeout(() => {
+    scheduleTimeout(() => {
       onPaymentSuccess(saleData || sale);
     }, 1000);
   };
@@ -190,8 +285,7 @@ const MidtransPayModal = ({
   const handleCloseOrCancel = async () => {
     if (status === 'waiting' && !isResolvedRef.current) {
       isResolvedRef.current = true;
-      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      clearAllTimers();
       const saleId = sale?.id || snapData?.order_id?.split('-')[1];
       if (saleId) {
         try {
@@ -207,7 +301,7 @@ const MidtransPayModal = ({
   const reopenSnap = () => {
     if (!isDemoMode && window.snap && snapData?.token && !isResolvedRef.current) {
       window.snap.pay(snapData.token, {
-        onSuccess: () => handlePaid(),
+        onSuccess: () => verifyPaymentWithServer(1),
         onError: () => toast.error('Pembayaran gagal.'),
       });
     }

@@ -12,6 +12,7 @@ import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
 import ConfirmModal from '../../components/ConfirmModal';
+import { formatLocalDate } from '../../utils/date';
 
 const ProductPlannings = () => {
   const [plannings, setPlannings] = useState([]);
@@ -44,6 +45,7 @@ const ProductPlannings = () => {
   const [returnPo, setReturnPo] = useState(null);
   const [returnItems, setReturnItems] = useState([]);
   const [returnNotes, setReturnNotes] = useState('');
+  const [returnAccountId, setReturnAccountId] = useState('');
   const [returnSubmitting, setReturnSubmitting] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -167,7 +169,7 @@ const ProductPlannings = () => {
     });
   };
 
-  const handleOpenReturnModal = (po) => {
+  const handleOpenReturnModal = async (po) => {
     setReturnPo(po);
     // Inisialisasi item retur dari detail PO, kurangi dengan jumlah yang sudah pernah diretur
     const items = (po.details || []).map(detail => {
@@ -194,7 +196,27 @@ const ProductPlannings = () => {
     });
     setReturnItems(items);
     setReturnNotes('');
-    setShowReturnModal(true);
+
+    if (po.payment_status === 'paid') {
+      const pickDefaultAccount = (accList) => {
+        const eligible = accList.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
+        const cashAcc = eligible.find(a => String(a.code) === '1101');
+        return cashAcc ? String(cashAcc.id) : (eligible[0] ? String(eligible[0].id) : '');
+      };
+      setReturnAccountId(pickDefaultAccount(accounts));
+      setShowReturnModal(true);
+      try {
+        const accRes = await api.get('/accounts');
+        const accList = accRes.data?.data || accRes.data || [];
+        setAccounts(accList);
+        setReturnAccountId((prev) => prev || pickDefaultAccount(accList));
+      } catch (e) {
+        console.error('Failed to refresh accounts for return:', e);
+      }
+    } else {
+      setReturnAccountId('');
+      setShowReturnModal(true);
+    }
   };
 
   const handleCloseReturnModal = () => {
@@ -202,6 +224,7 @@ const ProductPlannings = () => {
     setReturnPo(null);
     setReturnItems([]);
     setReturnNotes('');
+    setReturnAccountId('');
   };
 
   const handleSubmitReturn = async (e) => {
@@ -210,13 +233,20 @@ const ProductPlannings = () => {
     if (itemsToReturn.length === 0) {
       return toast.error('Masukkan jumlah retur minimal untuk satu item.');
     }
+    if (returnPo?.payment_status === 'paid' && !returnAccountId) {
+      return toast.error('Pilih akun kas/bank penerima dana retur terlebih dahulu.');
+    }
     if (returnSubmitting) return;
     setReturnSubmitting(true);
     try {
-      await api.post(`/product-plannings/${returnPo.id}/returns`, {
+      const payload = {
         notes: returnNotes,
         items: itemsToReturn.map(i => ({ detail_id: i.detail_id, quantity: parseFloat(i.quantity) })),
-      });
+      };
+      if (returnPo?.payment_status === 'paid' && returnAccountId) {
+        payload.account_id = returnAccountId;
+      }
+      await api.post(`/product-plannings/${returnPo.id}/returns`, payload);
       toast.success('Retur pembelian berhasil dicatat!');
       handleCloseReturnModal();
       fetchPlannings();
@@ -236,7 +266,7 @@ const ProductPlannings = () => {
       const accList = accRes.data?.data || accRes.data || [];
       setAccounts(accList);
 
-      const eligible = accList.filter(acc => acc.type === 'Aset' && !['1102', '1103'].includes(String(acc.code)));
+      const eligible = accList.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
       const poOriginalAmount = parseFloat(po?.total_amount || 0);
       const poReturnedAmount = parseFloat(po?.total_returned_amount || (po?.returns || []).reduce((sum, r) => sum + (parseFloat(r.total_amount) || 0), 0) || 0);
       const poAmount = Math.max(0, poOriginalAmount - poReturnedAmount);
@@ -303,14 +333,26 @@ const ProductPlannings = () => {
   };
 
   const handleDetailChange = (index, field, value) => {
-    const newDetails = [...formData.details];
+    const newDetails = formData.details.map((item) => ({ ...item }));
+
+    if (field === 'item_id' && value !== '' && value !== null && value !== undefined) {
+      const currentType = newDetails[index].item_type;
+      const isDuplicate = newDetails.some(
+        (d, idx) => idx !== index && d.item_type === currentType && String(d.item_id) === String(value)
+      );
+      if (isDuplicate) {
+        toast.error('Barang/bahan ini sudah ada di daftar pembelian! Ubah jumlah pada baris yang sudah ada.');
+        return;
+      }
+    }
+
     newDetails[index][field] = value;
-    
+
     // Reset item_id if item_type changes
     if (field === 'item_type') {
       newDetails[index].item_id = '';
     }
-    
+
     setFormData(prev => ({ ...prev, details: newDetails }));
   };
 
@@ -329,14 +371,22 @@ const ProductPlannings = () => {
       return toast.error('Silakan tambahkan minimal 1 item pembelian');
     }
 
-    // Validasi setiap baris detail
+    // Validasi setiap baris detail & cegah item duplikat
+    const seenItems = new Set();
     for (let i = 0; i < formData.details.length; i++) {
       const d = formData.details[i];
       if (!d.item_id) {
         return toast.error(`Baris ke-${i + 1}: Silakan pilih barang/bahan yang akan dibeli`);
       }
-      if (!d.quantity || parseFloat(d.quantity) <= 0) {
-        return toast.error(`Baris ke-${i + 1}: Jumlah beli harus lebih dari 0`);
+      const itemKey = `${d.item_type}:${d.item_id}`;
+      if (seenItems.has(itemKey)) {
+        return toast.error(`Baris ke-${i + 1}: Barang/bahan duplikat tidak diperbolehkan dalam satu PO`);
+      }
+      seenItems.add(itemKey);
+
+      const qty = Number(d.quantity);
+      if (d.quantity === '' || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1) {
+        return toast.error(`Baris ke-${i + 1}: Jumlah beli harus berupa bilangan bulat minimal 1`);
       }
       if (d.price_per_unit === undefined || d.price_per_unit === '' || parseFloat(d.price_per_unit) < 0) {
         return toast.error(`Baris ke-${i + 1}: Harga satuan tidak boleh kosong atau negatif`);
@@ -387,13 +437,13 @@ const ProductPlannings = () => {
     if (!matchesSearch) return false;
 
     if (startDate && endDate) {
-      const poDate = po.created_at ? po.created_at.split('T')[0] : '';
+      const poDate = po.created_at ? formatLocalDate(po.created_at) : '';
       if (poDate < startDate || poDate > endDate) return false;
     } else if (startDate) {
-      const poDate = po.created_at ? po.created_at.split('T')[0] : '';
+      const poDate = po.created_at ? formatLocalDate(po.created_at) : '';
       if (poDate < startDate) return false;
     } else if (endDate) {
-      const poDate = po.created_at ? po.created_at.split('T')[0] : '';
+      const poDate = po.created_at ? formatLocalDate(po.created_at) : '';
       if (poDate > endDate) return false;
     }
     return true;
@@ -473,14 +523,9 @@ const ProductPlannings = () => {
                 <div style={{ position: 'relative', display: 'flex' }}>
                   <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                   <DatePicker
-                    selected={startDate ? new Date(startDate) : null}
+                    selected={startDate ? new Date(`${startDate}T00:00:00`) : null}
                     onChange={(date) => {
-                      if (date) {
-                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                        setStartDate(localDate);
-                      } else {
-                        setStartDate('');
-                      }
+                      setStartDate(date ? formatLocalDate(date) : '');
                       setCurrentPage(1);
                     }}
                     dateFormat="dd/MM/yyyy"
@@ -499,14 +544,9 @@ const ProductPlannings = () => {
                 <div style={{ position: 'relative', display: 'flex' }}>
                   <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                   <DatePicker
-                    selected={endDate ? new Date(endDate) : null}
+                    selected={endDate ? new Date(`${endDate}T00:00:00`) : null}
                     onChange={(date) => {
-                      if (date) {
-                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                        setEndDate(localDate);
-                      } else {
-                        setEndDate('');
-                      }
+                      setEndDate(date ? formatLocalDate(date) : '');
                       setCurrentPage(1);
                     }}
                     dateFormat="dd/MM/yyyy"
@@ -573,11 +613,11 @@ const ProductPlannings = () => {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                           {(po.details || []).map((detail, idx) => {
                             const detailReturnedQty = (po.returns || []).reduce((sum, ret) => {
-                              const retDetail = (ret.details || []).find(d =>
+                              const matching = (ret.details || []).filter(d =>
                                 String(d.returnable_id) === String(detail.purchasable_id) &&
-                                d.returnable_type === detail.purchasable_type
+                                String(d.returnable_type) === String(detail.purchasable_type)
                               );
-                              return sum + (parseFloat(retDetail?.quantity) || 0);
+                              return sum + matching.reduce((s, d) => s + (parseFloat(d.quantity) || 0), 0);
                             }, 0);
 
                             return (
@@ -787,6 +827,7 @@ const ProductPlannings = () => {
                         value={detail.quantity}
                         onChange={(e) => handleDetailChange(index, 'quantity', e.target.value)}
                         min="1"
+                        step="1"
                         required
                       />
                     </div>
@@ -844,7 +885,7 @@ const ProductPlannings = () => {
       )}
 
       {showPayModal && (() => {
-        const eligibleAccounts = accounts.filter(acc => acc.type === 'Aset' && !['1102', '1103'].includes(String(acc.code)));
+        const eligibleAccounts = accounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
         const selectedAccount = accounts.find(a => String(a.id) === String(payAccountId));
         const poOriginalAmount = parseFloat(selectedPo?.total_amount || 0);
         const poReturnedAmount = parseFloat(selectedPo?.total_returned_amount || (selectedPo?.returns || []).reduce((sum, r) => sum + (parseFloat(r.total_amount) || 0), 0) || 0);
@@ -1246,6 +1287,8 @@ const ProductPlannings = () => {
       {showReturnModal && returnPo && (() => {
         const totalRetur = returnItems.reduce((sum, item) => sum + (parseFloat(item.quantity) || 0) * item.price_per_unit, 0);
         const hasItems = returnItems.some(i => parseFloat(i.quantity) > 0);
+        const eligibleRefundAccounts = accounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
+        const canSubmitReturn = hasItems && (returnPo.payment_status !== 'paid' || Boolean(returnAccountId));
         return (
           <div className="modal-overlay" onClick={handleCloseReturnModal} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>
             <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '620px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
@@ -1280,7 +1323,7 @@ const ProductPlannings = () => {
                     <span style={{ color: 'var(--text-muted)' }}>Status Tagihan:</span>
                     {returnPo.payment_status === 'paid' ? (
                       <span style={{ color: 'var(--success)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <CheckCircle size={13} /> Sudah Dibayar — dana retur otomatis masuk kembali ke Kas Toko
+                        <CheckCircle size={13} /> Sudah Dibayar — dana retur masuk kembali ke akun kas/bank yang dipilih
                       </span>
                     ) : (
                       <span style={{ color: 'var(--warning)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
@@ -1292,6 +1335,25 @@ const ProductPlannings = () => {
               </div>
 
               <form onSubmit={handleSubmitReturn} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                {returnPo.payment_status === 'paid' && (
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '700', color: 'var(--text-main)', fontSize: '13.5px' }}>
+                      Akun Penerima Dana Retur <span style={{ color: 'var(--danger)' }}>*</span>
+                    </label>
+                    <CustomSelect
+                      value={returnAccountId}
+                      onChange={(e) => setReturnAccountId(e.target.value)}
+                      options={eligibleRefundAccounts.map(acc => ({
+                        value: String(acc.id),
+                        label: `${acc.name} (${acc.code})`,
+                        sublabel: `Saldo: ${formatCurrency(acc.balance || 0)}`,
+                      }))}
+                      placeholder="Pilih akun Kas / Bank penerima dana retur..."
+                      disabled={returnSubmitting}
+                      required
+                    />
+                  </div>
+                )}
                 {/* Item List */}
                 <div>
                   <label style={{ display: 'block', marginBottom: '0.75rem', fontWeight: '700', color: 'var(--text-main)', fontSize: '14px' }}>Item yang Ingin Diretur</label>
@@ -1395,8 +1457,8 @@ const ProductPlannings = () => {
                   <button type="button" onClick={handleCloseReturnModal} className="btn-outline" style={{ flex: 1, padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold' }}>Batal</button>
                   <button
                     type="submit"
-                    disabled={returnSubmitting || !hasItems}
-                    style={{ flex: 2, background: hasItems ? '#f97316' : 'var(--bg-input)', color: hasItems ? 'white' : 'var(--text-muted)', border: 'none', padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold', cursor: hasItems && !returnSubmitting ? 'pointer' : 'not-allowed', transition: 'all 0.2s', boxShadow: hasItems ? '0 4px 12px rgba(249,115,22,0.3)' : 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                    disabled={returnSubmitting || !canSubmitReturn}
+                    style={{ flex: 2, background: canSubmitReturn ? '#f97316' : 'var(--bg-input)', color: canSubmitReturn ? 'white' : 'var(--text-muted)', border: 'none', padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold', cursor: canSubmitReturn && !returnSubmitting ? 'pointer' : 'not-allowed', transition: 'all 0.2s', boxShadow: canSubmitReturn ? '0 4px 12px rgba(249,115,22,0.3)' : 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                   >
                     {returnSubmitting ? 'Memproses...' : <><RotateCcw size={16} /> Konfirmasi Retur {hasItems ? `(${formatCurrency(totalRetur)})` : ''}</>}
                   </button>

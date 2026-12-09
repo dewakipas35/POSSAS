@@ -18,6 +18,7 @@ class StoreAccountRequest extends FormRequest
         return [
             'name' => 'required|string|max:255',
             'type' => ['required', Rule::in(['Aset', 'Liabilitas', 'Ekuitas', 'Pendapatan', 'Biaya'])],
+            'account_number' => 'nullable|string|max:50',
         ];
     }
 }

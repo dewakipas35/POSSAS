@@ -21,7 +21,7 @@ class StoreSaleRequest extends FormRequest
             'payment_method_id' => [
                 'required',
                 'integer',
-                Rule::exists('payment_methods', 'id')->where(fn($q) => $q->where('store_id', $storeId)),
+                Rule::exists('payment_methods', 'id')->where(fn($q) => $q->where('store_id', $storeId)->where('is_active', true)),
             ],
             'details' => 'required|array|min:1',
             'details.*.product_id' => [

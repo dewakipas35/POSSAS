@@ -15,6 +15,11 @@ class StockAdjustment extends Model
         return $this->belongsTo(Product::class);
     }
 
+    public function material()
+    {
+        return $this->belongsTo(Material::class);
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class);

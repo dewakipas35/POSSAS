@@ -38,12 +38,12 @@ class MidtransController extends Controller
         }
 
         // 1. Cari transaksi Sale terkait terlebih dahulu agar tahu toko pemilik transaksi
-        $sale = Sale::where('midtrans_order_id', $orderId)->first();
+        $sale = Sale::withoutGlobalScopes()->where('midtrans_order_id', $orderId)->first();
 
         if (!$sale) {
             // Coba ekstrak ID dari prefix POS-{id}-{timestamp}
             if (preg_match('/^POS-(\d+)-/', $orderId, $matches)) {
-                $sale = Sale::find($matches[1]);
+                $sale = Sale::withoutGlobalScopes()->find($matches[1]);
             }
         }
 
@@ -63,8 +63,11 @@ class MidtransController extends Controller
 
         // 3. Proses Status Pembayaran
         $broadcastEvents = [];
-        DB::transaction(function () use ($sale, $transactionStatus, $paymentType, $fraudStatus, $transactionId, $orderId, &$broadcastEvents) {
-            $lockedSale = Sale::lockForUpdate()->find($sale->id);
+        DB::transaction(function () use ($sale, $transactionStatus, $paymentType, $fraudStatus, $transactionId, &$broadcastEvents) {
+            $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
+            if (!$lockedSale) {
+                return;
+            }
 
             $isSuccess = false;
             if ($transactionStatus === 'capture') {
@@ -93,37 +96,19 @@ class MidtransController extends Controller
                     ];
                 }
             } elseif (in_array($transactionStatus, ['cancel', 'deny', 'expire'])) {
-                if ($lockedSale->payment_status !== 'paid' && $lockedSale->payment_status !== 'expired') {
+                if (!in_array($lockedSale->payment_status, ['paid', 'expired', 'cancelled'], true)) {
                     $lockedSale->payment_status = 'expired';
                     $lockedSale->save();
 
                     $broadcastEvents[] = [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'expired', $lockedSale->id];
 
-                    // Kembalikan stok produk HANYA jika sebelumnya sempat terpotong
-                    $hadStockMoved = \App\Models\StockMovement::where('sourceable_id', $lockedSale->id)
-                        ->where('sourceable_type', Sale::class)
-                        ->where('movement_type', 'OUT')
-                        ->exists();
-
-                    if ($hadStockMoved) {
-                        foreach ($lockedSale->details()->with('product')->get() as $detail) {
-                            if ($detail->product) {
-                                $detail->product->increment('stock', $detail->quantity);
-                                \App\Models\StockMovement::create([
-                                    'stockable_id' => $detail->product_id,
-                                    'stockable_type' => \App\Models\Product::class,
-                                    'movement_type' => 'IN',
-                                    'quantity' => $detail->quantity,
-                                    'sourceable_id' => $lockedSale->id,
-                                    'sourceable_type' => Sale::class,
-                                ]);
-                            }
-                        }
+                    // Kembalikan stok produk HANYA jika sebelumnya sempat terpotong dan belum pernah direstorasi
+                    if ($this->restoreStockIfDeducted($lockedSale)) {
                         $broadcastEvents[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_restored', $lockedSale->id];
                     }
                 }
             } elseif ($transactionStatus === 'pending') {
-                if ($lockedSale->payment_status !== 'paid') {
+                if (!in_array($lockedSale->payment_status, ['paid', 'expired', 'cancelled'], true)) {
                     $lockedSale->payment_status = 'pending';
                     $lockedSale->midtrans_transaction_id = $transactionId;
                     $lockedSale->midtrans_payment_type = $paymentType;
@@ -182,8 +167,13 @@ class MidtransController extends Controller
                 }
 
                 if ($isSuccess && $sale->payment_status !== 'paid') {
-                    DB::transaction(function () use ($sale, $transactionId, $paymentType) {
-                        $lockedSale = Sale::lockForUpdate()->find($sale->id);
+                    $didMarkPaid = false;
+                    DB::transaction(function () use ($sale, $transactionId, $paymentType, &$didMarkPaid) {
+                        $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
+                        if (!$lockedSale || $lockedSale->payment_status === 'paid') {
+                            return;
+                        }
+
                         $lockedSale->payment_status = 'paid';
                         $lockedSale->midtrans_transaction_id = $transactionId;
                         $lockedSale->midtrans_payment_type = $paymentType;
@@ -193,52 +183,43 @@ class MidtransController extends Controller
                         $this->deductStock($lockedSale);
 
                         $this->createAccountingJournals($lockedSale);
+                        $didMarkPaid = true;
                     });
 
                     $sale->refresh();
 
-                    StoreBroadcaster::dispatchMany($sale->store_id, [
-                        [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $sale->id],
-                        [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $sale->id],
-                        [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $sale->id],
-                    ]);
-                } elseif (in_array($transactionStatus, ['cancel', 'deny', 'expire']) && $sale->payment_status !== 'paid' && $sale->payment_status !== 'expired') {
+                    if ($didMarkPaid) {
+                        StoreBroadcaster::dispatchMany($sale->store_id, [
+                            [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $sale->id],
+                            [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $sale->id],
+                            [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $sale->id],
+                        ]);
+                    }
+                } elseif (in_array($transactionStatus, ['cancel', 'deny', 'expire']) && !in_array($sale->payment_status, ['paid', 'expired', 'cancelled'], true)) {
+                    $didMarkExpired = false;
                     $restoredStock = false;
-                    DB::transaction(function () use ($sale, &$restoredStock) {
-                        $lockedSale = Sale::lockForUpdate()->find($sale->id);
+                    DB::transaction(function () use ($sale, &$didMarkExpired, &$restoredStock) {
+                        $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
+                        if (!$lockedSale || in_array($lockedSale->payment_status, ['paid', 'expired', 'cancelled'], true)) {
+                            return;
+                        }
+
                         $lockedSale->payment_status = 'expired';
                         $lockedSale->save();
+                        $didMarkExpired = true;
 
-                        // Kembalikan stok produk HANYA jika sebelumnya sempat terpotong
-                        $hadStockMoved = \App\Models\StockMovement::where('sourceable_id', $lockedSale->id)
-                            ->where('sourceable_type', Sale::class)
-                            ->where('movement_type', 'OUT')
-                            ->exists();
-
-                        if ($hadStockMoved) {
-                            $restoredStock = true;
-                            foreach ($lockedSale->details()->with('product')->get() as $detail) {
-                                if ($detail->product) {
-                                    $detail->product->increment('stock', $detail->quantity);
-                                    \App\Models\StockMovement::create([
-                                        'stockable_id' => $detail->product_id,
-                                        'stockable_type' => \App\Models\Product::class,
-                                        'movement_type' => 'IN',
-                                        'quantity' => $detail->quantity,
-                                        'sourceable_id' => $lockedSale->id,
-                                        'sourceable_type' => Sale::class,
-                                    ]);
-                                }
-                            }
-                        }
+                        // Kembalikan stok produk HANYA jika sebelumnya sempat terpotong dan belum pernah direstorasi
+                        $restoredStock = $this->restoreStockIfDeducted($lockedSale);
                     });
                     $sale->refresh();
 
-                    $events = [[StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'expired', $sale->id]];
-                    if ($restoredStock) {
-                        $events[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_restored', $sale->id];
+                    if ($didMarkExpired) {
+                        $events = [[StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'expired', $sale->id]];
+                        if ($restoredStock) {
+                            $events[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_restored', $sale->id];
+                        }
+                        StoreBroadcaster::dispatchMany($sale->store_id, $events);
                     }
-                    StoreBroadcaster::dispatchMany($sale->store_id, $events);
                 }
             }
         }
@@ -307,7 +288,7 @@ class MidtransController extends Controller
     protected function createAccountingJournals(Sale $sale): void
     {
         // Hindari duplikasi jurnal
-        if ($sale->journalEntries()->exists()) {
+        if ($sale->journalEntries()->withoutGlobalScopes()->exists()) {
             return;
         }
 
@@ -325,9 +306,13 @@ class MidtransController extends Controller
         $grossRevenue = $sale->total_amount - $sale->tax_amount;
         $totalCost = 0;
 
-        foreach ($sale->details as $detail) {
+        $details = $sale->details()->with(['product' => fn($q) => $q->withoutGlobalScopes()])->get();
+        foreach ($details as $detail) {
             $product = $detail->product;
-            $totalCost += ($product ? $product->cost : 0) * $detail->quantity;
+            $unitCost = ($detail->cost_per_unit !== null && (float) $detail->cost_per_unit > 0)
+                ? (float) $detail->cost_per_unit
+                : (float) ($product?->cost ?? 0);
+            $totalCost += $unitCost * $detail->quantity;
         }
 
         // 1. Debit Bank/Midtrans (1102)
@@ -414,7 +399,7 @@ class MidtransController extends Controller
     protected function deductStock(Sale $sale): void
     {
         // Cegah pemotongan ganda jika stok sudah pernah dipotong untuk transaksi ini
-        $alreadyMoved = \App\Models\StockMovement::where('sourceable_id', $sale->id)
+        $alreadyMoved = StockMovement::where('sourceable_id', $sale->id)
             ->where('sourceable_type', Sale::class)
             ->where('movement_type', 'OUT')
             ->exists();
@@ -423,19 +408,123 @@ class MidtransController extends Controller
             return;
         }
 
-        foreach ($sale->details()->with('product')->get() as $detail) {
-            if ($detail->product) {
-                $detail->product->decrement('stock', $detail->quantity);
-                \App\Models\StockMovement::create([
-                    'stockable_id' => $detail->product_id,
-                    'stockable_type' => \App\Models\Product::class,
-                    'movement_type' => 'OUT',
-                    'quantity' => $detail->quantity,
-                    'sourceable_id' => $sale->id,
-                    'sourceable_type' => Sale::class,
-                ]);
+        $details = $sale->details()->orderBy('product_id')->get();
+        if ($details->isEmpty()) {
+            return;
+        }
+
+        // Kunci seluruh produk terkait secara deterministik & validasi kecukupan stok terlebih dahulu
+        $lockedProducts = [];
+        foreach ($details as $detail) {
+            $product = $lockedProducts[$detail->product_id] ?? Product::withoutGlobalScopes()
+                ->where('store_id', $sale->store_id)
+                ->lockForUpdate()
+                ->find($detail->product_id);
+
+            if (!$product) {
+                Log::warning("Midtrans deductStock: Product #{$detail->product_id} not found for Sale #{$sale->id}");
+                abort(422, "Produk tidak ditemukan saat memotong stok untuk transaksi #{$sale->id}.");
+            }
+
+            $lockedProducts[$detail->product_id] = $product;
+        }
+
+        // Hitung total kebutuhan kuantitas per produk (untuk jaga-jaga jika ada baris duplikat)
+        $requiredByProduct = [];
+        foreach ($details as $detail) {
+            $requiredByProduct[$detail->product_id] = ($requiredByProduct[$detail->product_id] ?? 0) + (int) $detail->quantity;
+        }
+
+        foreach ($requiredByProduct as $productId => $requiredQty) {
+            $product = $lockedProducts[$productId];
+            if ((int) $product->stock < $requiredQty) {
+                Log::warning("Midtrans deductStock: Insufficient stock for Product #{$product->id} ({$product->name}) on Sale #{$sale->id}. Available: {$product->stock}, Required: {$requiredQty}");
+                abort(422, "Stok produk '{$product->name}' tidak mencukupi (tersedia: {$product->stock}, dibutuhkan: {$requiredQty}).");
             }
         }
+
+        foreach ($details as $detail) {
+            $product = $lockedProducts[$detail->product_id];
+            $product->decrement('stock', $detail->quantity);
+            StockMovement::create([
+                'store_id' => $sale->store_id,
+                'stockable_id' => $detail->product_id,
+                'stockable_type' => Product::class,
+                'movement_type' => 'OUT',
+                'quantity' => $detail->quantity,
+                'sourceable_id' => $sale->id,
+                'sourceable_type' => Sale::class,
+                'notes' => "Pemotongan stok pembayaran Midtrans/QRIS Sale #{$sale->id}",
+            ]);
+        }
+    }
+
+    /**
+     * Kembalikan stok produk untuk transaksi yang dibatalkan/kedaluwarsa secara idempoten.
+     * Wajib dipanggil di dalam DB::transaction setelah Sale::lockForUpdate().
+     */
+    protected function restoreStockIfDeducted(Sale $lockedSale): bool
+    {
+        $hadStockMoved = StockMovement::where('sourceable_id', $lockedSale->id)
+            ->where('sourceable_type', Sale::class)
+            ->where('movement_type', 'OUT')
+            ->exists();
+
+        if (!$hadStockMoved) {
+            return false;
+        }
+
+        $alreadyRestored = StockMovement::where('sourceable_id', $lockedSale->id)
+            ->where('sourceable_type', Sale::class)
+            ->where('movement_type', 'IN')
+            ->exists();
+
+        if ($alreadyRestored) {
+            return false;
+        }
+
+        // Agregasi kuantitas per produk agar aman meski terdapat baris detail produk yang sama
+        $qtyByProduct = [];
+        foreach ($lockedSale->details()->orderBy('product_id')->get() as $detail) {
+            $qtyByProduct[$detail->product_id] = ($qtyByProduct[$detail->product_id] ?? 0) + (int) $detail->quantity;
+        }
+
+        $restored = false;
+        foreach ($qtyByProduct as $productId => $qty) {
+            $itemAlreadyRestored = StockMovement::where('store_id', $lockedSale->store_id)
+                ->where('stockable_id', $productId)
+                ->where('stockable_type', Product::class)
+                ->where('sourceable_id', $lockedSale->id)
+                ->where('sourceable_type', Sale::class)
+                ->where('movement_type', 'IN')
+                ->exists();
+
+            if ($itemAlreadyRestored) {
+                continue;
+            }
+
+            $product = Product::withoutGlobalScopes()
+                ->where('store_id', $lockedSale->store_id)
+                ->lockForUpdate()
+                ->find($productId);
+
+            if ($product) {
+                $product->increment('stock', $qty);
+                StockMovement::create([
+                    'store_id' => $lockedSale->store_id,
+                    'stockable_id' => $productId,
+                    'stockable_type' => Product::class,
+                    'movement_type' => 'IN',
+                    'quantity' => $qty,
+                    'sourceable_id' => $lockedSale->id,
+                    'sourceable_type' => Sale::class,
+                    'notes' => "Restorasi stok pembatalan/kedaluwarsa pembayaran Midtrans Sale #{$lockedSale->id}",
+                ]);
+                $restored = true;
+            }
+        }
+
+        return $restored;
     }
 
     /**
@@ -447,43 +536,35 @@ class MidtransController extends Controller
             return response()->json(['message' => 'Transaksi yang sudah lunas tidak dapat dibatalkan.'], 422);
         }
 
+        $didCancel = false;
         $restoredStock = false;
-        DB::transaction(function () use ($sale, &$restoredStock) {
-            $lockedSale = Sale::lockForUpdate()->find($sale->id);
-            if ($lockedSale->payment_status !== 'paid') {
+        DB::transaction(function () use ($sale, &$didCancel, &$restoredStock) {
+            $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
+            if (!$lockedSale) {
+                return;
+            }
+
+            if ($lockedSale->payment_status === 'paid') {
+                abort(422, 'Transaksi yang sudah lunas tidak dapat dibatalkan.');
+            }
+
+            if (!in_array($lockedSale->payment_status, ['expired', 'cancelled'], true)) {
                 $lockedSale->payment_status = 'cancelled';
                 $lockedSale->save();
+                $didCancel = true;
 
-                // Kembalikan stok JIKA sebelumnya sempat terpotong
-                $hadStockMoved = \App\Models\StockMovement::where('sourceable_id', $lockedSale->id)
-                    ->where('sourceable_type', Sale::class)
-                    ->where('movement_type', 'OUT')
-                    ->exists();
-
-                if ($hadStockMoved) {
-                    $restoredStock = true;
-                    foreach ($lockedSale->details()->with('product')->get() as $detail) {
-                        if ($detail->product) {
-                            $detail->product->increment('stock', $detail->quantity);
-                            \App\Models\StockMovement::create([
-                                'stockable_id' => $detail->product_id,
-                                'stockable_type' => \App\Models\Product::class,
-                                'movement_type' => 'IN',
-                                'quantity' => $detail->quantity,
-                                'sourceable_id' => $lockedSale->id,
-                                'sourceable_type' => Sale::class,
-                            ]);
-                        }
-                    }
-                }
+                // Kembalikan stok HANYA jika sebelumnya sempat terpotong dan belum pernah direstorasi
+                $restoredStock = $this->restoreStockIfDeducted($lockedSale);
             }
         });
 
-        $cancelEvents = [[StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'cancelled', $sale->id]];
-        if ($restoredStock) {
-            $cancelEvents[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_restored', $sale->id];
+        if ($didCancel) {
+            $cancelEvents = [[StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'cancelled', $sale->id]];
+            if ($restoredStock) {
+                $cancelEvents[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_restored', $sale->id];
+            }
+            StoreBroadcaster::dispatchMany($sale->store_id, $cancelEvents);
         }
-        StoreBroadcaster::dispatchMany($sale->store_id, $cancelEvents);
 
         return response()->json([
             'status' => 'cancelled',

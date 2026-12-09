@@ -9,6 +9,7 @@ import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import Pagination from '../../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
+import { formatLocalDate, getLocalFirstDayOfMonth, getLocalToday } from '../../../utils/date';
 
 const StockReports = () => {
     const [activeTab, setActiveTab] = useState('summary'); // 'summary' or 'inflow'
@@ -33,11 +34,8 @@ const StockReports = () => {
     const [itemsPerPage, setItemsPerPage] = useState(10);
 
     useEffect(() => {
-        const today = new Date();
-        const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-
-        setStartDate(firstDay.toISOString().split('T')[0]);
-        setEndDate(today.toISOString().split('T')[0]);
+        setStartDate(getLocalFirstDayOfMonth());
+        setEndDate(getLocalToday());
     }, []);
 
     useEffect(() => {
@@ -340,8 +338,7 @@ const StockReports = () => {
                                         selected={startDate ? new Date(startDate) : null}
                                         onChange={(date) => {
                                             if (date) {
-                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                setStartDate(localDate);
+                                                setStartDate(formatLocalDate(date));
                                                 setInflowsPage(1);
                                             }
                                         }}
@@ -364,8 +361,7 @@ const StockReports = () => {
                                         selected={endDate ? new Date(endDate) : null}
                                         onChange={(date) => {
                                             if (date) {
-                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                setEndDate(localDate);
+                                                setEndDate(formatLocalDate(date));
                                                 setInflowsPage(1);
                                             }
                                         }}

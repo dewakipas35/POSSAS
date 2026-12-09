@@ -10,9 +10,10 @@ use App\Http\Resources\UserResource;
 use App\Models\User;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use OpenApi\Annotations as OA;
-use Illuminate\Support\Facades\Auth;
 
 class UserController extends Controller
 {
@@ -183,55 +184,85 @@ class UserController extends Controller
         $validated = $request->validated();
         $currentUser = Auth::user();
 
-        // 1. Cek apakah target adalah Superadmin / Akun Pemilik Sendiri dan mengubah Email / Phone
         $isSuperadminOrSelf = ($user->hasRole('Superadmin') || $user->id === $currentUser->id);
-        $isEmailChanging = !empty($validated['email']) && $validated['email'] !== $user->email;
-        $isPhoneChanging = isset($validated['phone']) && $validated['phone'] !== $user->phone;
 
-        if ($isSuperadminOrSelf && ($isEmailChanging || $isPhoneChanging)) {
+        // 1. Cegah Superadmin menurunkan/mencabut role Superadmin milik dirinya sendiri
+        if (
+            $user->id === $currentUser->id
+            && $currentUser->hasRole('Superadmin')
+            && isset($validated['roles'])
+        ) {
+            $keepsSuperadminRole = collect($validated['roles'])
+                ->contains(fn ($role) => strtolower((string) $role) === 'superadmin');
+
+            if (!$keepsSuperadminRole) {
+                return response()->json([
+                    'message' => 'Superadmin tidak dapat menurunkan atau mencabut role Superadmin milik dirinya sendiri.',
+                    'errors' => ['roles' => ['Anda tidak dapat menghapus role Superadmin dari akun Anda sendiri.']],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+        }
+
+        // 2. Verifikasi Password Lama khusus Superadmin / akun sendiri SEBELUM mutasi profil atau konsumsi OTP
+        if (!empty($validated['password']) && $isSuperadminOrSelf) {
+            if (empty($validated['current_password'])) {
+                return response()->json([
+                    'message' => 'Mohon masukkan Password Lama untuk mengubah kata sandi akun Superadmin.',
+                    'errors' => ['current_password' => ['Password Lama wajib diisi.']],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            if (!Hash::check($validated['current_password'], $user->password)) {
+                return response()->json([
+                    'message' => 'Password Lama yang Anda masukkan salah.',
+                    'errors' => ['current_password' => ['Password Lama salah.']],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+        }
+
+        // 3. Cek apakah target adalah Superadmin / Akun Pemilik Sendiri dan mengubah Email / Phone
+        $isEmailChanging = !empty($validated['email']) && $validated['email'] !== $user->email;
+        $isPhoneChanging = array_key_exists('phone', $validated) && $validated['phone'] !== $user->phone;
+        $requiresOtp = $isSuperadminOrSelf && ($isEmailChanging || $isPhoneChanging);
+
+        if ($requiresOtp) {
             $otp = $request->input('otp');
             $cachedOtp = \Illuminate\Support\Facades\Cache::get("update_contact_otp_{$currentUser->id}");
 
-            if (!$cachedOtp || $cachedOtp !== trim($otp ?? '')) {
+            if (!$cachedOtp || $cachedOtp !== trim((string) ($otp ?? ''))) {
                 return response()->json([
                     'message' => 'Perubahan Email atau No. HP akun Pemilik Toko (Superadmin) memerlukan verifikasi kode OTP.',
                     'requires_otp' => true,
                 ], Response::HTTP_UNPROCESSABLE_ENTITY);
             }
-
-            // Hapus OTP setelah berhasil diverifikasi
-            \Illuminate\Support\Facades\Cache::forget("update_contact_otp_{$currentUser->id}");
         }
 
-        // 2. Untuk kasir (atau jika bukan perubahan kontak superadmin), update langsung tanpa OTP!
-        $updateData = ['name' => $validated['name']];
-        if (isset($validated['username'])) $updateData['username'] = $validated['username'];
-        if (!empty($validated['email'])) $updateData['email'] = $validated['email'];
-        if (isset($validated['phone'])) $updateData['phone'] = $validated['phone'];
-
-        $user->update($updateData);
-
-        // 3. Verifikasi Password Lama khusus Superadmin (Kasir tidak perlu)
-        if (!empty($validated['password'])) {
-            if ($isSuperadminOrSelf) {
-                if (empty($validated['current_password'])) {
-                    return response()->json([
-                        'message' => 'Mohon masukkan Password Lama untuk mengubah kata sandi akun Superadmin.',
-                        'errors' => ['current_password' => ['Password Lama wajib diisi.']]
-                    ], Response::HTTP_UNPROCESSABLE_ENTITY);
-                }
-                if (!Hash::check($validated['current_password'], $user->password)) {
-                    return response()->json([
-                        'message' => 'Password Lama yang Anda masukkan salah.',
-                        'errors' => ['current_password' => ['Password Lama salah.']]
-                    ], Response::HTTP_UNPROCESSABLE_ENTITY);
-                }
+        // 4. Jalankan seluruh perubahan profil, password, dan role secara atomik dalam DB::transaction
+        DB::transaction(function () use ($user, $validated) {
+            $updateData = ['name' => $validated['name']];
+            if (array_key_exists('username', $validated)) {
+                $updateData['username'] = $validated['username'];
+            }
+            if (!empty($validated['email'])) {
+                $updateData['email'] = $validated['email'];
+            }
+            if (array_key_exists('phone', $validated)) {
+                $updateData['phone'] = $validated['phone'];
+            }
+            if (!empty($validated['password'])) {
+                $updateData['password'] = Hash::make($validated['password']);
             }
 
-            $user->update(['password' => Hash::make($validated['password'])]);
-        }
+            $user->update($updateData);
 
-        $user->syncRoles($validated['roles']);
+            if (!empty($validated['roles'])) {
+                $user->syncRoles($validated['roles']);
+            }
+        });
+
+        // Hapus OTP hanya setelah seluruh transaksi berhasil commit
+        if ($requiresOtp) {
+            \Illuminate\Support\Facades\Cache::forget("update_contact_otp_{$currentUser->id}");
+        }
 
         StoreBroadcaster::dispatch(
             $user->store_id,

@@ -1,34 +1,109 @@
-import React, { useRef } from 'react';
+import React, { useRef, useEffect } from 'react';
 import { X, Printer, CheckCircle } from 'lucide-react';
 import { useSettings } from '../../SettingsContext';
 
 const ReceiptModal = ({ isOpen, onClose, sale, cart, total, cashReceived, changeAmount }) => {
   const printRef = useRef(null);
+  const printFrameRef = useRef(null);
+  const cleanupTimerRef = useRef(null);
   const { settings } = useSettings();
+
+  const cleanupPrintFrame = () => {
+    if (cleanupTimerRef.current) {
+      clearTimeout(cleanupTimerRef.current);
+      cleanupTimerRef.current = null;
+    }
+    if (printFrameRef.current && printFrameRef.current.parentNode) {
+      printFrameRef.current.parentNode.removeChild(printFrameRef.current);
+    }
+    printFrameRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      cleanupPrintFrame();
+    };
+  }, []);
 
   if (!isOpen || !sale) return null;
 
   const handlePrint = () => {
+    if (!printRef.current) return;
+    cleanupPrintFrame();
+
     const printContent = printRef.current.innerHTML;
-    const printWindow = window.open('', '', 'width=350,height=600');
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>Cetak Struk</title>
-          <style>
-            body { font-family: monospace; padding: 20px; color: #000; font-size: 12px; }
-            .header { text-align: center; margin-bottom: 20px; }
-            .header h2 { margin: 0; font-size: 18px; }
-            .divider { border-bottom: 1px dashed #000; margin: 10px 0; }
-            .item { display: flex; justify-content: space-between; margin-bottom: 5px; }
-            .total-row { display: flex; justify-content: space-between; font-weight: bold; margin-top: 10px; font-size: 14px; }
-          </style>
-        </head>
-        <body>${printContent}</body>
-      </html>
-    `);
-    printWindow.document.close();
-    printWindow.print();
+    const htmlDoc = `<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Cetak Struk</title>
+    <style>
+      :root {
+        --text-main: #000000;
+        --text-muted: #444444;
+        --border-hover: #000000;
+      }
+      @page {
+        margin: 4mm;
+      }
+      @media print {
+        body {
+          margin: 0;
+          padding: 8px;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+      }
+      body {
+        font-family: monospace;
+        padding: 16px;
+        color: #000000;
+        background: #ffffff;
+        font-size: 12px;
+        max-width: 80mm;
+        margin: 0 auto;
+      }
+      .header { text-align: center; margin-bottom: 14px; }
+      .header h2 { margin: 0 0 4px 0; font-size: 16px; color: #000000; }
+      .divider { border-bottom: 1px dashed #000000 !important; margin: 10px 0; }
+      .item { display: flex; justify-content: space-between; margin-bottom: 5px; gap: 8px; }
+      .total-row { display: flex; justify-content: space-between; font-weight: bold; margin-top: 8px; font-size: 14px; }
+    </style>
+  </head>
+  <body>${printContent}</body>
+</html>`;
+
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('title', 'Struk Transaksi');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.visibility = 'hidden';
+
+    iframe.onload = () => {
+      const win = iframe.contentWindow;
+      if (!win) {
+        cleanupPrintFrame();
+        return;
+      }
+      const handleAfterPrint = () => {
+        win.removeEventListener('afterprint', handleAfterPrint);
+        cleanupPrintFrame();
+      };
+      win.addEventListener('afterprint', handleAfterPrint);
+      win.focus();
+      win.print();
+      // Fallback cleanup jika browser tidak memicu afterprint
+      cleanupTimerRef.current = setTimeout(cleanupPrintFrame, 60000);
+    };
+
+    iframe.srcdoc = htmlDoc;
+    document.body.appendChild(iframe);
+    printFrameRef.current = iframe;
   };
 
   return (

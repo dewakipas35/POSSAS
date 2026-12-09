@@ -15,6 +15,7 @@ import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import { getLocalToday } from '../../utils/date';
 
 const formatDateTime = (dateString) => {
     if (!dateString) return { datePart: '-', timePart: '' };
@@ -67,7 +68,7 @@ const Accounts = () => {
     const [taxTargetAccount, setTaxTargetAccount] = useState(null);
     const [taxAmount, setTaxAmount] = useState('');
     const [taxAccountId, setTaxAccountId] = useState('');
-    const [taxDate, setTaxDate] = useState(new Date().toISOString().split('T')[0]);
+    const [taxDate, setTaxDate] = useState(() => getLocalToday());
     const [taxReferenceNo, setTaxReferenceNo] = useState('');
     const [taxNotes, setTaxNotes] = useState('');
     const [isTaxSubmitting, setIsTaxSubmitting] = useState(false);
@@ -157,10 +158,10 @@ const Accounts = () => {
     const handleOpenTaxModal = (account) => {
         setTaxTargetAccount(account);
         setTaxAmount(account?.balance > 0 ? account.balance : '');
-        setTaxDate(new Date().toISOString().split('T')[0]);
+        setTaxDate(getLocalToday());
         setTaxReferenceNo('');
         setTaxNotes('Penyetoran PPN ke Kas Negara');
-        const firstCash = accounts.find(acc => String(acc.code) === '1101') || accounts.find(acc => acc.type === 'Aset' && !['1102', '1103'].includes(String(acc.code)));
+        const firstCash = accounts.find(acc => String(acc.code) === '1101') || accounts.find(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
         if (firstCash) {
             setTaxAccountId(firstCash.id);
         }
@@ -271,7 +272,7 @@ const Accounts = () => {
                             toast.success('Akun berhasil dihapus');
                             fetchAccounts();
                         } catch (error) {
-                            toast.error('Gagal menghapus akun');
+                            toast.error(error.response?.data?.message || 'Gagal menghapus akun');
                         }
                     }} style={{ background: 'var(--danger)', color: 'white', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer', flex: 1, fontWeight: 'bold' }}>Ya, Hapus</button>
                 </div>
@@ -1606,7 +1607,7 @@ const Accounts = () => {
                                     >
                                         <option value="" disabled>-- Pilih Akun Kas / Bank --</option>
                                         {accounts
-                                            .filter(acc => acc.type === 'Aset' && !['1102', '1103'].includes(String(acc.code)))
+                                            .filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103')
                                             .map(acc => (
                                                 <option key={acc.id} value={acc.id}>
                                                     [{acc.code}] {acc.name} (Saldo: {formatCurrency(acc.balance)})

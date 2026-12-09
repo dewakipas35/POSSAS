@@ -12,7 +12,7 @@ class AdjustStockRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return Auth::user()->hasRole('Superadmin');
+        return Auth::user()?->hasAnyRole(['Superadmin', 'Developer']) ?? false;
     }
     public function rules(): array
     {

@@ -16,12 +16,18 @@ class StoreCapitalDepositRequest extends FormRequest
     public function rules(): array
     {
         $storeId = Auth::user()?->store_id;
+        $type = $this->input('type');
+        $isTransfer = in_array($type, ['mutasi', 'transfer'], true);
 
-        $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId) {
+        $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId, $isTransfer) {
             if (!empty($storeId)) {
                 $q->where('store_id', $storeId);
             }
-            $q->where('type', 'Aset');
+            $q->where('type', 'Aset')
+              ->where('code', '!=', '1103');
+            if ($isTransfer) {
+                $q->where('code', '!=', '1101');
+            }
         });
 
         return [

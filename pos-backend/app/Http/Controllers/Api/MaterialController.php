@@ -89,13 +89,20 @@ class MaterialController extends Controller
 
     public function destroy(Material $material)
     {
-        if ($material->stock > 0) {
-            return response()->json(['message' => 'Tidak bisa menghapus bahan baku yang masih memiliki stok.'], 422);
+        if ((float) $material->stock !== 0.0) {
+            return response()->json(['message' => 'Tidak bisa menghapus bahan baku yang masih memiliki stok (stok harus 0).'], 422);
         }
-        
+
         if (\App\Models\ProductionMaterial::where('material_id', $material->id)->exists()) {
             return response()->json(['message' => 'Tidak bisa menghapus bahan baku yang pernah digunakan dalam riwayat produksi.'], 422);
         }
+
+        if (\App\Models\ProductPlanningDetail::where('purchasable_type', Material::class)
+            ->where('purchasable_id', $material->id)
+            ->exists()) {
+            return response()->json(['message' => 'Tidak bisa menghapus bahan baku yang memiliki riwayat pembelian.'], 422);
+        }
+
         $storeId = $material->store_id;
         $materialId = $material->id;
         $material->delete();
@@ -117,79 +124,104 @@ class MaterialController extends Controller
 
         $adjustedMaterial = DB::transaction(function () use ($validatedData, $id, $request) {
             $material = Material::lockForUpdate()->findOrFail($id);
-            $previousStock = $material->stock;
-            $newStock = $validatedData['new_stock'];
+            $storeId = $material->store_id;
+            $previousStock = (float) $material->stock;
+            $newStock = (float) $validatedData['new_stock'];
             $quantityChange = $newStock - $previousStock;
 
             $material->update(['stock' => $newStock]);
 
-            if ($quantityChange !== 0.0) {
+            $adjustment = \App\Models\StockAdjustment::create([
+                'store_id'       => $storeId,
+                'product_id'     => null,
+                'material_id'    => $material->id,
+                'user_id'        => $request->user()->id,
+                'previous_stock' => $previousStock,
+                'new_stock'      => $newStock,
+                'notes'          => $validatedData['notes'] ?? null,
+            ]);
+
+            if ((float) $quantityChange !== 0.0) {
                 StockMovement::create([
-                    'stockable_id'   => $material->id,
-                    'stockable_type' => get_class($material),
-                    'movement_type'  => $quantityChange > 0 ? 'IN' : 'OUT',
-                    'quantity'       => abs($quantityChange),
-                    'sourceable_id'  => $request->user()->id,
-                    'sourceable_type' => get_class($request->user()),
-                    'notes'          => $validatedData['notes'] ?? null,
+                    'store_id'        => $storeId,
+                    'stockable_id'    => $material->id,
+                    'stockable_type'  => get_class($material),
+                    'movement_type'   => $quantityChange > 0 ? 'IN' : 'OUT',
+                    'quantity'        => abs($quantityChange),
+                    'sourceable_id'   => $adjustment->id,
+                    'sourceable_type' => get_class($adjustment),
+                    'notes'           => $validatedData['notes'] ?? null,
                 ]);
             }
 
-            // PERBAIKAN LOGIKA AKUNTANSI
-            $stockAccount = Account::where('code', '1103')->firstOrFail(); // Akun Persediaan Bahan Baku
+            // PERBAIKAN LOGIKA AKUNTANSI (store-scoped)
+            $stockAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('code', '1103')
+                ->first() ?? Account::where('code', '1103')->firstOrFail();
 
             if ($quantityChange < 0) {
                 // Jika stok berkurang (kerugian/hilang)
-                $lossAmount = abs($quantityChange) * $material->cost;
-                $expenseAccount = Account::where('code', '5102')->firstOrFail(); // Akun Beban Kerugian Persediaan
+                $lossAmount = abs($quantityChange) * (float) $material->cost;
+                $expenseAccount = Account::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('code', '5102')
+                    ->first() ?? Account::where('code', '5102')->firstOrFail();
 
                 // Jurnal Debit: Beban bertambah
                 JournalEntry::create([
+                    'store_id'         => $storeId,
                     'account_id'       => $expenseAccount->id,
                     'date'             => now(),
                     'debit'            => $lossAmount,
                     'credit'           => 0,
                     'description'      => "Penyesuaian Stok: {$material->name}",
-                    'journalable_id'   => $material->id,
-                    'journalable_type' => get_class($material)
+                    'journalable_id'   => $adjustment->id,
+                    'journalable_type' => get_class($adjustment),
                 ]);
 
                 // Jurnal Kredit: Persediaan berkurang
                 JournalEntry::create([
+                    'store_id'         => $storeId,
                     'account_id'       => $stockAccount->id,
                     'date'             => now(),
                     'debit'            => 0,
                     'credit'           => $lossAmount,
                     'description'      => "Penyesuaian Stok: {$material->name}",
-                    'journalable_id'   => $material->id,
-                    'journalable_type' => get_class($material)
+                    'journalable_id'   => $adjustment->id,
+                    'journalable_type' => get_class($adjustment),
                 ]);
-            } else if ($quantityChange > 0) {
+            } elseif ($quantityChange > 0) {
                 // Jika stok bertambah (keuntungan/ditemukan)
-                $gainAmount = $quantityChange * $material->cost;
-                // Asumsi: Akun '4102' adalah 'Pendapatan Lain-lain'
-                $incomeAccount = Account::where('code', '4102')->firstOrFail();
+                $gainAmount = $quantityChange * (float) $material->cost;
+                // Akun '4102' adalah 'Pendapatan Lain-lain'
+                $incomeAccount = Account::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('code', '4102')
+                    ->first() ?? Account::where('code', '4102')->firstOrFail();
 
                 // Jurnal Debit: Persediaan bertambah
                 JournalEntry::create([
+                    'store_id'         => $storeId,
                     'account_id'       => $stockAccount->id,
                     'date'             => now(),
                     'debit'            => $gainAmount,
                     'credit'           => 0,
                     'description'      => "Penyesuaian Stok: {$material->name}",
-                    'journalable_id'   => $material->id,
-                    'journalable_type' => get_class($material)
+                    'journalable_id'   => $adjustment->id,
+                    'journalable_type' => get_class($adjustment),
                 ]);
 
                 // Jurnal Kredit: Pendapatan bertambah
                 JournalEntry::create([
+                    'store_id'         => $storeId,
                     'account_id'       => $incomeAccount->id,
                     'date'             => now(),
                     'debit'            => 0,
                     'credit'           => $gainAmount,
                     'description'      => "Penyesuaian Stok: {$material->name}",
-                    'journalable_id'   => $material->id,
-                    'journalable_type' => get_class($material)
+                    'journalable_id'   => $adjustment->id,
+                    'journalable_type' => get_class($adjustment),
                 ]);
             }
 

@@ -18,12 +18,14 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
+import { useAuth } from '../../AuthContext';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import CustomSelect from '../../components/CustomSelect';
 import Pagination from '../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 
 const Stores = () => {
+  const { user: currentUser } = useAuth();
   const [activeTab, setActiveTab] = useState('stores'); // 'stores' | 'users'
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -56,7 +58,7 @@ const Stores = () => {
     owner_name: '',
     owner_email: '',
     password: '',
-    payout_bank_name: 'BCA',
+    payout_bank_name: '',
     payout_account_number: '',
     payout_account_holder: '',
   });
@@ -67,6 +69,7 @@ const Stores = () => {
     email: '',
     password: '',
     roles: ['Kasir'],
+    store_id: '',
   });
 
   const fetchData = async (silent = false) => {
@@ -102,14 +105,36 @@ const Stores = () => {
   // Handle Store Form Submit
   const handleStoreSubmit = async (e) => {
     e.preventDefault();
+    if (!editingStore && (!storeForm.password || storeForm.password.length < 6)) {
+      return toast.error('Password akun toko minimal 6 karakter!');
+    }
+    if (editingStore && storeForm.password && storeForm.password.length < 6) {
+      return toast.error('Password baru minimal 6 karakter!');
+    }
+
+    const bankName = (storeForm.payout_bank_name || '').trim();
+    const bankNumber = (storeForm.payout_account_number || '').trim();
+    const bankHolder = (storeForm.payout_account_holder || '').trim();
+    const hasAnyBankField = Boolean(bankName || bankNumber || bankHolder);
+    const hasAllBankFields = Boolean(bankName && bankNumber && bankHolder);
+    if (hasAnyBankField && !hasAllBankFields) {
+      return toast.error('Lengkapi ketiga data rekening bank (Nama Bank, Nomor Rekening, dan Nama Pemilik) atau kosongkan semuanya!');
+    }
+
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
+      const payload = {
+        ...storeForm,
+        payout_bank_name: bankName,
+        payout_account_number: bankNumber,
+        payout_account_holder: bankHolder,
+      };
       if (editingStore) {
-        await api.put(`/developer/stores/${editingStore.id}`, storeForm);
+        await api.put(`/developer/stores/${editingStore.id}`, payload);
         toast.success('Data Toko & Rekening berhasil diperbarui!');
       } else {
-        await api.post('/developer/stores', storeForm);
+        await api.post('/developer/stores', payload);
         toast.success('Toko & Akun Pemilik baru berhasil didaftarkan!');
       }
       setIsStoreModalOpen(false);
@@ -131,7 +156,7 @@ const Stores = () => {
       owner_name: store.owner_name || '',
       owner_email: store.owner_email || '',
       password: '',
-      payout_bank_name: store.payout_bank_name || 'BCA',
+      payout_bank_name: store.payout_bank_name || '',
       payout_account_number: store.payout_account_number || '',
       payout_account_holder: store.payout_account_holder || '',
     });
@@ -147,7 +172,7 @@ const Stores = () => {
       owner_name: '',
       owner_email: '',
       password: '',
-      payout_bank_name: 'BCA',
+      payout_bank_name: '',
       payout_account_number: '',
       payout_account_holder: '',
     });
@@ -157,14 +182,37 @@ const Stores = () => {
   // Handle User Submit
   const handleUserSubmit = async (e) => {
     e.preventDefault();
+    if (!userForm.name.trim()) return toast.error('Nama lengkap wajib diisi!');
+    if (!editingUser && (!userForm.password || userForm.password.length < 6)) {
+      return toast.error('Password minimal 6 karakter!');
+    }
+    if (editingUser && userForm.password && userForm.password.length < 6) {
+      return toast.error('Password baru minimal 6 karakter!');
+    }
+
+    const selectedRole = userForm.roles?.[0] || 'Kasir';
+    if (selectedRole !== 'Developer' && !userForm.store_id) {
+      return toast.error('Pilih toko untuk pengguna dengan role Kasir atau Superadmin!');
+    }
+
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
+      const payload = {
+        name: userForm.name.trim(),
+        email: userForm.email.trim(),
+        roles: [selectedRole],
+        store_id: selectedRole === 'Developer' ? null : Number(userForm.store_id),
+      };
+      if (userForm.password) {
+        payload.password = userForm.password;
+      }
+
       if (editingUser) {
-        await api.put(`/users/${editingUser.id}`, userForm);
+        await api.put(`/users/${editingUser.id}`, payload);
         toast.success('Akun Pengguna berhasil diperbarui!');
       } else {
-        await api.post('/users', userForm);
+        await api.post('/users', payload);
         toast.success('Pengguna baru berhasil ditambahkan!');
       }
       setIsUserModalOpen(false);
@@ -177,15 +225,50 @@ const Stores = () => {
     }
   };
 
-  const handleDeleteUser = async (userId) => {
-    if (!window.confirm('Yakin ingin menghapus pengguna ini?')) return;
-    try {
-      await api.delete(`/users/${userId}`);
-      toast.success('Pengguna berhasil dihapus');
-      fetchData(true);
-    } catch (e) {
-      toast.error(e.response?.data?.message || 'Gagal menghapus pengguna');
+  const handleDeleteUser = (userId, userName) => {
+    if (currentUser && String(currentUser.id) === String(userId)) {
+      return toast.error('Anda tidak bisa menghapus akun Anda sendiri!');
     }
+    toast(
+      (t) => (
+        <div style={{ textAlign: 'center' }}>
+          <p style={{ fontWeight: 700, marginBottom: '0.5rem' }}>
+            Yakin ingin menghapus pengguna &ldquo;{userName}&rdquo;?
+          </p>
+          <p style={{ color: 'var(--danger)', fontSize: '0.82rem', marginBottom: '0.85rem' }}>
+            Tindakan ini tidak dapat dibatalkan.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => toast.dismiss(t.id)}
+              style={{ flex: 1 }}
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              className="btn-danger"
+              onClick={async () => {
+                toast.dismiss(t.id);
+                try {
+                  await api.delete(`/users/${userId}`);
+                  toast.success('Pengguna berhasil dihapus');
+                  fetchData(true);
+                } catch (e) {
+                  toast.error(e.response?.data?.message || 'Gagal menghapus pengguna');
+                }
+              }}
+              style={{ flex: 1 }}
+            >
+              Ya, Hapus
+            </button>
+          </div>
+        </div>
+      ),
+      { duration: Infinity, id: 'delete-dev-user' }
+    );
   };
 
   const q = searchQuery.toLowerCase();
@@ -239,7 +322,7 @@ const Stores = () => {
               type="button"
               onClick={() => {
                 setEditingUser(null);
-                setUserForm({ name: '', email: '', password: '', roles: ['Kasir'] });
+                setUserForm({ name: '', email: '', password: '', roles: ['Kasir'], store_id: '' });
                 setIsUserModalOpen(true);
               }}
               className="btn-primary"
@@ -573,13 +656,14 @@ const Stores = () => {
                               onClick={() => {
                                 setEditingUser(u);
                                 setUserForm({
-                                  name: u.name,
-                                  email: u.email,
+                                  name: u.name || '',
+                                  email: u.email || '',
                                   password: '',
                                   roles:
                                     u.roles?.map((r) => (typeof r === 'string' ? r : r.name)) || [
                                       'Kasir',
                                     ],
+                                  store_id: u.store_id != null ? String(u.store_id) : (u.store?.id != null ? String(u.store.id) : ''),
                                 });
                                 setIsUserModalOpen(true);
                               }}
@@ -589,15 +673,17 @@ const Stores = () => {
                             >
                               <Edit size={14} />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteUser(u.id)}
-                              className="dt-action-btn icon-only danger"
-                              title="Hapus Pengguna"
-                              aria-label="Hapus Pengguna"
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                            {(!currentUser || String(currentUser.id) !== String(u.id)) && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteUser(u.id, u.name)}
+                                className="dt-action-btn icon-only danger"
+                                title="Hapus Pengguna"
+                                aria-label="Hapus Pengguna"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -784,6 +870,7 @@ const Stores = () => {
                     value={storeForm.payout_bank_name}
                     onChange={(e) => setStoreForm({ ...storeForm, payout_bank_name: e.target.value })}
                     options={[
+                      { value: '', label: 'Tidak ada / Kosongkan' },
                       { value: 'BCA', label: 'BCA (Bank Central Asia)' },
                       { value: 'Mandiri', label: 'Bank Mandiri' },
                       { value: 'BRI', label: 'BRI (Bank Rakyat Indonesia)' },
@@ -947,7 +1034,14 @@ const Stores = () => {
                 <label style={labelStyle}>Role / Hak Akses</label>
                 <CustomSelect
                   value={userForm.roles[0] || 'Kasir'}
-                  onChange={(e) => setUserForm({ ...userForm, roles: [e.target.value] })}
+                  onChange={(e) => {
+                    const nextRole = e.target.value;
+                    setUserForm({
+                      ...userForm,
+                      roles: [nextRole],
+                      store_id: nextRole === 'Developer' ? '' : userForm.store_id,
+                    });
+                  }}
                   options={[
                     { value: 'Kasir', label: 'Kasir', sublabel: 'Akses Kasir POS' },
                     { value: 'Superadmin', label: 'Superadmin', sublabel: 'Pemilik Toko' },
@@ -955,6 +1049,24 @@ const Stores = () => {
                   ]}
                 />
               </div>
+
+              {(userForm.roles[0] || 'Kasir') !== 'Developer' && (
+                <div>
+                  <label style={labelStyle}>Toko / Merchant *</label>
+                  <CustomSelect
+                    value={userForm.store_id}
+                    onChange={(e) => setUserForm({ ...userForm, store_id: e.target.value })}
+                    options={stores.map((s) => ({
+                      value: String(s.id),
+                      label: s.store_name,
+                      sublabel: s.code ? `Kode: ${s.code}` : undefined,
+                    }))}
+                    placeholder="Pilih Toko..."
+                    searchable={true}
+                    required
+                  />
+                </div>
+              )}
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '0.35rem' }}>
                 <button

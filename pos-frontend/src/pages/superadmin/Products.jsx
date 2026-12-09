@@ -68,6 +68,29 @@ const Products = () => {
 
   useAutoRefresh(refetchAll, 15000, { resource: ['products', 'categories'] });
 
+  const MAX_IMAGE_SIZE = 2 * 1024 * 1024; // 2MB
+  const ALLOWED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+  const ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+
+  const validateImageFile = (file) => {
+    if (!file) return true;
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (
+      ext === 'svg' ||
+      file.type === 'image/svg+xml' ||
+      !ALLOWED_IMAGE_EXTENSIONS.includes(ext) ||
+      (file.type && !ALLOWED_IMAGE_MIME_TYPES.includes(file.type))
+    ) {
+      toast.error('Format foto tidak didukung! Gunakan format JPG, JPEG, PNG, GIF, atau WEBP.');
+      return false;
+    }
+    if (file.size > MAX_IMAGE_SIZE) {
+      toast.error('Ukuran foto produk maksimal 2MB!');
+      return false;
+    }
+    return true;
+  };
+
   const handleOpenModal = (product = null) => {
     if (product) {
       setFormData({
@@ -75,7 +98,7 @@ const Products = () => {
         name: product.name,
         description: product.description || '',
         price: product.price,
-        cost: product.cost || 0,
+        cost: product.cost ?? 0,
         stock: product.stock,
         category_id: product.category_id || '',
         image: null,
@@ -94,22 +117,21 @@ const Products = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.name) return toast.error('Nama produk wajib diisi!');
-    if (formData.price === '' || formData.price < 0) return toast.error('Harga tidak valid!');
-    if (formData.cost === '' || formData.cost < 0) return toast.error('Harga modal tidak valid!');
+    if (!formData.name.trim()) return toast.error('Nama produk wajib diisi!');
+    if (formData.price === '' || Number(formData.price) < 1) return toast.error('Harga jual minimal Rp 1!');
+    if (formData.cost === '' || Number(formData.cost) < 0) return toast.error('Harga modal tidak valid!');
+    if (formData.image && !validateImageFile(formData.image)) return;
 
     if (isSubmitting) return;
     setIsSubmitting(true);
 
     try {
       const payload = new FormData();
-      payload.append('name', formData.name);
-      if (formData.description) payload.append('description', formData.description);
+      payload.append('name', formData.name.trim());
+      payload.append('description', formData.description ?? '');
       payload.append('price', formData.price);
       payload.append('cost', formData.cost);
-      if (formData.category_id) {
-        payload.append('category_id', formData.category_id);
-      }
+      payload.append('category_id', formData.category_id ?? '');
       if (formData.image) {
         payload.append('image', formData.image);
       }
@@ -148,14 +170,16 @@ const Products = () => {
 
   const handleAdjustSubmit = async (e) => {
     e.preventDefault();
-    if (adjustData.new_stock === '' || adjustData.new_stock < 0) return toast.error('Stok baru tidak valid!');
-    if (!adjustData.notes) return toast.error('Catatan wajib diisi!');
+    if (adjustData.new_stock === '' || Number(adjustData.new_stock) < 0) return toast.error('Stok baru tidak valid!');
+    if (!adjustData.notes.trim() || adjustData.notes.trim().length < 5) {
+      return toast.error('Catatan penyesuaian stok minimal 5 karakter!');
+    }
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
       await api.post(`/products/${adjustData.id}/adjust-stock`, {
         new_stock: parseInt(adjustData.new_stock, 10),
-        notes: adjustData.notes,
+        notes: adjustData.notes.trim(),
       });
       toast.success('Stok berhasil disesuaikan!');
       setIsAdjustModalOpen(false);
@@ -536,7 +560,10 @@ const Products = () => {
                   <CustomSelect
                     value={formData.category_id}
                     onChange={(e) => setFormData({ ...formData, category_id: e.target.value })}
-                    options={categories.map((c) => ({ value: c.id, label: c.name }))}
+                    options={[
+                      { value: '', label: 'Tanpa Kategori' },
+                      ...categories.map((c) => ({ value: c.id, label: c.name })),
+                    ]}
                     placeholder="Pilih Kategori..."
                     disabled={isSubmitting}
                   />
@@ -589,8 +616,16 @@ const Products = () => {
                   )}
                   <input
                     type="file"
-                    accept="image/*"
-                    onChange={(e) => setFormData({ ...formData, image: e.target.files[0] })}
+                    accept="image/jpeg,image/png,image/jpg,image/gif,image/webp"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      if (file && !validateImageFile(file)) {
+                        e.target.value = '';
+                        setFormData({ ...formData, image: null });
+                        return;
+                      }
+                      setFormData({ ...formData, image: file });
+                    }}
                     className="premium-input"
                     disabled={isSubmitting}
                   />

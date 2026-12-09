@@ -318,10 +318,18 @@ const CashierDashboard = () => {
       toast.success('Voucher berhasil diterapkan!');
     } catch (e) {
       setAppliedVoucher(null);
-      if (e.response && e.response.status === 404) {
-        toast.error('Kode voucher tidak ditemukan atau salah!');
+      const status = e.response?.status;
+      const serverMsg =
+        e.response?.data?.message ||
+        (e.response?.data?.errors
+          ? Object.values(e.response.data.errors).flat()[0]
+          : null);
+      if (status === 422) {
+        toast.error(serverMsg || 'Kode voucher tidak valid atau tidak dapat digunakan!');
+      } else if (status === 404) {
+        toast.error(serverMsg || 'Kode voucher tidak ditemukan atau salah!');
       } else {
-        toast.error(e.response?.data?.message || 'Kode voucher tidak valid!');
+        toast.error(serverMsg || 'Kode voucher tidak valid!');
       }
     } finally {
       setIsApplyingVoucher(false);

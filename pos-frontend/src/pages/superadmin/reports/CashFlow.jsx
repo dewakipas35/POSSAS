@@ -9,6 +9,7 @@ import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import Pagination from '../../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
+import { formatLocalDate, getLocalFirstDayOfMonth, getLocalToday } from '../../../utils/date';
 
 const CashFlow = () => {
     const [startDate, setStartDate] = useState('');
@@ -50,11 +51,8 @@ const CashFlow = () => {
     useAutoRefresh(fetchCashFlow, 30000);
 
     useEffect(() => {
-        const today = new Date();
-        const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-
-        setStartDate(firstDay.toISOString().split('T')[0]);
-        setEndDate(today.toISOString().split('T')[0]);
+        setStartDate(getLocalFirstDayOfMonth());
+        setEndDate(getLocalToday());
     }, []);
 
     useEffect(() => {
@@ -184,8 +182,7 @@ const CashFlow = () => {
                                         selected={startDate ? new Date(startDate) : null}
                                         onChange={(date) => {
                                             if (date) {
-                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                setStartDate(localDate);
+                                                setStartDate(formatLocalDate(date));
                                                 setCurrentPage(1);
                                             }
                                         }}
@@ -208,8 +205,7 @@ const CashFlow = () => {
                                         selected={endDate ? new Date(endDate) : null}
                                         onChange={(date) => {
                                             if (date) {
-                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                setEndDate(localDate);
+                                                setEndDate(formatLocalDate(date));
                                                 setCurrentPage(1);
                                             }
                                         }}

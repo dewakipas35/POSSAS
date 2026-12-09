@@ -19,6 +19,7 @@ import useAutoRefresh from "../../hooks/useAutoRefresh";
 import Pagination from "../../components/Pagination";
 import DateShortcutButtons from "../../components/DateShortcutButtons";
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from "../../components/ui/DataTableUI";
+import { formatLocalDate } from "../../utils/date";
 
 const CashierSessions = () => {
   const [sessions, setSessions] = useState([]);
@@ -27,6 +28,8 @@ const CashierSessions = () => {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [activeCount, setActiveCount] = useState(0);
   const [itemsPerPage, setItemsPerPage] = useState(15);
   const [pagination, setPagination] = useState({
     current_page: 1,
@@ -35,36 +38,84 @@ const CashierSessions = () => {
     per_page: 15
   });
 
-  const fetchSessions = async (page = 1, silent = false, perPage = itemsPerPage) => {
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const fetchSessions = async (
+    page = 1,
+    silent = false,
+    perPage = itemsPerPage,
+    searchVal = debouncedSearch
+  ) => {
+    if (startDate && endDate && startDate > endDate) {
+      if (!silent) toast.error("Tanggal Mulai tidak boleh melewati Tanggal Akhir");
+      return;
+    }
     if (!silent) setLoading(true);
     try {
       const params = { page, per_page: perPage };
       if (statusFilter && statusFilter !== "all") params.status = statusFilter;
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
+      if (searchVal) params.search = searchVal;
 
       const response = await api.get("/cashier-sessions", { params });
-      const resData = response.data;
-      setSessions(resData.data || []);
+      const resData = response.data || {};
+      const list = resData.data || [];
+      setSessions(list);
       setPagination({
         current_page: resData.current_page || 1,
         last_page: resData.last_page || 1,
         total: resData.total || 0,
         per_page: resData.per_page || perPage
       });
+
+      const serverActiveCount =
+        resData.active_count ??
+        resData.open_count ??
+        resData.active_sessions_count ??
+        resData.summary?.active_count ??
+        resData.summary?.open_count ??
+        resData.summary?.online_count;
+
+      if (typeof serverActiveCount === "number") {
+        setActiveCount(serverActiveCount);
+      } else if (statusFilter === "open" && !startDate && !endDate && !searchVal) {
+        setActiveCount(resData.total || 0);
+      } else {
+        try {
+          const openRes = await api.get("/cashier-sessions", {
+            params: { status: "open", per_page: 1 }
+          });
+          setActiveCount(openRes.data?.total ?? 0);
+        } catch {
+          // fallback if count query fails
+        }
+      }
     } catch (error) {
       console.error("Error fetching cashier sessions:", error);
-      toast.error("Gagal memuat data sesi kasir");
+      if (!silent) toast.error("Gagal memuat data sesi kasir");
     } finally {
       if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchSessions(1);
-  }, [statusFilter, startDate, endDate]);
+    if (startDate && endDate && startDate > endDate) {
+      toast.error("Tanggal Mulai tidak boleh melewati Tanggal Akhir");
+      return;
+    }
+    fetchSessions(1, false, itemsPerPage, debouncedSearch);
+  }, [statusFilter, startDate, endDate, debouncedSearch]);
 
-  useAutoRefresh(() => fetchSessions(pagination.current_page || 1, true, itemsPerPage), 15000);
+  useAutoRefresh(
+    () => fetchSessions(pagination.current_page || 1, true, itemsPerPage, debouncedSearch),
+    15000
+  );
 
   const formatCurrency = (amount) => {
     return new Intl.NumberFormat("id-ID", {
@@ -89,13 +140,13 @@ const CashierSessions = () => {
   };
 
   const filteredSessions = sessions.filter((s) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
     const name = s.user_name || s.user?.name || "";
     const email = s.user_email || s.user?.email || "";
-    const q = searchQuery.toLowerCase();
     return name.toLowerCase().includes(q) || email.toLowerCase().includes(q) || String(s.id).includes(q);
   });
 
-  const activeCount = sessions.filter((s) => s.status === "open").length;
   const [showDateFilter, setShowDateFilter] = useState(false);
 
   const statusTabs = [
@@ -193,8 +244,7 @@ const CashierSessions = () => {
                     selected={startDate ? new Date(startDate) : null}
                     onChange={(date) => {
                       if (date) {
-                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split("T")[0];
-                        setStartDate(localDate);
+                        setStartDate(formatLocalDate(date));
                       } else {
                         setStartDate("");
                       }
@@ -218,8 +268,7 @@ const CashierSessions = () => {
                     selected={endDate ? new Date(endDate) : null}
                     onChange={(date) => {
                       if (date) {
-                        const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split("T")[0];
-                        setEndDate(localDate);
+                        setEndDate(formatLocalDate(date));
                       } else {
                         setEndDate("");
                       }

@@ -15,6 +15,7 @@ use App\Models\Account;
 use App\Models\Production;
 use App\Models\ProductPlanningDetail;
 use App\Models\CashierSession;
+use Illuminate\Support\Carbon;
 
 
 class ReportController extends Controller
@@ -26,8 +27,9 @@ class ReportController extends Controller
             'end_date' => 'required|date|after_or_equal:start_date',
         ]);
 
-        $startAt = $validated['start_date'] . ' 00:00:00';
-        $endAt = $validated['end_date'] . ' 23:59:59';
+        // Gunakan format batas tanggal yang konsisten dengan dashboard() (aman untuk kolom DATE & DATETIME)
+        $startAt = Carbon::parse($validated['start_date'])->toDateString();
+        $endAt = Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59';
 
         // Gabungkan seluruh agregasi Pendapatan, Biaya, dan HPP (5101) dalam 1 query JOIN + GROUP BY
         $grouped = JournalEntry::query()
@@ -136,11 +138,12 @@ class ReportController extends Controller
             'item_id'   => ['required', 'integer'],
         ]);
         $modelClass = $validated['item_type'] === 'product' ? Product::class : Material::class;
+        $perPage = min(max((int) $request->input('per_page', 50), 1), 100);
         $movements = StockMovement::where('stockable_type', $modelClass)
             ->where('stockable_id', $validated['item_id'])
             ->with('sourceable')
             ->latest()
-            ->paginate(50);
+            ->paginate($perPage);
         return response()->json($movements);
     }
     public function salesReport(Request $request)
@@ -172,9 +175,9 @@ class ReportController extends Controller
             ->selectRaw('COUNT(*) as paid_transactions, COALESCE(SUM(final_amount), 0) as total_revenue')
             ->first();
 
-        // Perbaikan: Menggunakan paginate untuk konsistensi dan performa (mendukung per_page)
-        $perPage = (int) $request->input('per_page', 20);
-        $sales = $query->latest()->paginate($perPage > 0 ? $perPage : 20);
+        // Perbaikan: Menggunakan paginate dengan batas maksimum 100 untuk konsistensi dan performa
+        $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
+        $sales = $query->latest()->paginate($perPage);
 
         $response = $sales->toArray();
         $response['summary'] = [
@@ -196,10 +199,14 @@ class ReportController extends Controller
             ->whereIn('payment_status', ['paid', 'completed'])
             ->count();
 
-        // 2. Data Pendapatan & HPP dari Jurnal (gabung ke 1 query akun + 1 query agregasi)
-        $targetAccounts = Account::whereIn('code', ['4101', '5101'])->get(['id', 'code'])->keyBy('code');
-        $revenueAcc = $targetAccounts->get('4101');
-        $hppAcc = $targetAccounts->get('5101');
+        // 2. Data Pendapatan & HPP dari Jurnal — selaraskan basis tanggal (journal_entries.date) & cakupan akun dengan profitLoss()
+        $todayDateStart = today()->toDateString();
+        $todayDateEnd = $todayDateStart . ' 23:59:59';
+
+        $targetAccounts = Account::where(function ($q) {
+            $q->where('type', 'Pendapatan')
+              ->orWhere('code', '5101');
+        })->get(['id', 'code', 'type']);
 
         $revenueToday = 0.0;
         $costToday = 0.0;
@@ -207,17 +214,22 @@ class ReportController extends Controller
 
         if (!empty($accIds)) {
             $todayJournals = JournalEntry::whereIn('account_id', $accIds)
-                ->whereBetween('created_at', [$todayStart, $todayEnd])
+                ->whereBetween('date', [$todayDateStart, $todayDateEnd])
                 ->selectRaw('account_id, COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit')
                 ->groupBy('account_id')
                 ->get()
                 ->keyBy('account_id');
 
-            if ($revenueAcc && ($row = $todayJournals->get($revenueAcc->id))) {
-                $revenueToday = (float) $row->total_credit - (float) $row->total_debit;
-            }
-            if ($hppAcc && ($row = $todayJournals->get($hppAcc->id))) {
-                $costToday = (float) $row->total_debit - (float) $row->total_credit;
+            foreach ($targetAccounts as $acc) {
+                $row = $todayJournals->get($acc->id);
+                if (!$row) {
+                    continue;
+                }
+                if ($acc->type === 'Pendapatan') {
+                    $revenueToday += ((float) $row->total_credit - (float) $row->total_debit);
+                } elseif ($acc->code === '5101') {
+                    $costToday += ((float) $row->total_debit - (float) $row->total_credit);
+                }
             }
         }
 
@@ -266,6 +278,7 @@ class ReportController extends Controller
             ? collect()
             : \App\Models\SaleReturn::whereIn('user_id', $userIds)
                 ->where('created_at', '>=', $minOpenedAt)
+                ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
                 ->get(['id', 'user_id', 'total_refund_amount', 'created_at'])
                 ->groupBy('user_id');
 
@@ -315,17 +328,25 @@ class ReportController extends Controller
             'end_date'   => 'required|date|after_or_equal:start_date',
         ]);
 
-        // Cari semua ID akun yang merupakan kas atau bank
-        $cashAccountIds = Account::where('type', 'Aset')
+        // Cari semua ID akun Aset kas, bank, QRIS, maupun e-wallet custom (kecuali Persediaan 1103 & akun non-kas)
+        $cashAccountIds = Account::whereIn('type', ['Aset', 'asset'])
+            ->where('code', '!=', '1103')
             ->where(function ($query) {
-                $query->where('name', 'like', '%Kas%')
-                    ->orWhere('name', 'like', '%Bank%');
+                $query->whereIn('code', ['1101', '1102'])
+                    ->orWhere(function ($q) {
+                        $q->where('name', 'not like', '%Persediaan%')
+                          ->where('name', 'not like', '%Stok%')
+                          ->where('name', 'not like', '%Piutang%');
+                    });
             })->pluck('id');
+
+        $startAt = Carbon::parse($validated['start_date'])->toDateString();
+        $endAt = Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59';
 
         // Ambil semua entri jurnal untuk akun-akun tersebut
         $transactions = JournalEntry::whereIn('account_id', $cashAccountIds)
-            ->whereBetween('date', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])
-            ->with('account:id,name') // Ambil nama akunnya
+            ->whereBetween('date', [$startAt, $endAt])
+            ->with('account:id,name,code') // Ambil nama dan kode akunnya
             ->orderBy('date')
             ->get();
 
@@ -345,9 +366,9 @@ class ReportController extends Controller
             ->get()
             ->map(function ($item) {
                 return [
-                    'date' => $item->updated_at->toIso8601String(),
-                    'created_at' => $item->updated_at->toIso8601String(),
-                    'product_name' => $item->product->name,
+                    'date' => $item->updated_at?->toIso8601String(),
+                    'created_at' => $item->updated_at?->toIso8601String(),
+                    'product_name' => $item->product?->name ?? 'Produk Dihapus',
                     'quantity' => (int) $item->quantity_target,
                     'source' => 'Produksi Internal',
                     'reference_id' => "PROD-{$item->id}",
@@ -365,13 +386,13 @@ class ReportController extends Controller
             ->get()
             ->map(function ($item) {
                 return [
-                    'date' => $item->updated_at->toIso8601String(),
-                    'created_at' => $item->updated_at->toIso8601String(),
-                    'product_name' => $item->purchasable->name,
+                    'date' => $item->updated_at?->toIso8601String(),
+                    'created_at' => $item->updated_at?->toIso8601String(),
+                    'product_name' => $item->purchasable?->name ?? 'Produk Dihapus',
                     'quantity' => (int) $item->quantity,
                     'source' => 'Pembelian Langsung',
-                    'reference_id' => $item->productPlanning->planning_number ?? '',
-                    'notes' => $item->productPlanning->notes ?: ($item->productPlanning->planning_number ?? '-'),
+                    'reference_id' => $item->productPlanning?->planning_number ?? '',
+                    'notes' => $item->productPlanning?->notes ?: ($item->productPlanning?->planning_number ?? '-'),
                 ];
             });
 
@@ -387,11 +408,11 @@ class ReportController extends Controller
             'end_date'   => 'required|date|after_or_equal:start_date',
         ]);
 
-        $perPage = (int) $request->input('per_page', 20);
+        $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
         $productions = Production::whereBetween('created_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])
             ->with(['product:id,name', 'materials.material:id,name'])
             ->latest()
-            ->paginate($perPage > 0 ? $perPage : 20);
+            ->paginate($perPage);
 
         return response()->json($productions);
     }
@@ -479,7 +500,10 @@ class ReportController extends Controller
             'account_id' => ['nullable', 'integer', $accountExists], // Filter opsional
         ]);
 
-        $query = JournalEntry::whereBetween('date', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])
+        $startAt = Carbon::parse($validated['start_date'])->toDateString();
+        $endAt = Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59';
+
+        $query = JournalEntry::whereBetween('date', [$startAt, $endAt])
             ->with('account:id,name,type,code') // Ambil kode, nama, dan tipe akun
             ->latest();
 
@@ -493,8 +517,8 @@ class ReportController extends Controller
             ->selectRaw('COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit')
             ->first();
 
-        $perPage = (int) $request->input('per_page', 50);
-        $ledger = $query->paginate($perPage > 0 ? $perPage : 50);
+        $perPage = min(max((int) $request->input('per_page', 50), 1), 100);
+        $ledger = $query->paginate($perPage);
         
         $response = $ledger->toArray();
         $response['total_debit'] = $totals->total_debit ?? 0;

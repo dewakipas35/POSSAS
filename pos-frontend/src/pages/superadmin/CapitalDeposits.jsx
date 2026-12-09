@@ -38,8 +38,8 @@ const CapitalDeposits = () => {
             ]);
             setDeposits(depositsRes.data.data || depositsRes.data);
             const allAccounts = accountsRes.data.data || accountsRes.data;
-            // Hanya akun Aset, kecualikan 1102 (Bank default lama) dan 1103 (Gudang)
-            setAccounts(allAccounts.filter(acc => acc.type === 'Aset' && !['1102', '1103'].includes(String(acc.code))));
+            // Hanya akun Aset likuid (Kas & Bank), kecualikan 1103 (Persediaan Gudang)
+            setAccounts(allAccounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103'));
             const eq = allAccounts.find(acc => String(acc.code) === '3101');
             if (eq) setEquityAccount(eq);
         } catch (error) {
@@ -58,7 +58,7 @@ const CapitalDeposits = () => {
 
     // Helpers untuk akun
     const kasFisikAccount = accounts.find(a => String(a.code) === '1101');
-    const bankAccounts = accounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1101' && !['1102', '1103'].includes(String(acc.code)));
+    const bankAccounts = accounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1101' && String(acc.code) !== '1103');
     const activeBank = bankAccounts.find(b => String(b.id) === String(selectedBankId)) || bankAccounts[0];
     const capitalTargetAccount = accounts.find(a => String(a.id) === String(capitalTargetAccountId)) || kasFisikAccount;
     const amountNumber = parseFloat(amount) || 0;

@@ -32,7 +32,15 @@ const ExpenseModal = ({ isOpen, onClose }) => {
       setCategories(catRes.data.data || catRes.data || []);
       const accList = accRes.data.data || accRes.data || [];
       setAccounts(accList);
-      if (accList.length > 0) setAccountId(accList[0].id);
+      const validAccounts = accList.filter(
+        (a) => a.type === 'Aset' && String(a.code) !== '1103'
+      );
+      if (validAccounts.length > 0) {
+        const defaultCash = validAccounts.find((a) => String(a.code) === '1101') || validAccounts[0];
+        setAccountId(defaultCash.id);
+      } else {
+        setAccountId('');
+      }
     } catch (err) {
       console.error(err);
     }
@@ -43,11 +51,17 @@ const ExpenseModal = ({ isOpen, onClose }) => {
     if (loading) return;
     const expenseAmount = parseFloat(amount);
 
+    if (!accountId) {
+      return toast.error('Pilih akun pembayaran terlebih dahulu');
+    }
+    if (!categoryId) {
+      return toast.error('Pilih kategori biaya terlebih dahulu');
+    }
     if (isNaN(expenseAmount) || expenseAmount <= 0) {
       return toast.error('Nominal biaya harus lebih besar dari 0');
     }
-    if (!accountId) {
-      return toast.error('Pilih akun pembayaran');
+    if (!description.trim()) {
+      return toast.error('Keterangan / catatan biaya wajib diisi');
     }
 
     toast(
@@ -89,7 +103,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
         expense_category_id: categoryId,
         account_id: accountId,
         amount: parseFloat(amount),
-        description,
+        description: description.trim(),
       });
       toast.success('Biaya berhasil dicatat!');
       onClose();
@@ -193,7 +207,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
                 value={accountId}
                 onChange={(e) => setAccountId(e.target.value)}
                 options={accounts
-                  .filter((a) => a.type === 'Aset' && !['1102', '1103'].includes(String(a.code)))
+                  .filter((a) => a.type === 'Aset' && String(a.code) !== '1103')
                   .map((a) => ({
                     value: a.id,
                     label: `${String(a.code) === '1101' ? '💵' : '🏦'} ${a.name}`,

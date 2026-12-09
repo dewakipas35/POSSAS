@@ -23,6 +23,7 @@ class StoreSaleReturnRequest extends FormRequest
         }
 
         return [
+            'notes' => 'nullable|string|max:500',
             // Diubah menjadi 'details' agar konsisten
             'details' => 'required|array|min:1',
             'details.*.product_id' => ['required', 'integer', $productExistsRule, 'distinct'],

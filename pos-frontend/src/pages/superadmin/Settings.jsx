@@ -31,6 +31,8 @@ const Settings = () => {
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [resetMode, setResetMode] = useState('all_data'); // 'all_data' | 'transactions_only'
+  const [resetPassword, setResetPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [sliderResetKey, setSliderResetKey] = useState(0);
 
@@ -40,13 +42,19 @@ const Settings = () => {
       try {
         const res = await api.get('/settings');
         const data = res.data || {};
+        const hasVal = (v) => v !== undefined && v !== null && v !== '';
+        const resolvedTaxRate = hasVal(data.tax_rate_percent)
+          ? String(data.tax_rate_percent)
+          : hasVal(data.ppn_percentage)
+          ? String(data.ppn_percentage)
+          : '11';
         setSettings({
           store_name: data.store_name || '',
           store_code: data.store_code || '',
           store_logo: data.store_logo || '',
           store_address: data.store_address || '',
-          tax_rate_percent: data.tax_rate_percent || data.ppn_percentage || '11',
-          ppn_percentage: data.ppn_percentage || data.tax_rate_percent || '11',
+          tax_rate_percent: resolvedTaxRate,
+          ppn_percentage: resolvedTaxRate,
           receipt_footer: data.receipt_footer || '',
           payout_bank_name: data.payout_bank_name || '',
           payout_account_number: data.payout_account_number || '',
@@ -122,18 +130,47 @@ const Settings = () => {
 
   const handleSave = async () => {
     if (isSaving) return;
+
+    const trimmedStoreName = (settings.store_name || '').trim();
+    if (!trimmedStoreName) {
+      toast.error('Nama toko wajib diisi.');
+      return;
+    }
+
+    const rawTax = String(settings.tax_rate_percent ?? '').trim();
+    const parsedTax = Number(rawTax);
+    if (rawTax === '' || Number.isNaN(parsedTax) || parsedTax < 0 || parsedTax > 100) {
+      toast.error('Persentase PPN harus berupa angka antara 0 hingga 100.');
+      return;
+    }
+
+    const bankName = (settings.payout_bank_name || '').trim();
+    const accountNumber = (settings.payout_account_number || '').trim();
+    const accountHolder = (settings.payout_account_holder || '').trim();
+    const hasAnyBankField = Boolean(bankName || accountNumber || accountHolder);
+    if (hasAnyBankField) {
+      if (!bankName || !accountNumber || !accountHolder) {
+        toast.error('Lengkapi Nama Bank, Nomor Rekening, dan Nama Pemilik Rekening jika ingin mengisi rekening pencairan.');
+        return;
+      }
+      if (!/^\d+$/.test(accountNumber)) {
+        toast.error('Nomor rekening bank harus berupa angka.');
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
       const payload = {
-        store_name: settings.store_name,
+        store_name: trimmedStoreName,
         store_logo: settings.store_logo,
         store_address: settings.store_address,
-        tax_rate_percent: settings.tax_rate_percent,
-        ppn_percentage: settings.tax_rate_percent,
+        tax_rate_percent: String(parsedTax),
+        ppn_percentage: String(parsedTax),
         receipt_footer: settings.receipt_footer,
-        payout_bank_name: settings.payout_bank_name,
-        payout_account_number: settings.payout_account_number,
-        payout_account_holder: settings.payout_account_holder,
+        payout_bank_name: bankName,
+        payout_account_number: accountNumber,
+        payout_account_holder: accountHolder,
         midtrans_server_key: settings.midtrans_server_key,
         midtrans_client_key: settings.midtrans_client_key,
         midtrans_is_production: settings.midtrans_is_production ? 'true' : 'false',
@@ -151,10 +188,19 @@ const Settings = () => {
   };
 
   const handleResetStore = async () => {
+    if (!resetPassword.trim()) {
+      toast.error('Masukkan kata sandi akun Anda terlebih dahulu untuk konfirmasi reset.');
+      setSliderResetKey(prev => prev + 1);
+      return;
+    }
     setIsResetting(true);
     try {
-      const res = await api.post('/settings/reset-store', { mode: resetMode });
+      const res = await api.post('/settings/reset-store', {
+        mode: resetMode,
+        current_password: resetPassword,
+      });
       toast.success(res.data?.message || 'Data toko berhasil di-reset bersih!');
+      setResetPassword('');
       setTimeout(() => {
         window.location.reload();
       }, 1500);
@@ -336,9 +382,16 @@ const Settings = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(settings.store_code);
-                    toast.success(`Kode Toko "${settings.store_code}" berhasil disalin!`);
+                  onClick={async () => {
+                    try {
+                      if (!navigator.clipboard?.writeText) {
+                        throw new Error('Clipboard API tidak tersedia');
+                      }
+                      await navigator.clipboard.writeText(settings.store_code);
+                      toast.success(`Kode Toko "${settings.store_code}" berhasil disalin!`);
+                    } catch {
+                      toast.error('Gagal menyalin kode toko ke clipboard. Silakan salin secara manual.');
+                    }
                   }}
                   className="btn-outline"
                 >
@@ -744,6 +797,46 @@ const Settings = () => {
             </div>
           </div>
 
+          {/* Konfirmasi Password Akun Superadmin */}
+          <div style={{ marginTop: '14px', marginBottom: '14px' }}>
+            <label style={{ ...labelStyle, color: 'var(--danger)' }}>
+              Konfirmasi Kata Sandi Akun <span style={{ color: 'var(--danger)' }}>*</span>
+            </label>
+            <div style={{ position: 'relative' }}>
+              <input
+                type={showResetPassword ? 'text' : 'password'}
+                value={resetPassword}
+                onChange={(e) => setResetPassword(e.target.value)}
+                disabled={isResetting}
+                autoComplete="current-password"
+                className="premium-input"
+                placeholder="Masukkan kata sandi login Anda untuk membuka kunci reset..."
+                style={{ paddingRight: '2.5rem' }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowResetPassword(!showResetPassword)}
+                disabled={isResetting}
+                style={{
+                  position: 'absolute',
+                  right: '0.75rem',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer',
+                  display: 'flex'
+                }}
+              >
+                {showResetPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+            <span style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'block', marginTop: '4px' }}>
+              Demi keamanan, kata sandi akun Superadmin wajib diisi sebelum menggeser slider konfirmasi.
+            </span>
+          </div>
+
           {/* Validasi Seret dari Kiri ke Kanan */}
           <div style={{ marginTop: '14px' }}>
             <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--danger)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -753,7 +846,7 @@ const Settings = () => {
             <SlideToConfirm
               onConfirm={handleResetStore}
               isLoading={isResetting}
-              disabled={isResetting}
+              disabled={isResetting || !resetPassword.trim()}
               resetTrigger={sliderResetKey}
               text="Seret ke kanan untuk Reset Data Toko >>>"
               successText="Memulai Reset Data Toko..."

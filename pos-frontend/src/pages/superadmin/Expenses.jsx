@@ -85,13 +85,28 @@ const Expenses = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting) return;
+    if (!formData.expense_category_id) {
+      toast.error('Pilih kategori pengeluaran terlebih dahulu');
+      return;
+    }
+    if (!formData.account_id) {
+      toast.error('Pilih akun sumber dana terlebih dahulu');
+      return;
+    }
     if (!formData.amount || Number(formData.amount) <= 0) {
       toast.error('Nominal pengeluaran harus lebih besar dari 0');
       return;
     }
+    if (!String(formData.description || '').trim()) {
+      toast.error('Keterangan pengeluaran wajib diisi');
+      return;
+    }
     try {
       setSubmitting(true);
-      await api.post('/expenses', formData);
+      await api.post('/expenses', {
+        ...formData,
+        description: String(formData.description).trim(),
+      });
       toast.success('Pengeluaran berhasil ditambahkan');
       setShowModal(false);
       setFormData({
@@ -525,7 +540,7 @@ const Expenses = () => {
                   <CustomSelect
                     value={formData.account_id}
                     onChange={(e) => setFormData({...formData, account_id: e.target.value})}
-                    options={accounts.filter(acc => acc.type === 'Aset' && !['1102', '1103'].includes(String(acc.code))).map(acc => ({
+                    options={accounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103').map(acc => ({
                       value: acc.id,
                       label: acc.name,
                       sublabel: `${acc.code} • Saldo: ${formatCurrency(acc.balance || 0)}`

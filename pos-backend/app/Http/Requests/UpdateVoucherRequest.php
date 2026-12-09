@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -78,16 +79,40 @@ class UpdateVoucherRequest extends FormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
-            if ($validator->errors()->has('value') || $validator->errors()->has('type')) {
-                return;
+            $voucherModel = $this->resolveVoucherModel();
+
+            if (!$validator->errors()->has('value') && !$validator->errors()->has('type')) {
+                $effectiveType = $this->input('type', $voucherModel?->type ?? 'fixed');
+                $effectiveValue = (float) $this->input('value', $voucherModel?->value ?? 0);
+
+                if ($effectiveType === 'percent' && $effectiveValue > 100) {
+                    $validator->errors()->add('value', 'Diskon persentase tidak boleh lebih dari 100.');
+                }
             }
 
-            $voucherModel = $this->resolveVoucherModel();
-            $effectiveType = $this->input('type', $voucherModel?->type ?? 'fixed');
-            $effectiveValue = (float) $this->input('value', $voucherModel?->value ?? 0);
+            if (!$validator->errors()->has('valid_from') && !$validator->errors()->has('valid_to')) {
+                $effectiveValidFrom = $this->exists('valid_from')
+                    ? $this->input('valid_from')
+                    : $voucherModel?->valid_from;
+                $effectiveValidTo = $this->exists('valid_to')
+                    ? $this->input('valid_to')
+                    : $voucherModel?->valid_to;
 
-            if ($effectiveType === 'percent' && $effectiveValue > 100) {
-                $validator->errors()->add('value', 'Diskon persentase tidak boleh lebih dari 100.');
+                if (!empty($effectiveValidFrom) && !empty($effectiveValidTo)) {
+                    try {
+                        $fromDate = Carbon::parse($effectiveValidFrom);
+                        $toDate = Carbon::parse($effectiveValidTo);
+
+                        if ($toDate->lt($fromDate)) {
+                            $validator->errors()->add(
+                                'valid_to',
+                                'Tanggal berakhir (valid_to) harus sama dengan atau setelah tanggal mulai (valid_from).'
+                            );
+                        }
+                    } catch (\Throwable $e) {
+                        // Validasi format tanggal sudah ditangani oleh aturan 'date'
+                    }
+                }
             }
         });
     }

@@ -14,6 +14,8 @@ use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class PurchaseReturnController extends Controller
 {
@@ -36,9 +38,19 @@ class PurchaseReturnController extends Controller
      */
     public function store(Request $request, $planningId)
     {
+        $storeId = $request->user()?->store_id;
+        $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId) {
+            if (!empty($storeId)) {
+                $q->where('store_id', $storeId);
+            }
+            $q->where('type', 'Aset')
+              ->where('code', '!=', '1103');
+        });
+
         $request->validate([
-            'notes'           => 'nullable|string|max:1000',
-            'items'           => 'required|array|min:1',
+            'notes'             => 'nullable|string|max:1000',
+            'account_id'        => ['nullable', 'integer', $accountExists],
+            'items'             => 'required|array|min:1',
             'items.*.detail_id' => 'required|integer|distinct',
             'items.*.quantity'  => 'required|numeric|min:0.0001',
         ]);
@@ -159,7 +171,15 @@ class PurchaseReturnController extends Controller
                 // Sudah dibayar → kas masuk kembali (Debit Kas 1101 atau akun penerima yang dipilih)
                 $cashAccount = null;
                 if ($request->filled('account_id')) {
-                    $cashAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->find($request->account_id);
+                    $cashAccount = Account::withoutGlobalScopes()
+                        ->where('store_id', $plan->store_id)
+                        ->find($request->account_id);
+
+                    if (!$cashAccount || $cashAccount->type !== 'Aset' || $cashAccount->code === '1103') {
+                        throw ValidationException::withMessages([
+                            'account_id' => ['Akun pengembalian kas harus berupa akun Aset kas/bank yang valid milik toko aktif (bukan persediaan 1103).'],
+                        ]);
+                    }
                 }
                 if (!$cashAccount) {
                     $cashAccount = Account::withoutGlobalScopes()

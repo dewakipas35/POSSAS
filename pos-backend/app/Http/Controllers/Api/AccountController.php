@@ -10,6 +10,8 @@ use App\Models\Account;
 use App\Models\JournalEntry;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class AccountController extends Controller
 {
@@ -78,27 +80,62 @@ class AccountController extends Controller
     public function store(StoreAccountRequest $request)
     {
         $validated = $request->validated();
-        
+
         $typePrefix = [
             'Aset' => '1',
             'Liabilitas' => '2',
             'Ekuitas' => '3',
             'Pendapatan' => '4',
-            'Biaya' => '5'
+            'Biaya' => '5',
         ];
-        
-        $prefix = $typePrefix[$validated['type']];
-        $maxCode = Account::where('type', $validated['type'])->max('code');
-        
-        if ($maxCode) {
-            $validated['code'] = (string)((int)$maxCode + 1);
-        } else {
-            $validated['code'] = $prefix . '101';
-        }
-        
-        $validated['is_system'] = false;
 
-        $account = Account::create($validated);
+        $storeId = Auth::user()?->store_id;
+        $prefix = $typePrefix[$validated['type']];
+
+        $account = DB::transaction(function () use ($validated, $storeId, $prefix) {
+            $codesQuery = Account::withoutGlobalScopes()
+                ->where('type', $validated['type'])
+                ->lockForUpdate();
+
+            if (!empty($storeId)) {
+                $codesQuery->where('store_id', $storeId);
+            } else {
+                $codesQuery->whereNull('store_id');
+            }
+
+            $existingCodes = $codesQuery->pluck('code');
+            $maxNumericCode = 0;
+            foreach ($existingCodes as $code) {
+                if (ctype_digit((string) $code)) {
+                    $num = (int) $code;
+                    if ($num > $maxNumericCode) {
+                        $maxNumericCode = $num;
+                    }
+                }
+            }
+
+            $nextCode = $maxNumericCode > 0
+                ? (string) ($maxNumericCode + 1)
+                : ($prefix . '101');
+
+            while (
+                Account::withoutGlobalScopes()
+                    ->when(!empty($storeId), fn ($q) => $q->where('store_id', $storeId), fn ($q) => $q->whereNull('store_id'))
+                    ->where('code', $nextCode)
+                    ->exists()
+            ) {
+                $nextCode = (string) ((int) $nextCode + 1);
+            }
+
+            return Account::create([
+                'store_id' => $storeId,
+                'name' => $validated['name'],
+                'type' => $validated['type'],
+                'account_number' => $validated['account_number'] ?? null,
+                'code' => $nextCode,
+                'is_system' => false,
+            ]);
+        });
 
         StoreBroadcaster::dispatch(
             $account->store_id,
@@ -122,7 +159,7 @@ class AccountController extends Controller
             return response()->json(['message' => 'Akun sistem tidak dapat diubah.'], 403);
         }
 
-        $validated = $request->safe()->only(['name', 'code', 'type']);
+        $validated = $request->safe()->only(['name', 'code', 'type', 'account_number']);
 
         $account->update($validated);
 
@@ -171,6 +208,9 @@ class AccountController extends Controller
         $endDate = $request->query('end_date');
         $search = $request->query('search');
 
+        $startDateTime = $startDate ? (str_contains($startDate, ' ') ? $startDate : $startDate . ' 00:00:00') : null;
+        $endDateTime = $endDate ? (str_contains($endDate, ' ') ? $endDate : $endDate . ' 23:59:59') : null;
+
         $isDebitNormal = in_array(strtolower($account->type), ['asset', 'aset', 'expense', 'biaya']);
 
         if ($account->code === '3102') {
@@ -180,18 +220,18 @@ class AccountController extends Controller
             $expenseQuery = JournalEntry::whereHas('account', fn($q) => $q->where('type', 'Biaya'));
             $allocationQuery = JournalEntry::where('account_id', $account->id);
 
-            if ($startDate && $endDate) {
-                $revenueQuery->whereBetween('date', [$startDate, $endDate]);
-                $expenseQuery->whereBetween('date', [$startDate, $endDate]);
-                $allocationQuery->whereBetween('date', [$startDate, $endDate]);
-            } elseif ($startDate) {
-                $revenueQuery->where('date', '>=', $startDate);
-                $expenseQuery->where('date', '>=', $startDate);
-                $allocationQuery->where('date', '>=', $startDate);
-            } elseif ($endDate) {
-                $revenueQuery->where('date', '<=', $endDate);
-                $expenseQuery->where('date', '<=', $endDate);
-                $allocationQuery->where('date', '<=', $endDate);
+            if ($startDateTime && $endDateTime) {
+                $revenueQuery->whereBetween('date', [$startDateTime, $endDateTime]);
+                $expenseQuery->whereBetween('date', [$startDateTime, $endDateTime]);
+                $allocationQuery->whereBetween('date', [$startDateTime, $endDateTime]);
+            } elseif ($startDateTime) {
+                $revenueQuery->where('date', '>=', $startDateTime);
+                $expenseQuery->where('date', '>=', $startDateTime);
+                $allocationQuery->where('date', '>=', $startDateTime);
+            } elseif ($endDateTime) {
+                $revenueQuery->where('date', '<=', $endDateTime);
+                $expenseQuery->where('date', '<=', $endDateTime);
+                $allocationQuery->where('date', '<=', $endDateTime);
             }
 
             $totalRevenue = (float) ($revenueQuery->selectRaw('COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0) as net')->value('net') ?? 0);
@@ -205,12 +245,12 @@ class AccountController extends Controller
                   ->orWhere('account_id', $account->id);
             })->with('account');
 
-            if ($startDate && $endDate) {
-                $allEntriesQuery->whereBetween('date', [$startDate, $endDate]);
-            } elseif ($startDate) {
-                $allEntriesQuery->where('date', '>=', $startDate);
-            } elseif ($endDate) {
-                $allEntriesQuery->where('date', '<=', $endDate);
+            if ($startDateTime && $endDateTime) {
+                $allEntriesQuery->whereBetween('date', [$startDateTime, $endDateTime]);
+            } elseif ($startDateTime) {
+                $allEntriesQuery->where('date', '>=', $startDateTime);
+            } elseif ($endDateTime) {
+                $allEntriesQuery->where('date', '<=', $endDateTime);
             }
 
             if ($search) {
@@ -278,12 +318,12 @@ class AccountController extends Controller
         // Akun Standar (1101, 1102, 1103, 2101, 2102, 3101, 4101, 5101, 5102, 5103, dll)
         $baseQuery = JournalEntry::where('account_id', $account->id);
 
-        if ($startDate && $endDate) {
-            $baseQuery->whereBetween('date', [$startDate, $endDate]);
-        } elseif ($startDate) {
-            $baseQuery->where('date', '>=', $startDate);
-        } elseif ($endDate) {
-            $baseQuery->where('date', '<=', $endDate);
+        if ($startDateTime && $endDateTime) {
+            $baseQuery->whereBetween('date', [$startDateTime, $endDateTime]);
+        } elseif ($startDateTime) {
+            $baseQuery->where('date', '>=', $startDateTime);
+        } elseif ($endDateTime) {
+            $baseQuery->where('date', '<=', $endDateTime);
         }
 
         if ($search) {

@@ -10,6 +10,7 @@ import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import Pagination from '../../../components/Pagination';
 import CustomSelect from '../../../components/CustomSelect';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
+import { formatLocalDate, getLocalToday } from '../../../utils/date';
 
 const SalesHistory = () => {
   const [sales, setSales] = useState([]);
@@ -66,12 +67,12 @@ const SalesHistory = () => {
 
   useEffect(() => {
     fetchUsers();
-    const today = new Date().toISOString().split('T')[0];
-    setFilters({
-      ...filters,
+    const today = getLocalToday();
+    setFilters(prev => ({
+      ...prev,
       start_date: today,
       end_date: today
-    });
+    }));
   }, []);
 
   useEffect(() => {
@@ -126,8 +127,7 @@ const SalesHistory = () => {
                   selected={filters.start_date ? new Date(filters.start_date) : null}
                   onChange={(date) => {
                     if (date) {
-                      const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                      setFilters({ ...filters, start_date: localDate });
+                      setFilters({ ...filters, start_date: formatLocalDate(date) });
                     }
                   }}
                   dateFormat="dd/MM/yyyy"
@@ -149,8 +149,7 @@ const SalesHistory = () => {
                   selected={filters.end_date ? new Date(filters.end_date) : null}
                   onChange={(date) => {
                     if (date) {
-                      const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                      setFilters({ ...filters, end_date: localDate });
+                      setFilters({ ...filters, end_date: formatLocalDate(date) });
                     }
                   }}
                   dateFormat="dd/MM/yyyy"
@@ -263,12 +262,38 @@ const SalesHistory = () => {
                       </div>
                     </td>
                     <td>
-                      <StatusBadge variant="neutral" icon={CreditCard}>
-                        {sale.payment_method?.name || 'Tunai'}
-                      </StatusBadge>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                        <StatusBadge variant="neutral" icon={CreditCard}>
+                          {sale.payment_method?.name || 'Tunai'}
+                        </StatusBadge>
+                        {sale.payment_status && !['paid', 'completed'].includes(String(sale.payment_status).toLowerCase()) && (
+                          <StatusBadge
+                            variant={String(sale.payment_status).toLowerCase() === 'pending' ? 'warning' : 'danger'}
+                            size="sm"
+                          >
+                            {String(sale.payment_status).toLowerCase() === 'pending'
+                              ? 'Menunggu Bayar'
+                              : String(sale.payment_status).toLowerCase() === 'expired'
+                              ? 'Kedaluwarsa'
+                              : String(sale.payment_status).toLowerCase() === 'cancelled'
+                              ? 'Dibatalkan'
+                              : sale.payment_status}
+                          </StatusBadge>
+                        )}
+                      </div>
                     </td>
                     <td className="dt-num dt-num-pos">
-                      {formatCurrency(sale.total_amount)}
+                      <div>{formatCurrency(sale.final_amount ?? sale.total_amount ?? 0)}</div>
+                      {Number(sale.discount_amount) > 0 && (
+                        <div style={{ fontSize: '11px', color: 'var(--danger)', fontWeight: 500, marginTop: '2px' }}>
+                          Diskon: -{formatCurrency(sale.discount_amount)}
+                        </div>
+                      )}
+                      {Number(sale.tax_amount) > 0 && (
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500, marginTop: '2px' }}>
+                          PPN: {formatCurrency(sale.tax_amount)}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))

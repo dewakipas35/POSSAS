@@ -47,7 +47,7 @@ class SaleReturnController extends Controller
             $return = $lockedSale->returns()->create([
                 'user_id' => $request->user()->id,
                 'total_refund_amount' => 0,
-                'notes' => $request->input('notes'),
+                'notes' => $validatedData['notes'] ?? null,
             ]);
 
             // Proses setiap item dalam satu loop yang efisien
@@ -131,7 +131,9 @@ class SaleReturnController extends Controller
             }
 
             $refundAccountCode = $isNonCash ? '1102' : '1101';
-            $cashAccount = Account::where('code', $refundAccountCode)->first() ?? Account::where('code', '1101')->firstOrFail();
+            // Kunci akun kas/bank di dalam transaksi untuk mencegah race condition saldo
+            $cashAccount = Account::where('code', $refundAccountCode)->lockForUpdate()->first()
+                ?? Account::where('code', '1101')->lockForUpdate()->firstOrFail();
             
             // Validasi saldo
             if ($cashAccount->balance < $totalNetReturnAmount) {

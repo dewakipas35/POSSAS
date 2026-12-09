@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
@@ -9,11 +9,30 @@ import {
   Search,
   Loader2,
   Receipt,
+  AlertTriangle,
 } from 'lucide-react';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import Pagination from '../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
+
+const isSalePaid = (sale) => {
+  if (!sale?.payment_status) return true;
+  const st = String(sale.payment_status).toLowerCase();
+  return st === 'paid' || st === 'completed';
+};
+
+const getPaymentStatusBadge = (status) => {
+  const st = String(status || '').toLowerCase();
+  if (st === 'paid' || st === 'completed') return { label: 'Lunas', variant: 'success' };
+  if (st === 'pending') return { label: 'Menunggu Bayar', variant: 'warning' };
+  if (st === 'expired') return { label: 'Kedaluwarsa', variant: 'danger' };
+  if (st === 'cancelled') return { label: 'Dibatalkan', variant: 'danger' };
+  return { label: status || 'Belum Lunas', variant: 'neutral' };
+};
+
+const getSaleDisplayAmount = (sale) =>
+  Number(sale?.final_amount ?? sale?.total_amount ?? 0);
 
 const SaleReturns = () => {
   const navigate = useNavigate();
@@ -21,29 +40,64 @@ const SaleReturns = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [selectedSale, setSelectedSale] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+  const [isServerPaginated, setIsServerPaginated] = useState(false);
+  const [serverTotal, setServerTotal] = useState(0);
   const [returnItems, setReturnItems] = useState({});
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    fetchSales();
-  }, []);
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-  const fetchSales = async (silent = false) => {
-    if (!silent) setIsLoading(true);
-    try {
-      const response = await api.get('/sales');
-      setSales(response.data?.data || response.data || []);
-    } catch (error) {
-      toast.error('Gagal memuat data penjualan');
-    } finally {
-      if (!silent) setIsLoading(false);
-    }
-  };
+  const fetchSales = useCallback(
+    async (silent = false, pageArg = currentPage, perPageArg = itemsPerPage, searchArg = debouncedSearch) => {
+      if (!silent) setIsLoading(true);
+      try {
+        const params = {
+          page: pageArg,
+          per_page: perPageArg,
+        };
+        if (searchArg) {
+          params.search = searchArg;
+        }
+        const response = await api.get('/sales', { params });
+        const payload = response.data || {};
+        const list = Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload.data)
+          ? payload.data
+          : [];
+        const totalFromServer = payload.meta?.total ?? payload.total;
 
-  useAutoRefresh(fetchSales, 15000);
+        setSales(list);
+        if (typeof totalFromServer === 'number') {
+          setIsServerPaginated(true);
+          setServerTotal(totalFromServer);
+        } else {
+          setIsServerPaginated(false);
+          setServerTotal(list.length);
+        }
+      } catch (error) {
+        if (!silent) toast.error('Gagal memuat data penjualan');
+      } finally {
+        if (!silent) setIsLoading(false);
+      }
+    },
+    [currentPage, itemsPerPage, debouncedSearch]
+  );
+
+  useEffect(() => {
+    fetchSales(false, currentPage, itemsPerPage, debouncedSearch);
+  }, [fetchSales, currentPage, itemsPerPage, debouncedSearch]);
+
+  useAutoRefresh(() => fetchSales(true, currentPage, itemsPerPage, debouncedSearch), 15000);
 
   const handleSelectSale = (sale) => {
     setSelectedSale(sale);
@@ -64,6 +118,10 @@ const SaleReturns = () => {
 
   const submitReturn = () => {
     if (isSubmitting) return;
+    if (!selectedSale || !isSalePaid(selectedSale)) {
+      return toast.error('Hanya transaksi yang sudah lunas (paid) yang dapat diretur.');
+    }
+
     const details = Object.entries(returnItems)
       .filter(([_, qty]) => qty > 0)
       .map(([productId, qty]) => ({
@@ -74,7 +132,9 @@ const SaleReturns = () => {
     if (details.length === 0) {
       return toast.error('Pilih minimal 1 barang untuk diretur.');
     }
-    if (!reason) {
+
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
       return toast.error('Alasan retur harus diisi.');
     }
 
@@ -98,7 +158,7 @@ const SaleReturns = () => {
               className="btn-danger"
               onClick={() => {
                 toast.dismiss(t.id);
-                executeReturn(details);
+                executeReturn(details, trimmedReason);
               }}
               style={{ flex: 1 }}
             >
@@ -111,23 +171,25 @@ const SaleReturns = () => {
     );
   };
 
-  const executeReturn = async (details) => {
+  const executeReturn = async (details, trimmedReason) => {
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
       await api.post(`/sales/${selectedSale.id}/returns`, {
         details,
-        notes: reason,
+        notes: trimmedReason,
       });
       toast.success('Retur berhasil diproses!');
       setReturnItems({});
       setReason('');
 
-      const response = await api.get('/sales');
-      const updatedSales = response.data.data || response.data || [];
-      setSales(updatedSales);
-      const updatedSale = updatedSales.find((s) => s.id === selectedSale.id);
-      setSelectedSale(updatedSale || null);
+      await fetchSales(true, currentPage, itemsPerPage, debouncedSearch);
+      try {
+        const detailRes = await api.get(`/sales/${selectedSale.id}`);
+        setSelectedSale(detailRes.data?.data || detailRes.data || null);
+      } catch {
+        setSelectedSale(null);
+      }
     } catch (e) {
       toast.error(e.response?.data?.message || 'Gagal memproses retur.');
     } finally {
@@ -135,17 +197,26 @@ const SaleReturns = () => {
     }
   };
 
-  const filteredSales = sales.filter(
-    (sale) =>
-      String(sale.id).includes(searchQuery) ||
-      ('trx-' + sale.id).includes(searchQuery.toLowerCase()) ||
-      String(sale.total_amount).includes(searchQuery)
-  );
+  const filteredSales = isServerPaginated
+    ? sales
+    : sales.filter((sale) => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return true;
+        return (
+          String(sale.id).includes(q) ||
+          ('trx-' + sale.id).includes(q) ||
+          ('#trx-' + sale.id).includes(q) ||
+          String(getSaleDisplayAmount(sale)).includes(q) ||
+          String(sale.total_amount ?? '').includes(q)
+        );
+      });
 
-  const paginatedSales = filteredSales.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
+  const paginatedSales = isServerPaginated
+    ? filteredSales
+    : filteredSales.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+
+  const totalItemsCount = isServerPaginated ? serverTotal : filteredSales.length;
+  const selectedSalePaid = isSalePaid(selectedSale);
 
   return (
     <div
@@ -163,7 +234,7 @@ const SaleReturns = () => {
         description="Pilih transaksi dan proses pengembalian barang dengan mudah."
         badge={
           <StatusBadge variant="info" icon={Receipt}>
-            {sales.length} Transaksi
+            {totalItemsCount} Transaksi
           </StatusBadge>
         }
         actions={
@@ -223,6 +294,8 @@ const SaleReturns = () => {
                 ) : paginatedSales.length > 0 ? (
                   paginatedSales.map((sale) => {
                     const isSelected = selectedSale?.id === sale.id;
+                    const paid = isSalePaid(sale);
+                    const statusBadge = !paid ? getPaymentStatusBadge(sale.payment_status) : null;
                     return (
                       <tr
                         key={sale.id}
@@ -230,11 +303,17 @@ const SaleReturns = () => {
                         style={{
                           cursor: 'pointer',
                           backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
+                          opacity: paid ? 1 : 0.72,
                         }}
                       >
                         <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                             <span className="dt-code">#TRX-{sale.id}</span>
+                            {statusBadge && (
+                              <StatusBadge variant={statusBadge.variant} size="sm">
+                                {statusBadge.label}
+                              </StatusBadge>
+                            )}
                           </div>
                           <div
                             style={{
@@ -246,7 +325,11 @@ const SaleReturns = () => {
                               marginTop: '4px',
                             }}
                           >
-                            <CheckCircle2 size={12} style={{ color: 'var(--success)', flexShrink: 0 }} />
+                            {paid ? (
+                              <CheckCircle2 size={12} style={{ color: 'var(--success)', flexShrink: 0 }} />
+                            ) : (
+                              <AlertTriangle size={12} style={{ color: 'var(--warning)', flexShrink: 0 }} />
+                            )}
                             <span>
                               {new Date(sale.transaction_time || sale.created_at).toLocaleString('id-ID', {
                                 day: '2-digit',
@@ -259,7 +342,7 @@ const SaleReturns = () => {
                           </div>
                         </td>
                         <td className="dt-num" style={{ color: isSelected ? 'var(--accent)' : 'var(--text-main)' }}>
-                          Rp {Number(sale.total_amount).toLocaleString('id-ID')}
+                          Rp {getSaleDisplayAmount(sale).toLocaleString('id-ID')}
                         </td>
                       </tr>
                     );
@@ -282,10 +365,13 @@ const SaleReturns = () => {
 
           <Pagination
             currentPage={currentPage}
-            totalItems={filteredSales.length}
+            totalItems={totalItemsCount}
             itemsPerPage={itemsPerPage}
             onPageChange={setCurrentPage}
-            onItemsPerPageChange={setItemsPerPage}
+            onItemsPerPageChange={(limit) => {
+              setItemsPerPage(limit);
+              setCurrentPage(1);
+            }}
             label="transaksi"
             showItemsPerPage={false}
           />
@@ -301,6 +387,11 @@ const SaleReturns = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <h3 className="section-title">Detail Transaksi</h3>
                       <span className="dt-code">#TRX-{selectedSale.id}</span>
+                      {!selectedSalePaid && (
+                        <StatusBadge variant={getPaymentStatusBadge(selectedSale.payment_status).variant} size="sm">
+                          {getPaymentStatusBadge(selectedSale.payment_status).label}
+                        </StatusBadge>
+                      )}
                     </div>
                     <p style={{ margin: '2px 0 0 0', color: 'var(--text-muted)', fontSize: '12px' }}>
                       Tentukan kuantitas barang yang ingin dikembalikan.
@@ -308,11 +399,34 @@ const SaleReturns = () => {
                   </div>
                 </div>
                 <div className="dt-toolbar-right">
-                  <StatusBadge variant="success" icon={CheckCircle2}>
-                    Total: Rp {Number(selectedSale.total_amount).toLocaleString('id-ID')}
+                  <StatusBadge variant={selectedSalePaid ? 'success' : 'warning'} icon={selectedSalePaid ? CheckCircle2 : AlertTriangle}>
+                    Total: Rp {getSaleDisplayAmount(selectedSale).toLocaleString('id-ID')}
                   </StatusBadge>
                 </div>
               </div>
+
+              {!selectedSalePaid && (
+                <div
+                  style={{
+                    margin: '12px 16px 0 16px',
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    backgroundColor: 'var(--danger-bg)',
+                    border: '1px solid var(--danger-border)',
+                    color: 'var(--danger)',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                  }}
+                >
+                  <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+                  <span>
+                    Transaksi berstatus &quot;{getPaymentStatusBadge(selectedSale.payment_status).label}&quot; tidak dapat diretur. Hanya transaksi yang sudah lunas (paid) yang dapat diproses retur.
+                  </span>
+                </div>
+              )}
 
               <div className="dt-table-wrap">
                 <table className="dt-table">
@@ -380,7 +494,7 @@ const SaleReturns = () => {
                                   marginLeft: 'auto',
                                   display: 'block',
                                 }}
-                                disabled={isFullyReturned || isSubmitting}
+                                disabled={isFullyReturned || isSubmitting || !selectedSalePaid}
                                 placeholder="0"
                               />
                             </td>
@@ -418,6 +532,7 @@ const SaleReturns = () => {
                     className="premium-input"
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
+                    disabled={isSubmitting || !selectedSalePaid}
                     placeholder="Contoh: Barang cacat pabrik, salah varian, dsb..."
                     style={{ width: '100%', minHeight: '72px', resize: 'vertical' }}
                   />
@@ -426,9 +541,14 @@ const SaleReturns = () => {
                   <button
                     type="button"
                     onClick={submitReturn}
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || !selectedSalePaid}
                     className="btn-danger"
-                    style={{ width: '100%', minHeight: '42px' }}
+                    style={{
+                      width: '100%',
+                      minHeight: '42px',
+                      opacity: !selectedSalePaid ? 0.55 : undefined,
+                      cursor: !selectedSalePaid ? 'not-allowed' : undefined,
+                    }}
                   >
                     {isSubmitting ? (
                       <Loader2 size={16} className="animate-spin" />

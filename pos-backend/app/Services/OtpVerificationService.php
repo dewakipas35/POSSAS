@@ -10,12 +10,14 @@ use Illuminate\Support\Facades\Mail;
 
 class OtpVerificationService
 {
+    public const MAX_OTP_ATTEMPTS = 5;
+
     /**
-     * Generate 6 Digit Angka Acak
+     * Generate 6 Digit Angka Acak (cryptographically secure)
      */
     public function generateOtp(): string
     {
-        return (string) rand(100000, 999999);
+        return (string) random_int(100000, 999999);
     }
 
     /**
@@ -67,12 +69,13 @@ class OtpVerificationService
      */
     public function sendEmailOtp(string $email, string $otp, string $ownerName, string $storeName): bool
     {
+        $maskedEmail = $this->maskTarget($email, 'email');
         try {
             Mail::to($email)->send(new RegistrationOtpMail($otp, $ownerName, $storeName));
-            Log::info("Registration OTP Email dispatched to {$email} [OTP: {$otp}]");
+            Log::info("Registration OTP Email dispatched to {$maskedEmail}");
             return true;
         } catch (\Throwable $e) {
-            Log::error("Failed to send OTP Email to {$email}: " . $e->getMessage());
+            Log::error("Failed to send OTP Email to {$maskedEmail}: " . $e->getMessage());
             // Tetap return true di local agar flow registrasi tidak terhenti jika SMTP belum diset
             return app()->environment('local');
         }
@@ -84,14 +87,15 @@ class OtpVerificationService
     public function sendWhatsAppOtp(string $phone, string $otp, string $ownerName, string $storeName): bool
     {
         $formattedPhone = $this->formatPhoneNumber($phone);
+        $maskedPhone = $this->maskTarget($formattedPhone, 'whatsapp');
         $message = "Halo *{$ownerName}*,\n\nKode verifikasi OTP untuk menyelesaikan pendaftaran toko *{$storeName}* Anda adalah:\n\n*{$otp}*\n\n⏱️ Kode ini berlaku selama *15 menit*.\n🔒 Demi keamanan, jangan berikan kode ini kepada siapapun.";
 
-        Log::info("Registration OTP WhatsApp generated for {$formattedPhone} [OTP: {$otp}]");
+        Log::info("Registration OTP WhatsApp generated for {$maskedPhone}");
 
-        $gatewayUrl = env('WHATSAPP_GATEWAY_URL', 'https://api.fonnte.com/send');
-        $apiToken = env('WHATSAPP_API_TOKEN');
+        $gatewayUrl = (string) config('services.whatsapp.gateway_url', 'https://api.fonnte.com/send');
+        $apiToken = config('services.whatsapp.api_token');
 
-        // Jika API Token WhatsApp sudah dikonfigurasi di .env, kirim HTTP Request ke Gateway
+        // Jika API Token WhatsApp sudah dikonfigurasi, kirim HTTP Request ke Gateway
         if (!empty($apiToken)) {
             try {
                 $response = Http::withHeaders([
@@ -101,19 +105,32 @@ class OtpVerificationService
                     'message' => $message,
                 ]);
 
-                if ($response->successful()) {
-                    Log::info("WhatsApp OTP sent successfully via Gateway to {$formattedPhone}");
-                    return true;
-                } else {
-                    Log::warning("WhatsApp Gateway returned non-success for {$formattedPhone}: " . $response->body());
+                if (!$response->successful()) {
+                    Log::warning("WhatsApp Gateway returned non-success ({$response->status()}) for {$maskedPhone}");
+                    return false;
                 }
+
+                $body = $response->json();
+                if (is_array($body) && array_key_exists('status', $body) && $body['status'] === false) {
+                    Log::warning("WhatsApp Gateway rejected OTP for {$maskedPhone}: " . ($body['reason'] ?? 'unknown error'));
+                    return false;
+                }
+
+                Log::info("WhatsApp OTP sent successfully via Gateway to {$maskedPhone}");
+                return true;
             } catch (\Throwable $e) {
-                Log::error("Failed to connect to WhatsApp Gateway: " . $e->getMessage());
+                Log::error("Failed to connect to WhatsApp Gateway for {$maskedPhone}: " . $e->getMessage());
+                return false;
             }
         }
 
-        // Di mode lokal atau jika token belum diisi, kita anggap sukses dan catat di log
-        return true;
+        // Di mode lokal/testing jika token belum diisi, anggap sukses agar pengembangan tidak terhambat
+        if (app()->environment(['local', 'testing'])) {
+            return true;
+        }
+
+        Log::warning("WhatsApp API token is not configured; cannot send OTP to {$maskedPhone}");
+        return false;
     }
 
     /**
@@ -125,6 +142,7 @@ class OtpVerificationService
         Cache::put("reg_otp_{$regKey}", $otp, 900);
         Cache::put("reg_method_{$regKey}", $method, 900);
         Cache::put("reg_cooldown_{$regKey}", true, 60); // Cooldown kirim ulang 60 detik
+        Cache::forget("reg_otp_attempts_{$regKey}");
     }
 
     /**
@@ -136,10 +154,26 @@ class OtpVerificationService
     }
 
     /**
+     * Cek apakah percobaan OTP untuk registration key ini sudah mencapai batas maksimum
+     */
+    public function hasExceededOtpAttempts(string $regKey): bool
+    {
+        return (int) Cache::get("reg_otp_attempts_{$regKey}", 0) >= self::MAX_OTP_ATTEMPTS;
+    }
+
+    /**
      * Verifikasi kode OTP dan kembalikan data registrasi
      */
     public function verifyRegistrationOtp(string $regKey, string $otp): ?array
     {
+        $attemptsKey = "reg_otp_attempts_{$regKey}";
+        $attempts = (int) Cache::get($attemptsKey, 0);
+
+        if ($attempts >= self::MAX_OTP_ATTEMPTS) {
+            Cache::forget("reg_otp_{$regKey}");
+            return null;
+        }
+
         $cachedOtp = Cache::get("reg_otp_{$regKey}");
         $pendingData = Cache::get("reg_pending_{$regKey}");
 
@@ -147,7 +181,12 @@ class OtpVerificationService
             return null;
         }
 
-        if (trim($cachedOtp) !== trim($otp)) {
+        if (!hash_equals(trim((string) $cachedOtp), trim($otp))) {
+            $attempts++;
+            Cache::put($attemptsKey, $attempts, 900);
+            if ($attempts >= self::MAX_OTP_ATTEMPTS) {
+                Cache::forget("reg_otp_{$regKey}");
+            }
             return null;
         }
 
@@ -163,5 +202,6 @@ class OtpVerificationService
         Cache::forget("reg_otp_{$regKey}");
         Cache::forget("reg_method_{$regKey}");
         Cache::forget("reg_cooldown_{$regKey}");
+        Cache::forget("reg_otp_attempts_{$regKey}");
     }
 }

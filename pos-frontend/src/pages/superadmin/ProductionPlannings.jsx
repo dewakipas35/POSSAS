@@ -11,6 +11,7 @@ import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
 import ConfirmModal from '../../components/ConfirmModal';
+import { formatLocalDate } from '../../utils/date';
 
 const ProductionPlannings = () => {
     const [productions, setProductions] = useState([]);
@@ -151,7 +152,16 @@ const ProductionPlannings = () => {
     };
 
     const handleMaterialChange = (index, field, value) => {
-        const updated = [...selectedMaterials];
+        if (field === 'material_id' && value !== '' && value !== null && value !== undefined) {
+            const isDuplicate = selectedMaterials.some(
+                (m, idx) => idx !== index && String(m.material_id) === String(value)
+            );
+            if (isDuplicate) {
+                toast.error('Bahan baku ini sudah dipilih di baris lain! Ubah jumlah pada baris tersebut.');
+                return;
+            }
+        }
+        const updated = selectedMaterials.map((item) => ({ ...item }));
         updated[index][field] = value;
         setSelectedMaterials(updated);
     };
@@ -193,19 +203,39 @@ const ProductionPlannings = () => {
         
         if (isSubmitting) return;
 
-        if (!productId || !quantityTarget || selectedMaterials.length === 0) {
-            toast.error('Harap isi semua kolom dan tambahkan minimal satu bahan baku');
+        if (!productId || selectedMaterials.length === 0) {
+            toast.error('Harap pilih produk target dan tambahkan minimal satu bahan baku');
             return;
         }
 
-        // Validate material stock
-        for (const m of selectedMaterials) {
-            if (!m.material_id || !m.quantity_used) {
-                toast.error('Harap lengkapi semua bahan baku dan jumlahnya');
+        const targetQtyNum = Number(quantityTarget);
+        if (quantityTarget === '' || !Number.isFinite(targetQtyNum) || !Number.isInteger(targetQtyNum) || targetQtyNum < 1) {
+            toast.error('Jumlah target produksi harus berupa bilangan bulat minimal 1');
+            return;
+        }
+
+        // Validate material rows: no duplicates, quantity_used > 0, and sufficient stock
+        const seenMaterialIds = new Set();
+        for (let i = 0; i < selectedMaterials.length; i++) {
+            const m = selectedMaterials[i];
+            if (!m.material_id) {
+                toast.error(`Baris bahan ke-${i + 1}: Harap pilih bahan baku`);
+                return;
+            }
+            const matKey = String(m.material_id);
+            if (seenMaterialIds.has(matKey)) {
+                toast.error(`Baris bahan ke-${i + 1}: Bahan baku duplikat tidak diperbolehkan`);
+                return;
+            }
+            seenMaterialIds.add(matKey);
+
+            const qtyUsed = Number(m.quantity_used);
+            if (m.quantity_used === '' || !Number.isFinite(qtyUsed) || qtyUsed <= 0) {
+                toast.error(`Baris bahan ke-${i + 1}: Jumlah bahan baku harus lebih dari 0`);
                 return;
             }
             const mat = materials.find(x => x.id == m.material_id);
-            if (mat && Number(m.quantity_used) > Number(mat.stock)) {
+            if (mat && qtyUsed > Number(mat.stock)) {
                 toast.error(`Jumlah bahan ${mat.name} melebihi stok tersedia (${Number(mat.stock).toLocaleString('id-ID')} ${mat.unit || ''})`);
                 return;
             }
@@ -266,13 +296,13 @@ const ProductionPlannings = () => {
         if (!matchesSearch) return false;
 
         if (startDate && endDate) {
-            const prodDate = prod.created_at ? prod.created_at.split('T')[0] : '';
+            const prodDate = prod.created_at ? formatLocalDate(prod.created_at) : '';
             if (prodDate < startDate || prodDate > endDate) return false;
         } else if (startDate) {
-            const prodDate = prod.created_at ? prod.created_at.split('T')[0] : '';
+            const prodDate = prod.created_at ? formatLocalDate(prod.created_at) : '';
             if (prodDate < startDate) return false;
         } else if (endDate) {
-            const prodDate = prod.created_at ? prod.created_at.split('T')[0] : '';
+            const prodDate = prod.created_at ? formatLocalDate(prod.created_at) : '';
             if (prodDate > endDate) return false;
         }
         return true;
@@ -354,14 +384,9 @@ const ProductionPlannings = () => {
                                 <div style={{ position: 'relative', display: 'flex' }}>
                                     <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                                     <DatePicker
-                                        selected={startDate ? new Date(startDate) : null}
+                                        selected={startDate ? new Date(`${startDate}T00:00:00`) : null}
                                         onChange={(date) => {
-                                            if (date) {
-                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                setStartDate(localDate);
-                                            } else {
-                                                setStartDate('');
-                                            }
+                                            setStartDate(date ? formatLocalDate(date) : '');
                                             setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -380,14 +405,9 @@ const ProductionPlannings = () => {
                                 <div style={{ position: 'relative', display: 'flex' }}>
                                     <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                                     <DatePicker
-                                        selected={endDate ? new Date(endDate) : null}
+                                        selected={endDate ? new Date(`${endDate}T00:00:00`) : null}
                                         onChange={(date) => {
-                                            if (date) {
-                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                setEndDate(localDate);
-                                            } else {
-                                                setEndDate('');
-                                            }
+                                            setEndDate(date ? formatLocalDate(date) : '');
                                             setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -572,6 +592,7 @@ const ProductionPlannings = () => {
                                             onChange={(e) => setQuantityTarget(e.target.value)}
                                             required
                                             min="1"
+                                            step="1"
                                             placeholder="Contoh: 100"
                                             style={{ width: '100%', height: '42px' }}
                                         />

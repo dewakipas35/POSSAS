@@ -13,7 +13,7 @@ class StoreUserRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return Auth::user()->hasAnyRole(['Superadmin', 'Developer']);
+        return Auth::user()?->hasAnyRole(['Superadmin', 'Developer']) ?? false;
     }
 
     public function rules(): array
@@ -31,18 +31,34 @@ class StoreUserRequest extends FormRequest
                 ),
             ],
             'email' => ['nullable', 'string', 'email', 'max:255', Rule::unique('users', 'email')],
-            'phone' => 'nullable|string|max:25',
-            'password' => 'required|string|min:4',
-            'roles' => 'required|array',
+            'phone' => ['nullable', 'string', 'max:25', Rule::unique('users', 'phone')],
+            'password' => 'required|string|min:6',
+            'roles' => 'required|array|min:1',
             'roles.*' => [
                 'string',
                 'exists:roles,name',
                 function ($attribute, $value, $fail) {
-                    if (strtolower($value) === 'developer' && !Auth::user()->hasRole('Developer')) {
+                    if (strtolower($value) === 'developer' && !Auth::user()?->hasRole('Developer')) {
                         $fail('Hanya Platform Developer yang dapat menetapkan role Developer.');
                     }
                 },
             ],
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $username = trim((string) ($this->input('username') ?? ''));
+            $email = trim((string) ($this->input('email') ?? ''));
+            $phone = trim((string) ($this->input('phone') ?? ''));
+
+            if ($username === '' && $email === '' && $phone === '') {
+                $validator->errors()->add(
+                    'username',
+                    'Minimal satu identitas login (username, email, atau nomor HP) wajib diisi.'
+                );
+            }
+        });
     }
 }

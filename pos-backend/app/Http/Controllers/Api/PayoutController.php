@@ -118,15 +118,23 @@ class PayoutController extends Controller
 
         $storeCustomNet = (float) floor(max(0, $storeCustomSalesGross - $storeCustomReturns - $alreadyCustomPayout));
 
-        // Total yang sudah ditarik atau sedang diproses dari Platform Developer
+        // Total yang sudah ditarik atau sedang diproses dari Platform Developer (kecualikan Pencairan Mandiri)
         $pendingPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
             ->whereIn('status', ['pending', 'processing'])
+            ->where(function ($q) {
+                $q->whereNull('reference_note')
+                  ->orWhere('reference_note', 'NOT LIKE', '%Pencairan Mandiri%');
+            })
             ->sum('amount');
 
         $completedPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
             ->where('status', 'completed')
+            ->where(function ($q) {
+                $q->whereNull('reference_note')
+                  ->orWhere('reference_note', 'NOT LIKE', '%Pencairan Mandiri%');
+            })
             ->sum('amount');
 
         // Saldo yang bisa diklaim payout ke Developer MURNI dari Platform Developer saja!
@@ -211,6 +219,12 @@ class PayoutController extends Controller
 
         $requestedAmount = (float) $validated['amount'];
 
+        if ($requestedAmount <= $payoutAdminFee) {
+            return response()->json([
+                'message' => 'Nominal penarikan harus lebih besar dari biaya admin penarikan (Rp ' . number_format($payoutAdminFee, 0, ',', '.') . ').'
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         return DB::transaction(function () use ($store, $user, $requestedAmount, $platformFeePercent, $mdrFeePercent, $payoutAdminFee) {
             // Kunci baris store agar 2 request penarikan paralel tidak dapat double-withdraw
             $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
@@ -248,6 +262,10 @@ class PayoutController extends Controller
             $allocatedPayout = (float) PayoutRequest::withoutGlobalScopes()
                 ->where('store_id', $lockedStore->id)
                 ->whereIn('status', ['pending', 'processing', 'completed'])
+                ->where(function ($q) {
+                    $q->whereNull('reference_note')
+                      ->orWhere('reference_note', 'NOT LIKE', '%Pencairan Mandiri%');
+                })
                 ->sum('amount');
 
             $availableBalance = (float) floor(max(0, $platformNetEarned - $allocatedPayout));
@@ -442,7 +460,7 @@ class PayoutController extends Controller
         $expenseAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5102')->first();
 
         if (!$digitalAccount) {
-            return;
+            throw new \RuntimeException("Akun Saldo Digital / Bank (1102) tidak ditemukan untuk toko #{$storeId}.");
         }
 
         $grossAmount = (float) $payout->amount;
@@ -452,26 +470,46 @@ class PayoutController extends Controller
         // Hitung sisa Laba Ditahan toko saat ini secara Net
         $retainedEarnings = 0;
         if ($retainedEarningsAccount) {
-            $netRevenue = JournalEntry::where('store_id', $storeId)
-                ->whereHas('account', fn($q) => $q->where('type', 'Pendapatan'))
+            $netRevenue = JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->whereHas('account', fn($q) => $q->withoutGlobalScopes()->where('type', 'Pendapatan'))
                 ->selectRaw('COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0) as net')
                 ->value('net') ?? 0;
-            $netExpense = JournalEntry::where('store_id', $storeId)
-                ->whereHas('account', fn($q) => $q->where('type', 'Biaya'))
+            $netExpense = JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->whereHas('account', fn($q) => $q->withoutGlobalScopes()->where('type', 'Biaya'))
                 ->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as net')
                 ->value('net') ?? 0;
-            $priorAllocations = JournalEntry::where('store_id', $storeId)
+            $priorAllocations = JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $storeId)
                 ->where('account_id', $retainedEarningsAccount->id)
                 ->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as net')
                 ->value('net') ?? 0;
             $retainedEarnings = ($netRevenue - $netExpense) - $priorAllocations;
         }
 
-        $fromRetained = min(max(0, $retainedEarnings), $netAmount);
+        $fromRetained = $retainedEarningsAccount ? min(max(0, $retainedEarnings), $netAmount) : 0.0;
         $fromEquity = $netAmount - $fromRetained;
 
+        // Pastikan seluruh akun yang diperlukan tersedia agar jurnal selalu seimbang (Debit === Kredit)
+        if ($fromRetained > 0 && !$retainedEarningsAccount) {
+            throw new \RuntimeException("Akun Laba Ditahan (3102) tidak ditemukan untuk toko #{$storeId}.");
+        }
+        if ($fromEquity > 0 && !$equityAccount) {
+            throw new \RuntimeException("Akun Modal Pemilik (3101) tidak ditemukan untuk toko #{$storeId}.");
+        }
+        if ($feeAmount > 0 && !$expenseAccount) {
+            throw new \RuntimeException("Akun Biaya Operasional (5102) tidak ditemukan untuk toko #{$storeId}.");
+        }
+
+        $totalDebit = $fromRetained + $fromEquity + $feeAmount;
+        $totalCredit = $grossAmount;
+        if (abs($totalDebit - $totalCredit) > 0.01) {
+            throw new \RuntimeException("Jurnal pencairan dana tidak seimbang (Debit: {$totalDebit}, Kredit: {$totalCredit}).");
+        }
+
         // 1. Debit Laba Ditahan (3102) - Uang QRIS masuk langsung ke rekening pribadi Bos (Dividen/Laba Diambil)
-        if ($retainedEarningsAccount && $fromRetained > 0) {
+        if ($fromRetained > 0) {
             JournalEntry::create([
                 'store_id' => $storeId,
                 'account_id' => $retainedEarningsAccount->id,
@@ -485,7 +523,7 @@ class PayoutController extends Controller
         }
 
         // 2. Jika sisa Laba Ditahan tidak mencukupi, debit Modal Pokok Pemilik (3101 - Prive / Tarik Modal)
-        if ($equityAccount && $fromEquity > 0) {
+        if ($fromEquity > 0) {
             JournalEntry::create([
                 'store_id' => $storeId,
                 'account_id' => $equityAccount->id,
@@ -499,7 +537,7 @@ class PayoutController extends Controller
         }
 
         // 3. Debit Biaya Admin Penarikan (5102) jika ada fee transfer / admin
-        if ($expenseAccount && $feeAmount > 0) {
+        if ($feeAmount > 0) {
             JournalEntry::create([
                 'store_id' => $storeId,
                 'account_id' => $expenseAccount->id,

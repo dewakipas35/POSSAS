@@ -39,4 +39,30 @@ class UpdateAccountRequest extends FormRequest
             'account_number' => 'sometimes|nullable|string|max:50',
         ];
     }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            if ($validator->errors()->has('type')) {
+                return;
+            }
+
+            $routeAccount = $this->route('account');
+            if (!$routeAccount instanceof \App\Models\Account && $routeAccount !== null) {
+                $routeAccount = \App\Models\Account::find($routeAccount);
+            }
+
+            if (
+                $routeAccount instanceof \App\Models\Account
+                && $this->filled('type')
+                && $this->input('type') !== $routeAccount->type
+                && $routeAccount->journalEntries()->exists()
+            ) {
+                $validator->errors()->add(
+                    'type',
+                    'Tipe akun tidak dapat diubah karena akun ini sudah memiliki riwayat jurnal transaksi.'
+                );
+            }
+        });
+    }
 }

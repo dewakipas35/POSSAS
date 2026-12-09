@@ -141,8 +141,8 @@ class ProductController extends Controller
      */
     public function destroy(Product $product)
     {
-        if ($product->stock > 0) {
-            return response()->json(['message' => 'Tidak bisa menghapus produk yang masih memiliki stok.'], 422);
+        if ((float) $product->stock !== 0.0) {
+            return response()->json(['message' => 'Tidak bisa menghapus produk yang masih memiliki stok (stok harus 0).'], 422);
         }
 
         if ($product->saleDetails()->exists()) {
@@ -177,12 +177,14 @@ class ProductController extends Controller
 
         $updatedProduct = DB::transaction(function () use ($validatedData, $id, $request) {
             $product = Product::lockForUpdate()->findOrFail($id);
-            $previousStock = $product->stock;
-            $newStock = $validatedData['new_stock'];
+            $previousStock = (float) $product->stock;
+            $newStock = (float) $validatedData['new_stock'];
             $quantityChange = $newStock - $previousStock;
+            $storeId = $product->store_id;
 
             // 1. Buat catatan penyesuaian
             $adjustment = $product->stockAdjustments()->create([
+                'store_id' => $storeId,
                 'user_id' => $request->user()->id,
                 'previous_stock' => $previousStock,
                 'new_stock' => $newStock,
@@ -194,25 +196,33 @@ class ProductController extends Controller
             $product->save();
 
             // 3. Buat catatan di stock_movements jika ada perubahan
-            if ($quantityChange !== 0) {
+            if ((float) $quantityChange !== 0.0) {
                 $adjustment->stockMovements()->create([
+                    'store_id' => $storeId,
                     'stockable_id' => $product->id,
                     'stockable_type' => Product::class,
                     'movement_type' => $quantityChange > 0 ? 'IN' : 'OUT',
                     'quantity' => abs($quantityChange), // Kuantitas selalu positif
+                    'notes' => $validatedData['notes'] ?? null,
                 ]);
             }
 
             // 4. Catat Jurnal Akuntansi (Sama seperti Material)
-            $storeId = $product->store_id;
-            $stockAccount = \App\Models\Account::where('code', '1103')->where('store_id', $storeId)->first() ?? \App\Models\Account::where('code', '1103')->firstOrFail();
+            $stockAccount = \App\Models\Account::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('code', '1103')
+                ->first() ?? \App\Models\Account::where('code', '1103')->firstOrFail();
 
             if ($quantityChange < 0) {
                 // Rugi/hilang
                 $lossAmount = abs($quantityChange) * $product->cost;
-                $expenseAccount = \App\Models\Account::where('code', '5102')->where('store_id', $storeId)->first() ?? \App\Models\Account::where('code', '5102')->firstOrFail();
+                $expenseAccount = \App\Models\Account::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('code', '5102')
+                    ->first() ?? \App\Models\Account::where('code', '5102')->firstOrFail();
 
                 \App\Models\JournalEntry::create([
+                    'store_id' => $storeId,
                     'account_id' => $expenseAccount->id,
                     'date' => now(),
                     'debit' => $lossAmount,
@@ -223,6 +233,7 @@ class ProductController extends Controller
                 ]);
 
                 \App\Models\JournalEntry::create([
+                    'store_id' => $storeId,
                     'account_id' => $stockAccount->id,
                     'date' => now(),
                     'debit' => 0,
@@ -234,9 +245,13 @@ class ProductController extends Controller
             } else if ($quantityChange > 0) {
                 // Laba/ditemukan
                 $gainAmount = $quantityChange * $product->cost;
-                $incomeAccount = \App\Models\Account::where('code', '4102')->where('store_id', $storeId)->first() ?? \App\Models\Account::where('code', '4102')->firstOrFail();
+                $incomeAccount = \App\Models\Account::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('code', '4102')
+                    ->first() ?? \App\Models\Account::where('code', '4102')->firstOrFail();
 
                 \App\Models\JournalEntry::create([
+                    'store_id' => $storeId,
                     'account_id' => $stockAccount->id,
                     'date' => now(),
                     'debit' => $gainAmount,
@@ -247,6 +262,7 @@ class ProductController extends Controller
                 ]);
 
                 \App\Models\JournalEntry::create([
+                    'store_id' => $storeId,
                     'account_id' => $incomeAccount->id,
                     'date' => now(),
                     'debit' => 0,

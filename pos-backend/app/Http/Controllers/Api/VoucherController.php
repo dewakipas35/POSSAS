@@ -143,7 +143,9 @@ class VoucherController extends Controller
             return response()->json(['message' => 'Voucher sudah kedaluwarsa.'], 422);
         }
         if ($voucher->max_uses !== null) {
-            $usedCount = \App\Models\Sale::where('voucher_code', $code)->count();
+            $usedCount = \App\Models\Sale::where('voucher_code', $code)
+                ->whereNotIn('payment_status', ['expired', 'cancelled'])
+                ->count();
             if ($usedCount >= $voucher->max_uses) {
                 return response()->json(['message' => 'Voucher sudah mencapai batas maksimal penggunaan.'], 422);
             }

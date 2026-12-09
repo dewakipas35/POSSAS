@@ -35,21 +35,27 @@ class MidtransService
             }
         }
 
-        // Fallback ke master developer setting atau env jika toko tidak pasang API key mandiri
-        $serverKeySetting = Setting::withoutGlobalScopes()->where(function($q) {
-            $q->whereNull('store_id')->orWhere('store_id', 1);
-        })->where('key', 'midtrans_server_key')->first();
-        $clientKeySetting = Setting::withoutGlobalScopes()->where(function($q) {
-            $q->whereNull('store_id')->orWhere('store_id', 1);
-        })->where('key', 'midtrans_client_key')->first();
-        $isProdSetting = Setting::withoutGlobalScopes()->where(function($q) {
-            $q->whereNull('store_id')->orWhere('store_id', 1);
-        })->where('key', 'midtrans_is_production')->first();
+        // Fallback ke master developer setting global (store_id IS NULL) atau config('midtrans.*')
+        // JANGAN pernah mengambil credential milik store lain (misalnya store_id = 1).
+        $serverKeySetting = Setting::withoutGlobalScopes()
+            ->whereNull('store_id')
+            ->where('key', 'midtrans_server_key')
+            ->first();
+        $clientKeySetting = Setting::withoutGlobalScopes()
+            ->whereNull('store_id')
+            ->where('key', 'midtrans_client_key')
+            ->first();
+        $isProdSetting = Setting::withoutGlobalScopes()
+            ->whereNull('store_id')
+            ->where('key', 'midtrans_is_production')
+            ->first();
 
         $this->isCustomStore = false;
-        $this->serverKey = $serverKeySetting?->value ?: env('MIDTRANS_SERVER_KEY', '');
-        $this->clientKey = $clientKeySetting?->value ?: env('MIDTRANS_CLIENT_KEY', '');
-        $this->isProduction = filter_var($isProdSetting?->value ?: env('MIDTRANS_IS_PRODUCTION', false), FILTER_VALIDATE_BOOLEAN);
+        $this->serverKey = $serverKeySetting?->value ?: (string) config('midtrans.server_key', '');
+        $this->clientKey = $clientKeySetting?->value ?: (string) config('midtrans.client_key', '');
+        $this->isProduction = ($isProdSetting !== null && $isProdSetting->value !== '')
+            ? filter_var($isProdSetting->value, FILTER_VALIDATE_BOOLEAN)
+            : (bool) config('midtrans.is_production', false);
 
         return $this;
     }
@@ -205,6 +211,16 @@ class MidtransService
      */
     public function verifySignature(string $orderId, string $statusCode, string $grossAmount, string $signatureKey): bool
     {
+        if (
+            empty($this->serverKey) ||
+            $orderId === '' ||
+            $statusCode === '' ||
+            $grossAmount === '' ||
+            $signatureKey === ''
+        ) {
+            return false;
+        }
+
         $expected = hash('sha512', $orderId . $statusCode . $grossAmount . $this->serverKey);
         return hash_equals($expected, $signatureKey);
     }

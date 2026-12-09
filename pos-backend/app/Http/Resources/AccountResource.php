@@ -14,6 +14,7 @@ class AccountResource extends JsonResource
             'name' => $this->name,
             'code' => $this->code,
             'type' => $this->type,
+            'account_number' => $this->account_number,
             'balance' => $this->calculated_balance ?? $this->balance,
             'is_system' => (bool) $this->is_system,
         ];

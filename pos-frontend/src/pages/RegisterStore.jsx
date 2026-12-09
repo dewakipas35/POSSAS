@@ -62,8 +62,9 @@ const RegisterStore = () => {
     e.preventDefault();
     if (!formData.store_name.trim()) return toast.error('Nama toko wajib diisi');
     if (!formData.owner_name.trim()) return toast.error('Nama pemilik wajib diisi');
-    if (!formData.phone.trim() || formData.phone.length < 9) {
-      return toast.error('Nomor HP / WhatsApp wajib diisi (minimal 9 digit)');
+    const normalizedPhone = formData.phone.trim().replace(/^\+/, '');
+    if (!normalizedPhone || !/^\d{10,15}$/.test(normalizedPhone)) {
+      return toast.error('Nomor HP / WhatsApp harus berupa angka 10–15 digit (boleh diawali +)');
     }
     if (!formData.email.trim() || !formData.email.includes('@')) {
       return toast.error('Email login tidak valid');

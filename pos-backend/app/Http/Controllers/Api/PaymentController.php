@@ -61,8 +61,8 @@ class PaymentController extends Controller
                 ]);
             }
 
-            // 1. Ambil akun yang relevan
-            $cashAccount = Account::findOrFail($validated['account_id']);
+            // 1. Ambil dan kunci akun kas/bank di dalam transaksi untuk mencegah race condition saldo
+            $cashAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
             
             if ($cashAccount->code === '1103' || !in_array(strtolower($cashAccount->type), ['aset', 'asset'])) {
                 abort(422, "Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan nilai barang gudang).");

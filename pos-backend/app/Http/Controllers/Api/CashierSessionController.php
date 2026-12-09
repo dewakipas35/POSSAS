@@ -50,13 +50,14 @@ class CashierSessionController extends Controller
             ]);
         }
 
-        $sessions = $query->paginate($request->input('per_page', 15));
+        $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
+        $sessions = $query->paginate($perPage);
 
         $collection = $sessions->getCollection();
         $sessionIds = $collection->pluck('id')->all();
         $userIds = $collection->pluck('user_id')->unique()->values()->all();
 
-        // Batch-load sales (hanya paid/completed), expenses (Kas 1101), dan sale returns untuk seluruh sesi halaman ini
+        // Batch-load sales (hanya paid/completed), expenses (Kas 1101), dan sale returns tunai untuk seluruh sesi halaman ini
         $salesBySession = empty($sessionIds)
             ? collect()
             : Sale::whereIn('cashier_session_id', $sessionIds)
@@ -78,6 +79,7 @@ class CashierSessionController extends Controller
             ? collect()
             : SaleReturn::whereIn('user_id', $userIds)
                 ->where('created_at', '>=', $minOpenedAt)
+                ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
                 ->get(['id', 'user_id', 'total_refund_amount', 'created_at'])
                 ->groupBy('user_id');
 
@@ -214,7 +216,7 @@ class CashierSessionController extends Controller
             $q->where('code', '1101');
         })->sum('amount');
         
-        // Fix: Kurangi uang laci jika kasir memberikan Refund/Retur tunai ke pelanggan selama sesi ini
+        // Fix: Kurangi uang laci HANYA jika kasir memberikan Refund/Retur dari penjualan tunai selama sesi ini
         $totalReturns = \App\Models\SaleReturn::where('user_id', $session->user_id)
             ->where('created_at', '>=', $session->opened_at)
             ->where(function($query) use ($session) {
@@ -222,6 +224,7 @@ class CashierSessionController extends Controller
                     $query->where('created_at', '<=', $session->closed_at);
                 }
             })
+            ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
             ->sum('total_refund_amount');
         
         $expectedCash = $session->opening_balance + $totalCashSales - $totalExpenses - $totalReturns;
@@ -274,45 +277,54 @@ class CashierSessionController extends Controller
             return response()->json(['message' => 'Tidak ada sesi aktif yang ditemukan.'], 404);
         }
 
-        // Hitung total dengan pemisahan cash dan non-cash
-        $sales = $session->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
-        $totalSales = $sales->sum('final_amount');
-        
-        $totalCashSales = $sales->filter(function($sale) {
-            $type = $sale->paymentMethod->type ?? '';
-            $name = strtolower($sale->paymentMethod->name ?? '');
-            return $type === 'cash' || str_contains($name, 'cash') || str_contains($name, 'tunai');
-        })->sum('final_amount');
-        
-        // Hanya kurangi dengan pengeluaran yang menggunakan Uang Kas (1101)
-        $totalExpenses = $session->expenses()->whereHas('account', function($q) {
-            $q->where('code', '1101');
-        })->sum('amount');
-        
-        // Kurangi dengan total retur yang menggunakan kas
-        $totalReturns = \App\Models\SaleReturn::where('user_id', $session->user_id)
-            ->where('created_at', '>=', $session->opened_at)
-            ->where(function($query) use ($session) {
-                if ($session->closed_at) {
-                    $query->where('created_at', '<=', $session->closed_at);
-                }
-            })
-            ->sum('total_refund_amount');
+        $closingBalance = (float) $request->validated('closing_balance');
 
-        $expectedCash = $session->opening_balance + $totalCashSales - $totalExpenses - $totalReturns;
+        $result = \Illuminate\Support\Facades\DB::transaction(function () use ($session, $closingBalance) {
+            // Kunci baris sesi dan verifikasi ulang status open untuk mencegah double-click / jurnal selisih ganda
+            $lockedSession = CashierSession::lockForUpdate()->find($session->id);
 
-        $difference = $request->validated('closing_balance') - $expectedCash;
+            if (!$lockedSession || $lockedSession->status !== 'open') {
+                return ['already_closed' => true];
+            }
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($session, $request, $expectedCash, $difference) {
+            // Hitung total dengan pemisahan cash dan non-cash
+            $sales = $lockedSession->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
+            $totalSales = (float) $sales->sum('final_amount');
+
+            $totalCashSales = (float) $sales->filter(function ($sale) {
+                $type = $sale->paymentMethod->type ?? '';
+                $name = strtolower($sale->paymentMethod->name ?? '');
+                return $type === 'cash' || str_contains($name, 'cash') || str_contains($name, 'tunai');
+            })->sum('final_amount');
+
+            // Hanya kurangi dengan pengeluaran yang menggunakan Uang Kas (1101)
+            $totalExpenses = (float) $lockedSession->expenses()->whereHas('account', function ($q) {
+                $q->where('code', '1101');
+            })->sum('amount');
+
+            // Hanya kurangi dengan total retur dari transaksi tunai (cash)
+            $totalReturns = (float) \App\Models\SaleReturn::where('user_id', $lockedSession->user_id)
+                ->where('created_at', '>=', $lockedSession->opened_at)
+                ->where(function ($query) use ($lockedSession) {
+                    if ($lockedSession->closed_at) {
+                        $query->where('created_at', '<=', $lockedSession->closed_at);
+                    }
+                })
+                ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
+                ->sum('total_refund_amount');
+
+            $expectedCash = (float) ($lockedSession->opening_balance + $totalCashSales - $totalExpenses - $totalReturns);
+            $difference = $closingBalance - $expectedCash;
+
             // Update sesi
-            $session->update([
-                'closing_balance' => $request->validated('closing_balance'),
+            $lockedSession->update([
+                'closing_balance' => $closingBalance,
                 'closed_at' => now(),
                 'status' => 'closed',
             ]);
 
             if ($difference != 0) {
-                $storeId = $session->store_id;
+                $storeId = $lockedSession->store_id;
                 $cashAccount = \App\Models\Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1101')->firstOrFail();
                 if ($difference < 0) {
                     $expenseAccount = \App\Models\Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5102')->firstOrFail();
@@ -323,8 +335,8 @@ class CashierSessionController extends Controller
                         'date' => now(),
                         'debit' => $amount,
                         'credit' => 0,
-                        'description' => "Selisih Kurang Kasir Sesi #{$session->id}",
-                        'journalable_id' => $session->id,
+                        'description' => "Selisih Kurang Kasir Sesi #{$lockedSession->id}",
+                        'journalable_id' => $lockedSession->id,
                         'journalable_type' => \App\Models\CashierSession::class,
                     ]);
                     \App\Models\JournalEntry::create([
@@ -333,8 +345,8 @@ class CashierSessionController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $amount,
-                        'description' => "Selisih Kurang Kasir Sesi #{$session->id}",
-                        'journalable_id' => $session->id,
+                        'description' => "Selisih Kurang Kasir Sesi #{$lockedSession->id}",
+                        'journalable_id' => $lockedSession->id,
                         'journalable_type' => \App\Models\CashierSession::class,
                     ]);
                 } else {
@@ -346,8 +358,8 @@ class CashierSessionController extends Controller
                         'date' => now(),
                         'debit' => $amount,
                         'credit' => 0,
-                        'description' => "Selisih Lebih Kasir Sesi #{$session->id}",
-                        'journalable_id' => $session->id,
+                        'description' => "Selisih Lebih Kasir Sesi #{$lockedSession->id}",
+                        'journalable_id' => $lockedSession->id,
                         'journalable_type' => \App\Models\CashierSession::class,
                     ]);
                     \App\Models\JournalEntry::create([
@@ -356,37 +368,60 @@ class CashierSessionController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $amount,
-                        'description' => "Selisih Lebih Kasir Sesi #{$session->id}",
-                        'journalable_id' => $session->id,
+                        'description' => "Selisih Lebih Kasir Sesi #{$lockedSession->id}",
+                        'journalable_id' => $lockedSession->id,
                         'journalable_type' => \App\Models\CashierSession::class,
                     ]);
                 }
             }
+
+            return [
+                'already_closed' => false,
+                'session' => $lockedSession->fresh(),
+                'total_sales' => $totalSales,
+                'total_cash_sales' => $totalCashSales,
+                'total_expenses' => $totalExpenses,
+                'total_returns' => $totalReturns,
+                'expected_cash' => $expectedCash,
+                'difference' => $difference,
+            ];
         });
 
+        if (!empty($result['already_closed'])) {
+            return response()->json(['message' => 'Sesi kasir ini sudah ditutup sebelumnya.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $closedSession = $result['session'];
+        $totalSales = $result['total_sales'];
+        $totalCashSales = $result['total_cash_sales'];
+        $totalExpenses = $result['total_expenses'];
+        $totalReturns = $result['total_returns'];
+        $expectedCash = $result['expected_cash'];
+        $difference = $result['difference'];
+
         $sessionEvents = [
-            [StoreBroadcaster::EVENT_SESSION_UPDATED, 'cashier_sessions', 'closed', $session->id],
+            [StoreBroadcaster::EVENT_SESSION_UPDATED, 'cashier_sessions', 'closed', $closedSession->id],
         ];
         if ($difference != 0) {
-            $sessionEvents[] = [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'cashier_sessions', 'closed', $session->id];
+            $sessionEvents[] = [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'cashier_sessions', 'closed', $closedSession->id];
         }
-        StoreBroadcaster::dispatchMany($session->store_id, $sessionEvents);
+        StoreBroadcaster::dispatchMany($closedSession->store_id, $sessionEvents);
 
         // Kembalikan rekapitulasi
         return response()->json([
             'message' => 'Sesi berhasil ditutup.',
             'data' => [
-                'opening_balance' => (float) $session->opening_balance,
+                'opening_balance' => (float) $closedSession->opening_balance,
                 'total_sales' => (float) $totalSales,
                 'total_cash_sales' => (float) $totalCashSales,
                 'total_non_cash_sales' => (float) ($totalSales - $totalCashSales),
                 'total_expenses' => (float) $totalExpenses,
                 'total_returns' => (float) $totalReturns,
                 'expected_balance_in_cashier' => (float) $expectedCash,
-                'actual_balance_in_cashier' => (float) $session->closing_balance,
-                'difference' => (float) $session->closing_balance - $expectedCash,
-                'opened_at' => $session->opened_at->toDateTimeString(),
-                'closed_at' => $session->closed_at->toDateTimeString(),
+                'actual_balance_in_cashier' => (float) $closedSession->closing_balance,
+                'difference' => (float) ($closedSession->closing_balance - $expectedCash),
+                'opened_at' => $closedSession->opened_at->toDateTimeString(),
+                'closed_at' => $closedSession->closed_at->toDateTimeString(),
             ]
         ]);
     }
