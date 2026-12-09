@@ -10,16 +10,19 @@ import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import Pagination from '../../../components/Pagination';
 import CustomSelect from '../../../components/CustomSelect';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
-import { formatLocalDate, getLocalToday } from '../../../utils/date';
+import { getLocalDateString, getLocalToday } from '../../../utils/date';
 
 const SalesHistory = () => {
   const [sales, setSales] = useState([]);
   const [loading, setLoading] = useState(true);
   const [itemsPerPage, setItemsPerPage] = useState(25);
-  const [filters, setFilters] = useState({
-    start_date: '',
-    end_date: '',
-    user_id: ''
+  const [filters, setFilters] = useState(() => {
+    const today = getLocalToday();
+    return {
+      start_date: today,
+      end_date: today,
+      user_id: ''
+    };
   });
   const [users, setUsers] = useState([]);
   const [pagination, setPagination] = useState({
@@ -28,8 +31,7 @@ const SalesHistory = () => {
     total: 0
   });
 
-  const fetchUsers = async (silent = false) => {
-    if (!silent) setLoading(true);
+  const fetchUsers = async () => {
     try {
       const response = await api.get('/users');
       setUsers(response.data.data || response.data);
@@ -39,15 +41,21 @@ const SalesHistory = () => {
   };
 
   const fetchSales = async (page = 1, silent = false, perPage = itemsPerPage) => {
+    if (filters.start_date && filters.end_date && filters.start_date > filters.end_date) {
+      if (!silent) toast.error('Tanggal Mulai tidak boleh lebih maju daripada Tanggal Akhir');
+      return;
+    }
     if (!silent) setLoading(true);
     try {
-      const response = await api.get('/reports/sales', {
-        params: {
-          ...filters,
-          page,
-          per_page: perPage
-        }
-      });
+      const params = {
+        page,
+        per_page: perPage
+      };
+      if (filters.start_date) params.start_date = filters.start_date;
+      if (filters.end_date) params.end_date = filters.end_date;
+      if (filters.user_id) params.user_id = filters.user_id;
+
+      const response = await api.get('/reports/sales', { params });
       setSales(response.data.data);
       setPagination({
         current_page: response.data.current_page,
@@ -55,7 +63,7 @@ const SalesHistory = () => {
         total: response.data.total
       });
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Gagal mengambil laporan penjualan');
+      if (!silent) toast.error(error.response?.data?.message || 'Gagal mengambil laporan penjualan');
       console.error(error);
     } finally {
       if (!silent) setLoading(false);
@@ -67,22 +75,14 @@ const SalesHistory = () => {
 
   useEffect(() => {
     fetchUsers();
-    const today = getLocalToday();
-    setFilters(prev => ({
-      ...prev,
-      start_date: today,
-      end_date: today
-    }));
   }, []);
 
   useEffect(() => {
-    if (filters.start_date && filters.end_date) {
-      if (new Date(filters.start_date) <= new Date(filters.end_date)) {
-        fetchSales(1);
-      } else {
-        toast.error('Tanggal Mulai tidak boleh lebih maju daripada Tanggal Akhir');
-      }
+    if (filters.start_date && filters.end_date && filters.start_date > filters.end_date) {
+      toast.error('Tanggal Mulai tidak boleh lebih maju daripada Tanggal Akhir');
+      return;
     }
+    fetchSales(1);
   }, [filters]);
 
   const formatCurrency = (amount) => {
@@ -126,12 +126,12 @@ const SalesHistory = () => {
                 <DatePicker
                   selected={filters.start_date ? new Date(filters.start_date) : null}
                   onChange={(date) => {
-                    if (date) {
-                      setFilters({ ...filters, start_date: formatLocalDate(date) });
-                    }
+                    setFilters(prev => ({ ...prev, start_date: date ? getLocalDateString(date) : '' }));
                   }}
                   dateFormat="dd/MM/yyyy"
                   locale={id}
+                  isClearable
+                  placeholderText="Semua"
                   className="premium-input"
                   wrapperClassName="w-full"
                   popperPlacement="bottom-start"
@@ -148,12 +148,12 @@ const SalesHistory = () => {
                 <DatePicker
                   selected={filters.end_date ? new Date(filters.end_date) : null}
                   onChange={(date) => {
-                    if (date) {
-                      setFilters({ ...filters, end_date: formatLocalDate(date) });
-                    }
+                    setFilters(prev => ({ ...prev, end_date: date ? getLocalDateString(date) : '' }));
                   }}
                   dateFormat="dd/MM/yyyy"
                   locale={id}
+                  isClearable
+                  placeholderText="Semua"
                   className="premium-input"
                   wrapperClassName="w-full"
                   popperPlacement="bottom-start"
@@ -316,9 +316,11 @@ const SalesHistory = () => {
             currentPage={pagination.current_page}
             totalItems={pagination.total}
             itemsPerPage={itemsPerPage}
+            resetPageOnLimitChange={false}
             onPageChange={(page) => fetchSales(page)}
             onItemsPerPageChange={(limit) => {
               setItemsPerPage(limit);
+              setPagination(prev => ({ ...prev, current_page: 1 }));
               fetchSales(1, false, limit);
             }}
             label="transaksi"

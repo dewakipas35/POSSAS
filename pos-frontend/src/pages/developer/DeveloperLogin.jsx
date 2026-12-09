@@ -11,7 +11,7 @@ const DeveloperLogin = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [isForgotModalOpen, setIsForgotModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const { login } = useAuth();
+  const { login, logout } = useAuth();
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
@@ -37,10 +37,13 @@ const DeveloperLogin = () => {
       }
 
       const user = res.data?.user || res.user;
-      const roles = user?.roles || [];
-      const isDev = roles.includes('Developer') || user?.role === 'Developer';
+      const roles = Array.isArray(user?.roles) ? user.roles : [];
+      const isDev =
+        user?.role === 'Developer' ||
+        roles.some((r) => (typeof r === 'string' ? r : r?.name) === 'Developer');
 
       if (!isDev) {
+        await logout();
         toast.error('Akses Ditolak: Akun Anda bukan Platform Developer.');
         navigate('/login');
         return;

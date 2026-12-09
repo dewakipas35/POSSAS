@@ -95,7 +95,7 @@ const Users = () => {
     }
 
     if (!formData.id && !formData.password) return toast.error('PIN / Password wajib diisi untuk pengguna baru!');
-    if (formData.password && formData.password.length < 4) return toast.error('PIN / Password minimal 4 karakter!');
+    if (formData.password && formData.password.length < 6) return toast.error('PIN / Password minimal 6 karakter!');
 
     if (isSubmitting) return;
 
@@ -512,8 +512,8 @@ const Users = () => {
                   onChange={e => setFormData({ ...formData, password: e.target.value })}
                   className="premium-input"
                   disabled={isSubmitting}
-                  placeholder={formData.id ? (formData.role === 'Kasir' ? 'Contoh: 123456 (Langsung ganti PIN kasir)' : 'Kosongkan jika tidak diubah') : 'Contoh: 123456 (Min. 4 angka/karakter)'}
-                  minLength={4}
+                  placeholder={formData.id ? (formData.role === 'Kasir' ? 'Contoh: 123456 (Langsung ganti PIN kasir)' : 'Kosongkan jika tidak diubah') : 'Contoh: 123456 (Min. 6 angka/karakter)'}
+                  minLength={6}
                 />
               </div>
 

@@ -48,16 +48,21 @@ const Categories = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.name) return toast.error('Nama kategori wajib diisi!');
+    const trimmedName = (formData.name || '').trim();
+    if (!trimmedName) return toast.error('Nama kategori wajib diisi!');
     if (isSubmitting) return;
 
     setIsSubmitting(true);
     try {
+      const payload = {
+        name: trimmedName,
+        description: (formData.description || '').trim()
+      };
       if (formData.id) {
-        await api.put(`/categories/${formData.id}`, { name: formData.name, description: formData.description });
+        await api.put(`/categories/${formData.id}`, payload);
         toast.success('Kategori berhasil diperbarui!');
       } else {
-        await api.post('/categories', { name: formData.name, description: formData.description });
+        await api.post('/categories', payload);
         toast.success('Kategori berhasil ditambahkan!');
       }
       handleCloseModal();
@@ -99,6 +104,14 @@ const Categories = () => {
   const filteredCategories = categories.filter(c => (c.name || '').toLowerCase().includes(search.toLowerCase()));
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+  const totalPages = Math.max(1, Math.ceil(filteredCategories.length / itemsPerPage));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const paginatedData = filteredCategories.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   return (

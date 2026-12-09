@@ -11,6 +11,7 @@ export const PaginationTop = ({
   itemsPerPageOptions = [10, 25, 50, 100],
   label = 'data',
   showItemsPerPage = true,
+  resetPageOnLimitChange = true,
   style = {},
 }) => {
   const startItem = totalItems === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
@@ -19,7 +20,7 @@ export const PaginationTop = ({
   const handlePerPageChange = (e) => {
     const newLimit = Number(e.target.value);
     if (onItemsPerPageChange) onItemsPerPageChange(newLimit);
-    if (onPageChange) onPageChange(1);
+    if (resetPageOnLimitChange && onPageChange) onPageChange(1);
   };
 
   return (
@@ -78,6 +79,7 @@ export const PaginationBottom = ({
   itemsPerPageOptions = [10, 25, 50],
   label = 'data',
   showItemsPerPage = true,
+  resetPageOnLimitChange = true,
   style = {},
 }) => {
   const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
@@ -90,7 +92,7 @@ export const PaginationBottom = ({
   const handlePerPageChange = (e) => {
     const newLimit = Number(e.target.value);
     if (onItemsPerPageChange) onItemsPerPageChange(newLimit);
-    if (onPageChange) onPageChange(1);
+    if (resetPageOnLimitChange && onPageChange) onPageChange(1);
   };
 
   const getPageNumbers = () => {

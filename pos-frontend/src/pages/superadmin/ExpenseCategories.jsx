@@ -121,19 +121,32 @@ const ExpenseCategories = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (isSubmitting) return;
+        const trimmedName = (formData.name || '').trim();
+        if (!trimmedName) {
+            return toast.error('Nama kategori wajib diisi!');
+        }
+        const trimmedColor = (formData.color || '').trim();
+        if (!/^#[0-9A-Fa-f]{6}$/.test(trimmedColor)) {
+            return toast.error('Format warna tidak valid. Gunakan kode hex 6 digit, misalnya #3b82f6');
+        }
         setIsSubmitting(true);
         try {
+            const payload = {
+                ...formData,
+                name: trimmedName,
+                color: trimmedColor
+            };
             if (formData.id) {
-                await api.put(`/expense-categories/${formData.id}`, formData);
+                await api.put(`/expense-categories/${formData.id}`, payload);
                 toast.success('Kategori berhasil diperbarui');
             } else {
-                await api.post('/expense-categories', formData);
+                await api.post('/expense-categories', payload);
                 toast.success('Kategori berhasil ditambahkan');
             }
             fetchCategories();
             handleCloseModal();
         } catch (error) {
-            toast.error(formData.id ? 'Gagal memperbarui kategori' : 'Gagal menambahkan kategori');
+            toast.error(error.response?.data?.message || (formData.id ? 'Gagal memperbarui kategori' : 'Gagal menambahkan kategori'));
             console.error('Submit error:', error);
         } finally {
             setIsSubmitting(false);
@@ -153,7 +166,7 @@ const ExpenseCategories = () => {
                             toast.success('Kategori berhasil dihapus');
                             fetchCategories();
                         } catch (error) {
-                            toast.error('Gagal menghapus kategori');
+                            toast.error(error.response?.data?.message || 'Gagal menghapus kategori');
                         }
                     }} style={{ background: 'var(--danger)', color: 'white', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', cursor: 'pointer', flex: 1, fontWeight: 'bold' }}>Ya, Hapus</button>
                 </div>
@@ -166,6 +179,14 @@ const ExpenseCategories = () => {
     );
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
+    const totalPages = Math.max(1, Math.ceil(filteredCategories.length / itemsPerPage));
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
+
     const paginatedData = filteredCategories.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
     const renderIcon = (iconName, color) => {

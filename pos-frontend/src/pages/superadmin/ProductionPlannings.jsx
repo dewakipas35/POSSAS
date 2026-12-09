@@ -40,6 +40,7 @@ const ProductionPlannings = () => {
     const [selectedMaterials, setSelectedMaterials] = useState([]);
 
     const fetchData = async (silent = false) => {
+        if (startDate && endDate && startDate > endDate) return;
         if (!silent) setLoading(true);
         try {
             const params = {};
@@ -64,6 +65,10 @@ const ProductionPlannings = () => {
     };
 
     useEffect(() => {
+        if (startDate && endDate && startDate > endDate) {
+            toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
+            return;
+        }
         fetchData();
     }, [startDate, endDate]);
 
@@ -289,28 +294,24 @@ const ProductionPlannings = () => {
     };
 
     const filteredProductions = productions.filter(prod => {
+        if (!searchQuery) return true;
         const q = searchQuery.toLowerCase();
-        const matchesSearch = (prod.product?.name || prod.target_product?.name || '')?.toLowerCase().includes(q) ||
+        return (prod.product?.name || prod.target_product?.name || '')?.toLowerCase().includes(q) ||
             String(prod.id).includes(q) ||
             prod.status?.toLowerCase().includes(q);
-        if (!matchesSearch) return false;
-
-        if (startDate && endDate) {
-            const prodDate = prod.created_at ? formatLocalDate(prod.created_at) : '';
-            if (prodDate < startDate || prodDate > endDate) return false;
-        } else if (startDate) {
-            const prodDate = prod.created_at ? formatLocalDate(prod.created_at) : '';
-            if (prodDate < startDate) return false;
-        } else if (endDate) {
-            const prodDate = prod.created_at ? formatLocalDate(prod.created_at) : '';
-            if (prodDate > endDate) return false;
-        }
-        return true;
     });
 
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
     const [showDateFilter, setShowDateFilter] = useState(false);
+    const totalPages = Math.max(1, Math.ceil(filteredProductions.length / itemsPerPage));
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
+
     const paginatedData = filteredProductions.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
     const summary = calculateSummary();
@@ -386,7 +387,12 @@ const ProductionPlannings = () => {
                                     <DatePicker
                                         selected={startDate ? new Date(`${startDate}T00:00:00`) : null}
                                         onChange={(date) => {
-                                            setStartDate(date ? formatLocalDate(date) : '');
+                                            const nextStart = date ? formatLocalDate(date) : '';
+                                            if (nextStart && endDate && nextStart > endDate) {
+                                                toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
+                                                return;
+                                            }
+                                            setStartDate(nextStart);
                                             setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -407,7 +413,12 @@ const ProductionPlannings = () => {
                                     <DatePicker
                                         selected={endDate ? new Date(`${endDate}T00:00:00`) : null}
                                         onChange={(date) => {
-                                            setEndDate(date ? formatLocalDate(date) : '');
+                                            const nextEnd = date ? formatLocalDate(date) : '';
+                                            if (startDate && nextEnd && startDate > nextEnd) {
+                                                toast.error('Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai');
+                                                return;
+                                            }
+                                            setEndDate(nextEnd);
                                             setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"

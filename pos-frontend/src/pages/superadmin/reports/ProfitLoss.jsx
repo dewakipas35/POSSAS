@@ -11,10 +11,11 @@ import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
+import { getLocalDateString, getLocalFirstDayOfMonth, getLocalLastDayOfMonth } from '../../../utils/date';
 
 const ProfitLoss = () => {
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  const [startDate, setStartDate] = useState(() => getLocalFirstDayOfMonth());
+  const [endDate, setEndDate] = useState(() => getLocalLastDayOfMonth());
   const [data, setData] = useState({
     revenue: [],
     expense: [],
@@ -28,27 +29,17 @@ const ProfitLoss = () => {
   });
   const [loading, setLoading] = useState(false);
 
-  const getLocalDateString = (d) => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  };
-
   const fetchProfitLoss = async (silent = false) => {
-    if (!startDate || !endDate) return;
-    if (new Date(startDate) > new Date(endDate)) {
-      toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
+    if (startDate && endDate && startDate > endDate) {
+      if (!silent) toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
       return;
     }
     if (!silent) setLoading(true);
     try {
-      const response = await api.get('/reports/profit-loss', {
-        params: {
-          start_date: startDate,
-          end_date: endDate
-        }
-      });
+      const params = {};
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
+      const response = await api.get('/reports/profit-loss', { params });
       const result = response.data?.data || response.data || {};
       setData({
         revenue: result.revenue || result.revenue_details || [],
@@ -62,7 +53,7 @@ const ProfitLoss = () => {
         net_profit: Number(result.net_profit || 0)
       });
     } catch (error) {
-      toast.error('Gagal mengambil data laba rugi');
+      if (!silent) toast.error('Gagal mengambil data laba rugi');
       console.error(error);
     } finally {
       if (!silent) setLoading(false);
@@ -72,18 +63,7 @@ const ProfitLoss = () => {
   useAutoRefresh(() => fetchProfitLoss(true), 30000);
 
   useEffect(() => {
-    const today = new Date();
-    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-    const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-
-    setStartDate(getLocalDateString(firstDay));
-    setEndDate(getLocalDateString(lastDay));
-  }, []);
-
-  useEffect(() => {
-    if (startDate && endDate) {
-      fetchProfitLoss();
-    }
+    fetchProfitLoss();
   }, [startDate, endDate]);
 
   const formatCurrency = (value) => {
@@ -125,7 +105,13 @@ const ProfitLoss = () => {
         description="Analisis pendapatan, beban pokok penjualan (HPP), biaya operasional, dan keuntungan bersih."
         badge={
           <StatusBadge variant="info" icon={Calendar}>
-            {formatDateDisplay(startDate)} – {formatDateDisplay(endDate)}
+            {startDate && endDate
+              ? `${formatDateDisplay(startDate)} – ${formatDateDisplay(endDate)}`
+              : startDate
+              ? `Mulai ${formatDateDisplay(startDate)}`
+              : endDate
+              ? `s/d ${formatDateDisplay(endDate)}`
+              : 'Semua Periode'}
           </StatusBadge>
         }
         actions={
@@ -270,16 +256,15 @@ const ProfitLoss = () => {
                   <DatePicker
                     selected={startDate ? new Date(startDate) : null}
                     onChange={(date) => {
-                      if (date) {
-                        setStartDate(getLocalDateString(date));
-                      }
+                      setStartDate(date ? getLocalDateString(date) : '');
                     }}
                     dateFormat="dd/MM/yyyy"
                     locale={id}
+                    isClearable
+                    placeholderText="Semua"
                     className="premium-input"
                     wrapperClassName="w-full"
                     popperPlacement="bottom-start"
-                    required
                   />
                 </div>
               </div>
@@ -293,16 +278,15 @@ const ProfitLoss = () => {
                   <DatePicker
                     selected={endDate ? new Date(endDate) : null}
                     onChange={(date) => {
-                      if (date) {
-                        setEndDate(getLocalDateString(date));
-                      }
+                      setEndDate(date ? getLocalDateString(date) : '');
                     }}
                     dateFormat="dd/MM/yyyy"
                     locale={id}
+                    isClearable
+                    placeholderText="Semua"
                     className="premium-input"
                     wrapperClassName="w-full"
                     popperPlacement="bottom-start"
-                    required
                   />
                 </div>
               </div>

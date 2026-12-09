@@ -9,7 +9,7 @@ import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import Pagination from '../../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
-import { formatLocalDate, getLocalFirstDayOfMonth, getLocalToday } from '../../../utils/date';
+import { getLocalDateString, getLocalFirstDayOfMonth, getLocalToday } from '../../../utils/date';
 
 const StockReports = () => {
     const [activeTab, setActiveTab] = useState('summary'); // 'summary' or 'inflow'
@@ -28,20 +28,15 @@ const StockReports = () => {
     const [inflows, setInflows] = useState([]);
     const [loadingInflow, setLoadingInflow] = useState(false);
     const [inflowsPage, setInflowsPage] = useState(1);
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+    const [startDate, setStartDate] = useState(() => getLocalFirstDayOfMonth());
+    const [endDate, setEndDate] = useState(() => getLocalToday());
 
     const [itemsPerPage, setItemsPerPage] = useState(10);
 
     useEffect(() => {
-        setStartDate(getLocalFirstDayOfMonth());
-        setEndDate(getLocalToday());
-    }, []);
-
-    useEffect(() => {
         if (activeTab === 'summary') {
             fetchStockSummary();
-        } else if (activeTab === 'inflow' && startDate && endDate) {
+        } else if (activeTab === 'inflow') {
             fetchInflows();
         }
     }, [activeTab, startDate, endDate]);
@@ -55,15 +50,17 @@ const StockReports = () => {
             setProducts(data.products?.data || data.products || []);
         } catch (error) {
             console.error('Error fetching stock summary:', error);
-            toast.error('Gagal memuat ringkasan stok');
+            if (!silent) toast.error('Gagal memuat ringkasan stok');
         } finally {
             if (!silent) setLoadingSummary(false);
         }
     };
 
-    useAutoRefresh(fetchStockSummary, 15000);
-
     const fetchInflows = async (silent = false) => {
+        if (startDate && endDate && startDate > endDate) {
+            if (!silent) toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
+            return;
+        }
         if (!silent) setLoadingInflow(true);
         try {
             const params = {};
@@ -75,11 +72,19 @@ const StockReports = () => {
             setInflows(Array.isArray(data) ? data : (data.data || []));
         } catch (error) {
             console.error('Error fetching inflows:', error);
-            toast.error('Gagal memuat histori barang masuk');
+            if (!silent) toast.error('Gagal memuat histori barang masuk');
         } finally {
             if (!silent) setLoadingInflow(false);
         }
     };
+
+    useAutoRefresh(() => {
+        if (activeTab === 'summary') {
+            fetchStockSummary(true);
+        } else if (activeTab === 'inflow') {
+            fetchInflows(true);
+        }
+    }, 15000);
 
     const formatStock = (val) => {
         const num = parseFloat(val) || 0;
@@ -337,13 +342,13 @@ const StockReports = () => {
                                     <DatePicker
                                         selected={startDate ? new Date(startDate) : null}
                                         onChange={(date) => {
-                                            if (date) {
-                                                setStartDate(formatLocalDate(date));
-                                                setInflowsPage(1);
-                                            }
+                                            setStartDate(date ? getLocalDateString(date) : '');
+                                            setInflowsPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
                                         locale={localeId}
+                                        isClearable
+                                        placeholderText="Semua"
                                         className="premium-input"
                                         wrapperClassName="w-full"
                                         popperPlacement="bottom-start"
@@ -360,13 +365,13 @@ const StockReports = () => {
                                     <DatePicker
                                         selected={endDate ? new Date(endDate) : null}
                                         onChange={(date) => {
-                                            if (date) {
-                                                setEndDate(formatLocalDate(date));
-                                                setInflowsPage(1);
-                                            }
+                                            setEndDate(date ? getLocalDateString(date) : '');
+                                            setInflowsPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
                                         locale={localeId}
+                                        isClearable
+                                        placeholderText="Semua"
                                         className="premium-input"
                                         wrapperClassName="w-full"
                                         popperPlacement="bottom-start"

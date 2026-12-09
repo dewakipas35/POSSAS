@@ -19,7 +19,7 @@ import useAutoRefresh from "../../hooks/useAutoRefresh";
 import Pagination from "../../components/Pagination";
 import DateShortcutButtons from "../../components/DateShortcutButtons";
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from "../../components/ui/DataTableUI";
-import { formatLocalDate } from "../../utils/date";
+import { getLocalDateString } from "../../utils/date";
 
 const CashierSessions = () => {
   const [sessions, setSessions] = useState([]);
@@ -227,7 +227,15 @@ const CashierSessions = () => {
               style={{ height: "32px" }}
             >
               <Calendar size={13} />
-              <span>{startDate && endDate ? `${startDate} s/d ${endDate}` : "Periode"}</span>
+              <span>
+                {startDate && endDate
+                  ? `${startDate} s/d ${endDate}`
+                  : startDate
+                  ? `Mulai ${startDate}`
+                  : endDate
+                  ? `s/d ${endDate}`
+                  : "Periode"}
+              </span>
               {showDateFilter ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
           </div>
@@ -244,7 +252,7 @@ const CashierSessions = () => {
                     selected={startDate ? new Date(startDate) : null}
                     onChange={(date) => {
                       if (date) {
-                        setStartDate(formatLocalDate(date));
+                        setStartDate(getLocalDateString(date));
                       } else {
                         setStartDate("");
                       }
@@ -268,7 +276,7 @@ const CashierSessions = () => {
                     selected={endDate ? new Date(endDate) : null}
                     onChange={(date) => {
                       if (date) {
-                        setEndDate(formatLocalDate(date));
+                        setEndDate(getLocalDateString(date));
                       } else {
                         setEndDate("");
                       }
@@ -438,9 +446,11 @@ const CashierSessions = () => {
             currentPage={pagination.current_page}
             totalItems={pagination.total}
             itemsPerPage={itemsPerPage}
+            resetPageOnLimitChange={false}
             onPageChange={(page) => fetchSessions(page)}
             onItemsPerPageChange={(limit) => {
               setItemsPerPage(limit);
+              setPagination(prev => ({ ...prev, current_page: 1 }));
               fetchSessions(1, false, limit);
             }}
             label="sesi"

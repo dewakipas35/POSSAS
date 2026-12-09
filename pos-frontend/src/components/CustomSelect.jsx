@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown, Check } from 'lucide-react';
+import { ChevronDown, Check, Search } from 'lucide-react';
 
 const CustomSelect = ({
   value,
@@ -8,13 +8,17 @@ const CustomSelect = ({
   placeholder = 'Pilih opsi...',
   required = false,
   disabled = false,
+  searchable = false,
+  searchPlaceholder = 'Cari...',
   className = '',
   style = {},
   name = '',
   id = ''
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const containerRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   const normalizedOptions = options.map((opt) => {
     if (typeof opt === 'object' && opt !== null) {
@@ -31,21 +35,54 @@ const CustomSelect = ({
     (opt) => String(opt.value) === String(value)
   );
 
+  const filteredOptions = searchable && searchQuery.trim()
+    ? normalizedOptions.filter((opt) => {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          String(opt.label).toLowerCase().includes(q) ||
+          (opt.sublabel && String(opt.sublabel).toLowerCase().includes(q))
+        );
+      })
+    : normalizedOptions;
+
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (containerRef.current && !containerRef.current.contains(e.target)) {
         setIsOpen(false);
+        setSearchQuery('');
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    if (!isOpen) {
+      setSearchQuery('');
+      return;
+    }
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+        setSearchQuery('');
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+
+    if (searchable && searchInputRef.current) {
+      searchInputRef.current.focus();
+    }
+
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, searchable]);
+
   const handleSelect = (val) => {
     if (disabled) return;
     if (onChange) {
       onChange({ target: { name, value: val } });
     }
+    setSearchQuery('');
     setIsOpen(false);
   };
 
@@ -141,12 +178,66 @@ const CustomSelect = ({
             borderRadius: '10px',
             boxShadow: 'var(--shadow-lg)',
             padding: '4px',
-            maxHeight: '260px',
+            maxHeight: searchable ? '300px' : '260px',
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden'
           }}
         >
+          {searchable && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                padding: '4px 4px 6px 4px',
+                borderBottom: '1px solid var(--border)',
+                marginBottom: '4px',
+                position: 'relative',
+                flexShrink: 0
+              }}
+            >
+              <Search
+                size={14}
+                style={{
+                  position: 'absolute',
+                  left: '12px',
+                  top: '50%',
+                  transform: 'translateY(-55%)',
+                  color: 'var(--text-muted)',
+                  pointerEvents: 'none'
+                }}
+              />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    setIsOpen(false);
+                    setSearchQuery('');
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
+                }}
+                placeholder={searchPlaceholder}
+                style={{
+                  width: '100%',
+                  height: '32px',
+                  padding: '4px 8px 4px 30px',
+                  borderRadius: '6px',
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-input)',
+                  color: 'var(--text-main)',
+                  fontSize: '0.82rem',
+                  outline: 'none'
+                }}
+              />
+            </div>
+          )}
+
           <div
             style={{
               overflowY: 'auto',
@@ -156,7 +247,7 @@ const CustomSelect = ({
               gap: '2px'
             }}
           >
-            {normalizedOptions.length === 0 ? (
+            {filteredOptions.length === 0 ? (
               <div
                 style={{
                   padding: '12px',
@@ -165,10 +256,10 @@ const CustomSelect = ({
                   fontSize: '0.84rem'
                 }}
               >
-                Tidak ada pilihan
+                {searchable && searchQuery.trim() ? 'Tidak ada hasil yang cocok' : 'Tidak ada pilihan'}
               </div>
             ) : (
-              normalizedOptions.map((opt) => {
+              filteredOptions.map((opt) => {
                 const isSelected = String(opt.value) === String(value);
                 return (
                   <div

@@ -49,6 +49,7 @@ const Expenses = () => {
   const [itemsPerPage, setItemsPerPage] = useState(10);
 
   const fetchData = async (silent = false) => {
+    if (startDate && endDate && startDate > endDate) return;
     if (!silent) setLoading(true);
     try {
       const params = {};
@@ -201,6 +202,18 @@ const Expenses = () => {
   const averagePerTransaction = totalTransactions > 0 
     ? Math.round(totalExpenseAmount / totalTransactions) 
     : 0;
+
+  const totalPages = Math.max(1, Math.ceil(filteredExpenses.length / itemsPerPage));
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, selectedCategory, startDate, endDate]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
 
   const paginatedData = useMemo(() => {
     return filteredExpenses.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);

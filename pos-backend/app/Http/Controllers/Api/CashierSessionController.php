@@ -43,11 +43,28 @@ class CashierSessionController extends Controller
             $query->where('user_id', $request->user_id);
         }
 
-        if ($request->filled('start_date') && $request->filled('end_date')) {
-            $query->whereBetween('opened_at', [
-                $request->start_date . ' 00:00:00',
-                $request->end_date . ' 23:59:59'
-            ]);
+        if ($request->filled('start_date')) {
+            $query->where('opened_at', '>=', $request->start_date . ' 00:00:00');
+        }
+
+        if ($request->filled('end_date')) {
+            $query->where('opened_at', '<=', $request->end_date . ' 23:59:59');
+        }
+
+        if ($request->filled('search')) {
+            $search = trim((string) $request->input('search'));
+            $numericSearch = ltrim($search, '#');
+
+            $query->where(function ($q) use ($search, $numericSearch) {
+                if ($numericSearch !== '' && ctype_digit($numericSearch)) {
+                    $q->orWhere('id', (int) $numericSearch);
+                }
+
+                $q->orWhereHas('user', function ($u) use ($search) {
+                    $u->where('name', 'like', "%{$search}%")
+                        ->orWhere('email', 'like', "%{$search}%");
+                });
+            });
         }
 
         $perPage = min(max((int) $request->input('per_page', 15), 1), 100);

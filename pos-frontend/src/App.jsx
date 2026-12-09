@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import SuperadminLayout from './components/layouts/SuperadminLayout';
@@ -191,33 +191,55 @@ const App = () => {
                 <SuperadminLayout>
                   <Suspense fallback={<RouteFallback />}>
                     <Routes>
-                      <Route path="developer-portal" element={<DeveloperPortal />} />
-                      <Route path="stores" element={<Stores />} />
-                      <Route path="dashboard" element={isDeveloper ? <Navigate to="/superadmin/developer-portal" replace /> : <SuperadminDashboard />} />
-                      <Route path="categories" element={<Categories />} />
-                      <Route path="products" element={<Products />} />
-                      <Route path="suppliers" element={<Suppliers />} />
-                      <Route path="materials" element={<Materials />} />
-                      <Route path="purchase" element={<ProductPlannings />} />
-                      <Route path="production" element={<ProductionPlannings />} />
-                      <Route path="users" element={<Users />} />
-                      <Route path="cashier-sessions" element={<CashierSessions />} />
-                      <Route path="vouchers" element={<Vouchers />} />
-                      <Route path="settings" element={<Settings />} />
-                      <Route path="accounts" element={<Accounts />} />
-                      <Route path="tax-payments" element={<TaxPayments />} />
-                      <Route path="payouts" element={<Payouts />} />
-                      <Route path="expense-categories" element={<ExpenseCategories />} />
-                      <Route path="expenses" element={<Expenses />} />
-                      <Route path="capital-deposits" element={<CapitalDeposits />} />
-                      <Route path="general-ledger" element={<GeneralLedger />} />
-                      <Route path="payment-methods" element={<PaymentMethods />} />
-                      <Route path="reports/profit-loss" element={<ProfitLoss />} />
-                      <Route path="reports/balance-sheet" element={<BalanceSheet />} />
-                      <Route path="reports/cash-flow" element={<CashFlow />} />
-                      <Route path="reports/stock" element={<StockReports />} />
-                      <Route path="reports/sales" element={<SalesHistory />} />
-                      <Route path="reports/profit-allocation" element={<ProfitAllocation />} />
+                      <Route
+                        path="developer-portal"
+                        element={
+                          <ProtectedRoute allowedRoles={['Developer']}>
+                            <DeveloperPortal />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="stores"
+                        element={
+                          <ProtectedRoute allowedRoles={['Developer']}>
+                            <Stores />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        element={
+                          <ProtectedRoute allowedRoles={['Superadmin']}>
+                            <Outlet />
+                          </ProtectedRoute>
+                        }
+                      >
+                        <Route path="dashboard" element={<SuperadminDashboard />} />
+                        <Route path="categories" element={<Categories />} />
+                        <Route path="products" element={<Products />} />
+                        <Route path="suppliers" element={<Suppliers />} />
+                        <Route path="materials" element={<Materials />} />
+                        <Route path="purchase" element={<ProductPlannings />} />
+                        <Route path="production" element={<ProductionPlannings />} />
+                        <Route path="users" element={<Users />} />
+                        <Route path="cashier-sessions" element={<CashierSessions />} />
+                        <Route path="vouchers" element={<Vouchers />} />
+                        <Route path="settings" element={<Settings />} />
+                        <Route path="accounts" element={<Accounts />} />
+                        <Route path="tax-payments" element={<TaxPayments />} />
+                        <Route path="payouts" element={<Payouts />} />
+                        <Route path="expense-categories" element={<ExpenseCategories />} />
+                        <Route path="expenses" element={<Expenses />} />
+                        <Route path="capital-deposits" element={<CapitalDeposits />} />
+                        <Route path="general-ledger" element={<GeneralLedger />} />
+                        <Route path="payment-methods" element={<PaymentMethods />} />
+                        <Route path="reports/profit-loss" element={<ProfitLoss />} />
+                        <Route path="reports/balance-sheet" element={<BalanceSheet />} />
+                        <Route path="reports/cash-flow" element={<CashFlow />} />
+                        <Route path="reports/stock" element={<StockReports />} />
+                        <Route path="reports/sales" element={<SalesHistory />} />
+                        <Route path="reports/profit-allocation" element={<ProfitAllocation />} />
+                      </Route>
                       <Route path="*" element={<Navigate to={isDeveloper ? '/superadmin/developer-portal' : '/superadmin/dashboard'} replace />} />
                     </Routes>
                   </Suspense>

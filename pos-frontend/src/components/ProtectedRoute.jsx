@@ -25,7 +25,9 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
     const hasAllowedRole = allowedRoles.some(role => userRoleNames.includes(role));
     if (!hasAllowedRole) {
-      if (userRoleNames.includes('Developer') || userRoleNames.includes('Superadmin')) {
+      if (userRoleNames.includes('Developer')) {
+        return <Navigate to="/superadmin/developer-portal" replace />;
+      } else if (userRoleNames.includes('Superadmin')) {
         return <Navigate to="/superadmin/dashboard" replace />;
       } else if (userRoleNames.includes('Kasir')) {
         return <Navigate to="/cashier" replace />;

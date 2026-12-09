@@ -422,39 +422,56 @@ class MidtransController extends Controller
                 ->find($detail->product_id);
 
             if (!$product) {
-                Log::warning("Midtrans deductStock: Product #{$detail->product_id} not found for Sale #{$sale->id}");
-                abort(422, "Produk tidak ditemukan saat memotong stok untuk transaksi #{$sale->id}.");
+                Log::error("Midtrans deductStock OVERSOLD/MISSING PRODUCT: Product #{$detail->product_id} not found for paid Sale #{$sale->id}. Pelunasan tetap dibukukan.");
+                continue;
             }
 
             $lockedProducts[$detail->product_id] = $product;
         }
 
-        // Hitung total kebutuhan kuantitas per produk (untuk jaga-jaga jika ada baris duplikat)
+        // Hitung total kebutuhan kuantitas per produk (untuk mendeteksi oversold tanpa membatalkan pelunasan)
         $requiredByProduct = [];
         foreach ($details as $detail) {
+            if (!isset($lockedProducts[$detail->product_id])) {
+                continue;
+            }
             $requiredByProduct[$detail->product_id] = ($requiredByProduct[$detail->product_id] ?? 0) + (int) $detail->quantity;
         }
 
+        $oversoldProducts = [];
         foreach ($requiredByProduct as $productId => $requiredQty) {
             $product = $lockedProducts[$productId];
             if ((int) $product->stock < $requiredQty) {
-                Log::warning("Midtrans deductStock: Insufficient stock for Product #{$product->id} ({$product->name}) on Sale #{$sale->id}. Available: {$product->stock}, Required: {$requiredQty}");
-                abort(422, "Stok produk '{$product->name}' tidak mencukupi (tersedia: {$product->stock}, dibutuhkan: {$requiredQty}).");
+                $oversoldProducts[$productId] = true;
+                Log::error("Midtrans deductStock OVERSOLD ALERT: Stok tidak mencukupi saat settlement untuk Product #{$product->id} ({$product->name}) pada Sale #{$sale->id}. Tersedia: {$product->stock}, Dibutuhkan: {$requiredQty}. Transaksi tetap dibukukan sebagai paid dan stok di-clamp ke 0.");
             }
         }
 
         foreach ($details as $detail) {
-            $product = $lockedProducts[$detail->product_id];
-            $product->decrement('stock', $detail->quantity);
+            $product = $lockedProducts[$detail->product_id] ?? null;
+            if (!$product) {
+                continue;
+            }
+
+            $currentStock = (int) $product->stock;
+            $qty = (int) $detail->quantity;
+            $newStock = max(0, $currentStock - $qty);
+            $product->stock = $newStock;
+            $product->save();
+
+            $oversoldNote = !empty($oversoldProducts[$detail->product_id])
+                ? ' [OVERSOLD - stok di-clamp ke 0, cek fisik stok]'
+                : '';
+
             StockMovement::create([
                 'store_id' => $sale->store_id,
                 'stockable_id' => $detail->product_id,
                 'stockable_type' => Product::class,
                 'movement_type' => 'OUT',
-                'quantity' => $detail->quantity,
+                'quantity' => $qty,
                 'sourceable_id' => $sale->id,
                 'sourceable_type' => Sale::class,
-                'notes' => "Pemotongan stok pembayaran Midtrans/QRIS Sale #{$sale->id}",
+                'notes' => "Pemotongan stok pembayaran Midtrans/QRIS Sale #{$sale->id}{$oversoldNote}",
             ]);
         }
     }

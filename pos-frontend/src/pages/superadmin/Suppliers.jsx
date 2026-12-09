@@ -54,26 +54,23 @@ const Suppliers = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.name) return toast.error('Nama supplier wajib diisi!');
+    const trimmedName = (formData.name || '').trim();
+    if (!trimmedName) return toast.error('Nama supplier wajib diisi!');
     if (isSubmitting) return;
 
     setIsSubmitting(true);
     try {
+      const payload = {
+        name: trimmedName,
+        contact_person: (formData.contact_person || '').trim(),
+        phone: (formData.phone || '').trim(),
+        address: (formData.address || '').trim()
+      };
       if (formData.id) {
-        await api.put(`/suppliers/${formData.id}`, { 
-          name: formData.name, 
-          contact_person: formData.contact_person,
-          phone: formData.phone,
-          address: formData.address
-        });
+        await api.put(`/suppliers/${formData.id}`, payload);
         toast.success('Supplier berhasil diperbarui!');
       } else {
-        await api.post('/suppliers', { 
-          name: formData.name, 
-          contact_person: formData.contact_person,
-          phone: formData.phone,
-          address: formData.address
-        });
+        await api.post('/suppliers', payload);
         toast.success('Supplier berhasil ditambahkan!');
       }
       handleCloseModal();
@@ -111,9 +108,26 @@ const Suppliers = () => {
     ), { duration: Infinity, id: 'delete-supplier' });
   };
 
-  const filteredSuppliers = suppliers.filter(s => (s.name || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredSuppliers = suppliers.filter(s => {
+    if (!search) return true;
+    const q = search.toLowerCase();
+    return (
+      (s.name || '').toLowerCase().includes(q) ||
+      (s.contact_person || '').toLowerCase().includes(q) ||
+      (s.phone || '').toLowerCase().includes(q) ||
+      (s.address || '').toLowerCase().includes(q)
+    );
+  });
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+  const totalPages = Math.max(1, Math.ceil(filteredSuppliers.length / itemsPerPage));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const paginatedData = filteredSuppliers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   return (
@@ -136,7 +150,7 @@ const Suppliers = () => {
               <span className="dt-search-icon"><Search size={14} /></span>
               <input
                 type="text"
-                placeholder="Cari supplier..."
+                placeholder="Cari nama, kontak, telepon, atau alamat..."
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);

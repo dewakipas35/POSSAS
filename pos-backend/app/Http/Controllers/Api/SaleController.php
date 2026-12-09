@@ -12,6 +12,7 @@ use App\Models\Sale;
 use App\Models\SaleReturnDetail;
 use App\Models\StockMovement;
 use App\Support\StoreBroadcaster;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use App\Models\Voucher;
@@ -20,11 +21,29 @@ use App\Models\Setting;
 
 class SaleController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        // Load details and products so frontend can display them for returns
-        $sales = Sale::with('details.product')->latest()->get();
-        $this->attachReturnedQuantities($sales);
+        $query = Sale::with(['details.product', 'user:id,name'])->latest();
+
+        if ($request->filled('search')) {
+            $search = trim((string) $request->input('search'));
+            $numericSearch = ltrim($search, '#');
+
+            $query->where(function ($q) use ($search, $numericSearch) {
+                if ($numericSearch !== '' && ctype_digit($numericSearch)) {
+                    $q->orWhere('id', (int) $numericSearch);
+                }
+
+                $q->orWhere('midtrans_order_id', 'like', "%{$search}%")
+                    ->orWhere('voucher_code', 'like', "%{$search}%")
+                    ->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('details.product', fn ($p) => $p->where('name', 'like', "%{$search}%"));
+            });
+        }
+
+        $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
+        $sales = $query->paginate($perPage);
+        $this->attachReturnedQuantities($sales->getCollection());
 
         return SaleResource::collection($sales);
     }

@@ -15,7 +15,7 @@ import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
-import { getLocalToday } from '../../utils/date';
+import { getLocalDateString } from '../../utils/date';
 
 const formatDateTime = (dateString) => {
     if (!dateString) return { datePart: '-', timePart: '' };
@@ -68,7 +68,7 @@ const Accounts = () => {
     const [taxTargetAccount, setTaxTargetAccount] = useState(null);
     const [taxAmount, setTaxAmount] = useState('');
     const [taxAccountId, setTaxAccountId] = useState('');
-    const [taxDate, setTaxDate] = useState(() => getLocalToday());
+    const [taxDate, setTaxDate] = useState(() => getLocalDateString());
     const [taxReferenceNo, setTaxReferenceNo] = useState('');
     const [taxNotes, setTaxNotes] = useState('');
     const [isTaxSubmitting, setIsTaxSubmitting] = useState(false);
@@ -111,6 +111,7 @@ const Accounts = () => {
     };
 
     const fetchAccounts = async (silent = false) => {
+        if (startDate && endDate && startDate > endDate) return;
         if (!silent) setIsLoading(true);
         try {
             const params = {};
@@ -128,6 +129,10 @@ const Accounts = () => {
 
     const fetchLedger = async (account, page = 1, search = '', start = '', end = '') => {
         if (!account) return;
+        if (start && end && start > end) {
+            toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
+            return;
+        }
         setIsLedgerLoading(true);
         try {
             const params = { page, _t: Date.now() };
@@ -158,7 +163,7 @@ const Accounts = () => {
     const handleOpenTaxModal = (account) => {
         setTaxTargetAccount(account);
         setTaxAmount(account?.balance > 0 ? account.balance : '');
-        setTaxDate(getLocalToday());
+        setTaxDate(getLocalDateString());
         setTaxReferenceNo('');
         setTaxNotes('Penyetoran PPN ke Kas Negara');
         const firstCash = accounts.find(acc => String(acc.code) === '1101') || accounts.find(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
@@ -207,6 +212,10 @@ const Accounts = () => {
     };
 
     useEffect(() => {
+        if (startDate && endDate && startDate > endDate) {
+            toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
+            return;
+        }
         fetchAccounts();
     }, [startDate, endDate]);
 
@@ -327,6 +336,14 @@ const Accounts = () => {
 
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
+    const totalPages = Math.max(1, Math.ceil(filteredAccounts.length / itemsPerPage));
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
+
     const paginatedData = filteredAccounts.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
     const handleResetDateFilter = () => {
@@ -638,14 +655,14 @@ const Accounts = () => {
                                 <div style={{ position: 'relative', display: 'flex' }}>
                                     <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                                     <DatePicker
-                                        selected={startDate ? new Date(startDate) : null}
+                                        selected={startDate ? new Date(`${startDate}T00:00:00`) : null}
                                         onChange={(date) => {
-                                            if (date) {
-                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                setStartDate(localDate);
-                                            } else {
-                                                setStartDate('');
+                                            const nextStart = date ? getLocalDateString(date) : '';
+                                            if (nextStart && endDate && nextStart > endDate) {
+                                                toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
+                                                return;
                                             }
+                                            setStartDate(nextStart);
                                             setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -664,14 +681,14 @@ const Accounts = () => {
                                 <div style={{ position: 'relative', display: 'flex' }}>
                                     <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                                     <DatePicker
-                                        selected={endDate ? new Date(endDate) : null}
+                                        selected={endDate ? new Date(`${endDate}T00:00:00`) : null}
                                         onChange={(date) => {
-                                            if (date) {
-                                                const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                setEndDate(localDate);
-                                            } else {
-                                                setEndDate('');
+                                            const nextEnd = date ? getLocalDateString(date) : '';
+                                            if (startDate && nextEnd && startDate > nextEnd) {
+                                                toast.error('Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai');
+                                                return;
                                             }
+                                            setEndDate(nextEnd);
                                             setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -1130,14 +1147,14 @@ const Accounts = () => {
                                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                                     <div style={{ width: '135px' }}>
                                         <DatePicker
-                                            selected={ledgerStartDate ? new Date(ledgerStartDate) : null}
+                                            selected={ledgerStartDate ? new Date(`${ledgerStartDate}T00:00:00`) : null}
                                             onChange={(date) => {
-                                                if (date) {
-                                                    const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                    setLedgerStartDate(localDate);
-                                                } else {
-                                                    setLedgerStartDate('');
+                                                const nextStart = date ? getLocalDateString(date) : '';
+                                                if (nextStart && ledgerEndDate && nextStart > ledgerEndDate) {
+                                                    toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
+                                                    return;
                                                 }
+                                                setLedgerStartDate(nextStart);
                                             }}
                                             dateFormat="dd/MM/yyyy"
                                             locale={id}
@@ -1150,14 +1167,14 @@ const Accounts = () => {
                                     <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>s/d</span>
                                     <div style={{ width: '135px' }}>
                                         <DatePicker
-                                            selected={ledgerEndDate ? new Date(ledgerEndDate) : null}
+                                            selected={ledgerEndDate ? new Date(`${ledgerEndDate}T00:00:00`) : null}
                                             onChange={(date) => {
-                                                if (date) {
-                                                    const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                                                    setLedgerEndDate(localDate);
-                                                } else {
-                                                    setLedgerEndDate('');
+                                                const nextEnd = date ? getLocalDateString(date) : '';
+                                                if (ledgerStartDate && nextEnd && ledgerStartDate > nextEnd) {
+                                                    toast.error('Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai');
+                                                    return;
                                                 }
+                                                setLedgerEndDate(nextEnd);
                                             }}
                                             dateFormat="dd/MM/yyyy"
                                             locale={id}

@@ -55,6 +55,7 @@ const ProductPlannings = () => {
   });
 
   const fetchPlannings = async (silent = false) => {
+    if (startDate && endDate && startDate > endDate) return;
     if (!silent) setLoading(true);
     try {
       const params = {};
@@ -94,6 +95,10 @@ const ProductPlannings = () => {
   }, []);
 
   useEffect(() => {
+    if (startDate && endDate && startDate > endDate) {
+      toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
+      return;
+    }
     fetchPlannings();
   }, [startDate, endDate]);
 
@@ -429,29 +434,25 @@ const ProductPlannings = () => {
   };
 
   const filteredPlannings = plannings.filter(po => {
+    if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
-    const matchesSearch = po.planning_number?.toLowerCase().includes(q) || 
+    return po.planning_number?.toLowerCase().includes(q) || 
       po.supplier?.name?.toLowerCase().includes(q) || 
       po.notes?.toLowerCase().includes(q) || 
       po.status?.toLowerCase().includes(q);
-    if (!matchesSearch) return false;
-
-    if (startDate && endDate) {
-      const poDate = po.created_at ? formatLocalDate(po.created_at) : '';
-      if (poDate < startDate || poDate > endDate) return false;
-    } else if (startDate) {
-      const poDate = po.created_at ? formatLocalDate(po.created_at) : '';
-      if (poDate < startDate) return false;
-    } else if (endDate) {
-      const poDate = po.created_at ? formatLocalDate(po.created_at) : '';
-      if (poDate > endDate) return false;
-    }
-    return true;
   });
 
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const [showDateFilter, setShowDateFilter] = useState(false);
+  const totalPages = Math.max(1, Math.ceil(filteredPlannings.length / itemsPerPage));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const paginatedData = filteredPlannings.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   return (
@@ -525,7 +526,12 @@ const ProductPlannings = () => {
                   <DatePicker
                     selected={startDate ? new Date(`${startDate}T00:00:00`) : null}
                     onChange={(date) => {
-                      setStartDate(date ? formatLocalDate(date) : '');
+                      const nextStart = date ? formatLocalDate(date) : '';
+                      if (nextStart && endDate && nextStart > endDate) {
+                        toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
+                        return;
+                      }
+                      setStartDate(nextStart);
                       setCurrentPage(1);
                     }}
                     dateFormat="dd/MM/yyyy"
@@ -546,7 +552,12 @@ const ProductPlannings = () => {
                   <DatePicker
                     selected={endDate ? new Date(`${endDate}T00:00:00`) : null}
                     onChange={(date) => {
-                      setEndDate(date ? formatLocalDate(date) : '');
+                      const nextEnd = date ? formatLocalDate(date) : '';
+                      if (startDate && nextEnd && startDate > nextEnd) {
+                        toast.error('Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai');
+                        return;
+                      }
+                      setEndDate(nextEnd);
                       setCurrentPage(1);
                     }}
                     dateFormat="dd/MM/yyyy"

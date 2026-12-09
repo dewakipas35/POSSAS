@@ -65,7 +65,13 @@ class UserController extends Controller
     public function store(StoreUserRequest $request)
     {
         $validated = $request->validated();
-        $storeId = Auth::user()?->store_id;
+        $isDeveloper = Auth::user()?->hasRole('Developer') ?? false;
+        $isTargetDeveloper = collect($validated['roles'] ?? [])
+            ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+
+        $storeId = $isDeveloper
+            ? ($isTargetDeveloper ? null : ($validated['store_id'] ?? null))
+            : Auth::user()?->store_id;
 
         $username = $validated['username'] ?? explode('@', $validated['email'] ?? 'kasir')[0];
         $email = $validated['email'] ?? ($username . '_' . ($storeId ?: 'dev') . '_' . time() . '@pos.local');
@@ -219,9 +225,9 @@ class UserController extends Controller
             }
         }
 
-        // 3. Cek apakah target adalah Superadmin / Akun Pemilik Sendiri dan mengubah Email / Phone
-        $isEmailChanging = !empty($validated['email']) && $validated['email'] !== $user->email;
-        $isPhoneChanging = array_key_exists('phone', $validated) && $validated['phone'] !== $user->phone;
+        // 3. Cek apakah target adalah Superadmin / Akun Pemilik Sendiri dan mengubah/mengosongkan Email / Phone
+        $isEmailChanging = array_key_exists('email', $validated) && (($validated['email'] ?? '') !== ($user->email ?? ''));
+        $isPhoneChanging = array_key_exists('phone', $validated) && (($validated['phone'] ?? '') !== ($user->phone ?? ''));
         $requiresOtp = $isSuperadminOrSelf && ($isEmailChanging || $isPhoneChanging);
 
         if ($requiresOtp) {
@@ -236,20 +242,38 @@ class UserController extends Controller
             }
         }
 
-        // 4. Jalankan seluruh perubahan profil, password, dan role secara atomik dalam DB::transaction
-        DB::transaction(function () use ($user, $validated) {
+        // 4. Jalankan seluruh perubahan profil, password, store_id, dan role secara atomik dalam DB::transaction
+        DB::transaction(function () use ($user, $validated, $currentUser) {
             $updateData = ['name' => $validated['name']];
             if (array_key_exists('username', $validated)) {
                 $updateData['username'] = $validated['username'];
             }
-            if (!empty($validated['email'])) {
-                $updateData['email'] = $validated['email'];
+            if (array_key_exists('email', $validated)) {
+                $trimmedEmail = trim((string) ($validated['email'] ?? ''));
+                $updateData['email'] = $trimmedEmail !== '' ? $trimmedEmail : null;
             }
             if (array_key_exists('phone', $validated)) {
-                $updateData['phone'] = $validated['phone'];
+                $trimmedPhone = trim((string) ($validated['phone'] ?? ''));
+                $updateData['phone'] = $trimmedPhone !== '' ? $trimmedPhone : null;
             }
             if (!empty($validated['password'])) {
                 $updateData['password'] = Hash::make($validated['password']);
+            }
+
+            if ($currentUser->hasRole('Developer')) {
+                $effectiveRoles = !empty($validated['roles'])
+                    ? $validated['roles']
+                    : $user->getRoleNames()->all();
+                $isTargetDeveloper = collect($effectiveRoles)
+                    ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+
+                if ($isTargetDeveloper) {
+                    $updateData['store_id'] = null;
+                } elseif (array_key_exists('store_id', $validated)) {
+                    $updateData['store_id'] = $validated['store_id'];
+                }
+            } else {
+                $updateData['store_id'] = $currentUser->store_id;
             }
 
             $user->update($updateData);

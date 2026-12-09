@@ -23,19 +23,28 @@ class ReportController extends Controller
     public function profitLoss(Request $request)
     {
         $validated = $request->validate([
-            'start_date' => 'required|date',
-            'end_date' => 'required|date|after_or_equal:start_date',
+            'start_date' => 'nullable|date',
+            'end_date' => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
         ]);
 
-        // Gunakan format batas tanggal yang konsisten dengan dashboard() (aman untuk kolom DATE & DATETIME)
-        $startAt = Carbon::parse($validated['start_date'])->toDateString();
-        $endAt = Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59';
-
         // Gabungkan seluruh agregasi Pendapatan, Biaya, dan HPP (5101) dalam 1 query JOIN + GROUP BY
-        $grouped = JournalEntry::query()
+        $groupedQuery = JournalEntry::query()
             ->join('accounts', 'journal_entries.account_id', '=', 'accounts.id')
-            ->whereIn('accounts.type', ['Pendapatan', 'Biaya'])
-            ->whereBetween('journal_entries.date', [$startAt, $endAt])
+            ->whereIn('accounts.type', ['Pendapatan', 'Biaya']);
+
+        // Gunakan format batas tanggal yang konsisten dengan dashboard() (aman untuk kolom DATE & DATETIME)
+        if ($request->filled('start_date')) {
+            $groupedQuery->where('journal_entries.date', '>=', Carbon::parse($validated['start_date'])->toDateString());
+        }
+        if ($request->filled('end_date')) {
+            $groupedQuery->where('journal_entries.date', '<=', Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59');
+        }
+
+        $grouped = $groupedQuery
             ->select(
                 'journal_entries.account_id',
                 'accounts.code',
@@ -89,8 +98,8 @@ class ReportController extends Controller
         $netProfit = $totalRevenue - $totalExpense;
 
         return response()->json([
-            'start_date' => $validated['start_date'],
-            'end_date' => $validated['end_date'],
+            'start_date' => $validated['start_date'] ?? null,
+            'end_date' => $validated['end_date'] ?? null,
             'total_revenue' => (float) $totalRevenue,
             'total_expense' => (float) $totalExpense,
             'cogs' => (float) $cogs,
@@ -156,7 +165,11 @@ class ReportController extends Controller
 
         $validated = $request->validate([
             'start_date' => 'nullable|date',
-            'end_date'   => 'nullable|date|after_or_equal:start_date',
+            'end_date'   => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
             'user_id'    => ['nullable', 'integer', $userExists],
         ]);
 
@@ -165,8 +178,11 @@ class ReportController extends Controller
         if ($request->filled('user_id')) {
             $query->where('user_id', $validated['user_id']);
         }
-        if ($request->filled('start_date') && $request->filled('end_date')) {
-            $query->whereBetween('created_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59']);
+        if ($request->filled('start_date')) {
+            $query->where('created_at', '>=', $validated['start_date'] . ' 00:00:00');
+        }
+        if ($request->filled('end_date')) {
+            $query->where('created_at', '<=', $validated['end_date'] . ' 23:59:59');
         }
 
         // Ringkasan omzet & jumlah transaksi sukses HANYA menghitung transaksi paid/completed
@@ -324,8 +340,12 @@ class ReportController extends Controller
     public function cashFlow(Request $request)
     {
         $validated = $request->validate([
-            'start_date' => 'required|date',
-            'end_date'   => 'required|date|after_or_equal:start_date',
+            'start_date' => 'nullable|date',
+            'end_date'   => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
         ]);
 
         // Cari semua ID akun Aset kas, bank, QRIS, maupun e-wallet custom (kecuali Persediaan 1103 & akun non-kas)
@@ -340,29 +360,48 @@ class ReportController extends Controller
                     });
             })->pluck('id');
 
-        $startAt = Carbon::parse($validated['start_date'])->toDateString();
-        $endAt = Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59';
-
         // Ambil semua entri jurnal untuk akun-akun tersebut
-        $transactions = JournalEntry::whereIn('account_id', $cashAccountIds)
-            ->whereBetween('date', [$startAt, $endAt])
+        $transactionsQuery = JournalEntry::whereIn('account_id', $cashAccountIds)
             ->with('account:id,name,code') // Ambil nama dan kode akunnya
-            ->orderBy('date')
-            ->get();
+            ->orderBy('date');
+
+        if ($request->filled('start_date')) {
+            $transactionsQuery->where('date', '>=', Carbon::parse($validated['start_date'])->toDateString());
+        }
+        if ($request->filled('end_date')) {
+            $transactionsQuery->where('date', '<=', Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59');
+        }
+
+        $transactions = $transactionsQuery->get();
 
         return response()->json($transactions);
     }
     public function finishedGoodsInflow(Request $request)
     {
         $validated = $request->validate([
-            'start_date' => 'required|date',
-            'end_date'   => 'required|date|after_or_equal:start_date',
+            'start_date' => 'nullable|date',
+            'end_date'   => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
         ]);
 
+        $startDate = $request->filled('start_date') ? $validated['start_date'] : null;
+        $endDate = $request->filled('end_date') ? $validated['end_date'] : null;
+
         // 1. Ambil data dari Produksi Internal
-        $fromProduction = Production::where('status', 'completed')
-            ->whereBetween('updated_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])
-            ->with('product:id,name')
+        $productionQuery = Production::where('status', 'completed')
+            ->with('product:id,name');
+
+        if ($startDate !== null) {
+            $productionQuery->where('updated_at', '>=', $startDate . ' 00:00:00');
+        }
+        if ($endDate !== null) {
+            $productionQuery->where('updated_at', '<=', $endDate . ' 23:59:59');
+        }
+
+        $fromProduction = $productionQuery
             ->get()
             ->map(function ($item) {
                 return [
@@ -378,9 +417,14 @@ class ReportController extends Controller
 
         // 2. Ambil data dari Pembelian Produk Jadi
         $fromPurchase = ProductPlanningDetail::where('purchasable_type', Product::class)
-            ->whereHas('productPlanning', function ($query) use ($validated) {
-                $query->where('status', 'completed')
-                    ->whereBetween('updated_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59']);
+            ->whereHas('productPlanning', function ($query) use ($startDate, $endDate) {
+                $query->where('status', 'completed');
+                if ($startDate !== null) {
+                    $query->where('updated_at', '>=', $startDate . ' 00:00:00');
+                }
+                if ($endDate !== null) {
+                    $query->where('updated_at', '<=', $endDate . ' 23:59:59');
+                }
             })
             ->with(['purchasable:id,name', 'productPlanning:id,planning_number,notes'])
             ->get()
@@ -404,15 +448,25 @@ class ReportController extends Controller
     public function productionsReport(Request $request)
     {
         $validated = $request->validate([
-            'start_date' => 'required|date',
-            'end_date'   => 'required|date|after_or_equal:start_date',
+            'start_date' => 'nullable|date',
+            'end_date'   => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
         ]);
 
         $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
-        $productions = Production::whereBetween('created_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59'])
-            ->with(['product:id,name', 'materials.material:id,name'])
-            ->latest()
-            ->paginate($perPage);
+        $query = Production::with(['product:id,name', 'materials.material:id,name']);
+
+        if ($request->filled('start_date')) {
+            $query->where('created_at', '>=', $validated['start_date'] . ' 00:00:00');
+        }
+        if ($request->filled('end_date')) {
+            $query->where('created_at', '<=', $validated['end_date'] . ' 23:59:59');
+        }
+
+        $productions = $query->latest()->paginate($perPage);
 
         return response()->json($productions);
     }
@@ -495,17 +549,24 @@ class ReportController extends Controller
         }
 
         $validated = $request->validate([
-            'start_date' => 'required|date',
-            'end_date'   => 'required|date|after_or_equal:start_date',
+            'start_date' => 'nullable|date',
+            'end_date'   => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
             'account_id' => ['nullable', 'integer', $accountExists], // Filter opsional
         ]);
 
-        $startAt = Carbon::parse($validated['start_date'])->toDateString();
-        $endAt = Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59';
-
-        $query = JournalEntry::whereBetween('date', [$startAt, $endAt])
-            ->with('account:id,name,type,code') // Ambil kode, nama, dan tipe akun
+        $query = JournalEntry::with('account:id,name,type,code') // Ambil kode, nama, dan tipe akun
             ->latest();
+
+        if ($request->filled('start_date')) {
+            $query->where('date', '>=', Carbon::parse($validated['start_date'])->toDateString());
+        }
+        if ($request->filled('end_date')) {
+            $query->where('date', '<=', Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59');
+        }
 
         // Jika ada filter akun, tambahkan ke query
         if ($request->filled('account_id')) {

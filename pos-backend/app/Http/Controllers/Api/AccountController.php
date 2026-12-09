@@ -29,8 +29,11 @@ class AccountController extends Controller
                 ->selectRaw('account_id, COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit')
                 ->groupBy('account_id');
 
-            if ($startDate && $endDate) {
-                $totalsQuery->whereBetween('date', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
+            if ($request->filled('start_date')) {
+                $totalsQuery->where('date', '>=', $startDate . ' 00:00:00');
+            }
+            if ($request->filled('end_date')) {
+                $totalsQuery->where('date', '<=', $endDate . ' 23:59:59');
             }
 
             $totalsByAccount = $totalsQuery->get()->keyBy('account_id');
@@ -204,8 +207,8 @@ class AccountController extends Controller
      */
     public function getTransactions(Request $request, Account $account)
     {
-        $startDate = $request->query('start_date');
-        $endDate = $request->query('end_date');
+        $startDate = $request->filled('start_date') ? $request->query('start_date') : null;
+        $endDate = $request->filled('end_date') ? $request->query('end_date') : null;
         $search = $request->query('search');
 
         $startDateTime = $startDate ? (str_contains($startDate, ' ') ? $startDate : $startDate . ' 00:00:00') : null;
@@ -220,15 +223,12 @@ class AccountController extends Controller
             $expenseQuery = JournalEntry::whereHas('account', fn($q) => $q->where('type', 'Biaya'));
             $allocationQuery = JournalEntry::where('account_id', $account->id);
 
-            if ($startDateTime && $endDateTime) {
-                $revenueQuery->whereBetween('date', [$startDateTime, $endDateTime]);
-                $expenseQuery->whereBetween('date', [$startDateTime, $endDateTime]);
-                $allocationQuery->whereBetween('date', [$startDateTime, $endDateTime]);
-            } elseif ($startDateTime) {
+            if ($startDateTime) {
                 $revenueQuery->where('date', '>=', $startDateTime);
                 $expenseQuery->where('date', '>=', $startDateTime);
                 $allocationQuery->where('date', '>=', $startDateTime);
-            } elseif ($endDateTime) {
+            }
+            if ($endDateTime) {
                 $revenueQuery->where('date', '<=', $endDateTime);
                 $expenseQuery->where('date', '<=', $endDateTime);
                 $allocationQuery->where('date', '<=', $endDateTime);
@@ -245,11 +245,10 @@ class AccountController extends Controller
                   ->orWhere('account_id', $account->id);
             })->with('account');
 
-            if ($startDateTime && $endDateTime) {
-                $allEntriesQuery->whereBetween('date', [$startDateTime, $endDateTime]);
-            } elseif ($startDateTime) {
+            if ($startDateTime) {
                 $allEntriesQuery->where('date', '>=', $startDateTime);
-            } elseif ($endDateTime) {
+            }
+            if ($endDateTime) {
                 $allEntriesQuery->where('date', '<=', $endDateTime);
             }
 
@@ -318,11 +317,10 @@ class AccountController extends Controller
         // Akun Standar (1101, 1102, 1103, 2101, 2102, 3101, 4101, 5101, 5102, 5103, dll)
         $baseQuery = JournalEntry::where('account_id', $account->id);
 
-        if ($startDateTime && $endDateTime) {
-            $baseQuery->whereBetween('date', [$startDateTime, $endDateTime]);
-        } elseif ($startDateTime) {
+        if ($startDateTime) {
             $baseQuery->where('date', '>=', $startDateTime);
-        } elseif ($endDateTime) {
+        }
+        if ($endDateTime) {
             $baseQuery->where('date', '<=', $endDateTime);
         }
 

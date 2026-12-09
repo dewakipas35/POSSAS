@@ -9,7 +9,7 @@ import useAutoRefresh from '../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
 import Pagination from '../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
-import { formatLocalDate, getLocalFirstDayOfMonth, getLocalLastDayOfMonth } from '../../utils/date';
+import { getLocalDateString, getLocalFirstDayOfMonth, getLocalLastDayOfMonth } from '../../utils/date';
 
 const GeneralLedger = () => {
   const [data, setData] = useState([]);
@@ -42,14 +42,21 @@ const GeneralLedger = () => {
   }, []);
 
   const fetchData = async (page = 1, silent = false, perPage = itemsPerPage) => {
+    if (dateRange.start_date && dateRange.end_date && dateRange.start_date > dateRange.end_date) {
+      if (!silent) toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
+      return;
+    }
     if (!silent) setLoading(true);
     try {
-      let url = `/reports/general-ledger?start_date=${dateRange.start_date}&end_date=${dateRange.end_date}&page=${page}&per_page=${perPage}`;
-      if (selectedAccountId) {
-        url += `&account_id=${selectedAccountId}`;
-      }
-      
-      const res = await api.get(url);
+      const params = {
+        page,
+        per_page: perPage
+      };
+      if (dateRange.start_date) params.start_date = dateRange.start_date;
+      if (dateRange.end_date) params.end_date = dateRange.end_date;
+      if (selectedAccountId) params.account_id = selectedAccountId;
+
+      const res = await api.get('/reports/general-ledger', { params });
       setData(res.data?.data || []);
       setTotals({
         debit: res.data?.total_debit || 0,
@@ -63,7 +70,7 @@ const GeneralLedger = () => {
         });
       }
     } catch (error) {
-      toast.error('Gagal mengambil data buku besar');
+      if (!silent) toast.error('Gagal mengambil data buku besar');
       console.error(error);
     } finally {
       if (!silent) setLoading(false);
@@ -71,9 +78,11 @@ const GeneralLedger = () => {
   };
 
   useEffect(() => {
-    if (dateRange.start_date && dateRange.end_date) {
-      fetchData(1);
+    if (dateRange.start_date && dateRange.end_date && dateRange.start_date > dateRange.end_date) {
+      toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
+      return;
     }
+    fetchData(1);
   }, [dateRange.start_date, dateRange.end_date, selectedAccountId]);
 
   useAutoRefresh(() => fetchData(pagination.current_page || 1, true, itemsPerPage), 15000);
@@ -136,7 +145,10 @@ const GeneralLedger = () => {
   };
 
   const selectedAccountInfo = accounts.find(a => String(a.id) === String(selectedAccountId));
-  const hasActiveFilters = Boolean(searchQuery || selectedAccountId);
+  const defaultStartDate = getLocalFirstDayOfMonth();
+  const defaultEndDate = getLocalLastDayOfMonth();
+  const isDateModified = dateRange.start_date !== defaultStartDate || dateRange.end_date !== defaultEndDate;
+  const hasActiveFilters = Boolean(searchQuery || selectedAccountId || isDateModified);
 
   return (
     <div className="animate-fade-in" style={{ paddingBottom: '2rem', color: 'var(--text-main)' }}>
@@ -247,6 +259,10 @@ const GeneralLedger = () => {
                 onClick={() => {
                   setSearchQuery('');
                   setSelectedAccountId('');
+                  setDateRange({
+                    start_date: getLocalFirstDayOfMonth(),
+                    end_date: getLocalLastDayOfMonth()
+                  });
                 }}
                 className="dt-action-btn"
                 style={{ height: '32px' }}
@@ -257,6 +273,24 @@ const GeneralLedger = () => {
             )}
           </div>
         </div>
+
+        {searchQuery.trim() && (
+          <div style={{
+            padding: '6px 16px',
+            fontSize: '12px',
+            color: 'var(--text-muted)',
+            backgroundColor: 'var(--bg-subtle)',
+            borderBottom: '1px solid var(--border)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px'
+          }}>
+            <Search size={12} style={{ flexShrink: 0 }} />
+            <span>
+              Pencarian menyaring data pada halaman aktif ({filteredData.length} dari {data.length} entri di halaman {pagination.current_page}).
+            </span>
+          </div>
+        )}
 
         {/* Date Filter Sub-bar */}
         <div style={{
@@ -274,12 +308,12 @@ const GeneralLedger = () => {
                 <DatePicker
                   selected={dateRange.start_date ? new Date(dateRange.start_date) : null}
                   onChange={(date) => {
-                    if (date) {
-                      setDateRange({...dateRange, start_date: formatLocalDate(date)});
-                    }
+                    setDateRange(prev => ({ ...prev, start_date: date ? getLocalDateString(date) : '' }));
                   }}
                   dateFormat="dd/MM/yyyy"
                   locale={id}
+                  isClearable
+                  placeholderText="Semua"
                   className="premium-input"
                   wrapperClassName="w-full"
                   popperPlacement="bottom-start"
@@ -295,12 +329,12 @@ const GeneralLedger = () => {
                 <DatePicker
                   selected={dateRange.end_date ? new Date(dateRange.end_date) : null}
                   onChange={(date) => {
-                    if (date) {
-                      setDateRange({...dateRange, end_date: formatLocalDate(date)});
-                    }
+                    setDateRange(prev => ({ ...prev, end_date: date ? getLocalDateString(date) : '' }));
                   }}
                   dateFormat="dd/MM/yyyy"
                   locale={id}
+                  isClearable
+                  placeholderText="Semua"
                   className="premium-input"
                   wrapperClassName="w-full"
                   popperPlacement="bottom-start"
@@ -416,9 +450,11 @@ const GeneralLedger = () => {
             currentPage={pagination.current_page}
             totalItems={pagination.total}
             itemsPerPage={itemsPerPage}
+            resetPageOnLimitChange={false}
             onPageChange={(page) => fetchData(page)}
             onItemsPerPageChange={(limit) => {
               setItemsPerPage(limit);
+              setPagination(prev => ({ ...prev, current_page: 1 }));
               fetchData(1, false, limit);
             }}
             label="jurnal"

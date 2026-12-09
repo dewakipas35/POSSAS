@@ -9,11 +9,11 @@ import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import Pagination from '../../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
-import { formatLocalDate, getLocalFirstDayOfMonth, getLocalToday } from '../../../utils/date';
+import { getLocalDateString, getLocalFirstDayOfMonth, getLocalToday } from '../../../utils/date';
 
 const CashFlow = () => {
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+    const [startDate, setStartDate] = useState(() => getLocalFirstDayOfMonth());
+    const [endDate, setEndDate] = useState(() => getLocalToday());
     const [searchQuery, setSearchQuery] = useState('');
     const [data, setData] = useState({
         operational: [],
@@ -26,39 +26,29 @@ const CashFlow = () => {
     const [itemsPerPage, setItemsPerPage] = useState(10);
 
     const fetchCashFlow = async (silent = false) => {
-        if (!startDate || !endDate) return;
-        if (new Date(startDate) > new Date(endDate)) {
-            toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
+        if (startDate && endDate && startDate > endDate) {
+            if (!silent) toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
             return;
         }
         if (!silent) setLoading(true);
         try {
-            const response = await api.get('/reports/cash-flow', {
-                params: {
-                    start_date: startDate,
-                    end_date: endDate
-                }
-            });
+            const params = {};
+            if (startDate) params.start_date = startDate;
+            if (endDate) params.end_date = endDate;
+            const response = await api.get('/reports/cash-flow', { params });
             setData(response.data?.data || response.data);
         } catch (error) {
             console.error('Error fetching cash flow:', error);
-            toast.error('Gagal memuat laporan arus kas');
+            if (!silent) toast.error('Gagal memuat laporan arus kas');
         } finally {
             if (!silent) setLoading(false);
         }
     };
 
-    useAutoRefresh(fetchCashFlow, 30000);
+    useAutoRefresh(() => fetchCashFlow(true), 30000);
 
     useEffect(() => {
-        setStartDate(getLocalFirstDayOfMonth());
-        setEndDate(getLocalToday());
-    }, []);
-
-    useEffect(() => {
-        if (startDate && endDate) {
-            fetchCashFlow();
-        }
+        fetchCashFlow();
     }, [startDate, endDate]);
 
     const formatCurrency = (amount) => {
@@ -181,13 +171,13 @@ const CashFlow = () => {
                                     <DatePicker
                                         selected={startDate ? new Date(startDate) : null}
                                         onChange={(date) => {
-                                            if (date) {
-                                                setStartDate(formatLocalDate(date));
-                                                setCurrentPage(1);
-                                            }
+                                            setStartDate(date ? getLocalDateString(date) : '');
+                                            setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
                                         locale={id}
+                                        isClearable
+                                        placeholderText="Semua"
                                         className="premium-input"
                                         wrapperClassName="w-full"
                                         popperPlacement="bottom-start"
@@ -204,13 +194,13 @@ const CashFlow = () => {
                                     <DatePicker
                                         selected={endDate ? new Date(endDate) : null}
                                         onChange={(date) => {
-                                            if (date) {
-                                                setEndDate(formatLocalDate(date));
-                                                setCurrentPage(1);
-                                            }
+                                            setEndDate(date ? getLocalDateString(date) : '');
+                                            setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
                                         locale={id}
+                                        isClearable
+                                        placeholderText="Semua"
                                         className="premium-input"
                                         wrapperClassName="w-full"
                                         popperPlacement="bottom-start"

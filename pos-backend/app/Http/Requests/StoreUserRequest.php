@@ -18,16 +18,20 @@ class StoreUserRequest extends FormRequest
 
     public function rules(): array
     {
-        $storeId = Auth::user()?->store_id;
+        $isDeveloper = Auth::user()?->hasRole('Developer') ?? false;
+        $targetStoreId = $isDeveloper
+            ? ($this->filled('store_id') ? (int) $this->input('store_id') : null)
+            : Auth::user()?->store_id;
 
         return [
+            'store_id' => ['nullable', 'integer', 'exists:stores,id'],
             'name' => 'required|string|max:255',
             'username' => [
                 'nullable',
                 'string',
                 'max:50',
                 Rule::unique('users', 'username')->where(
-                    fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')
+                    fn ($q) => !empty($targetStoreId) ? $q->where('store_id', $targetStoreId) : $q->whereNull('store_id')
                 ),
             ],
             'email' => ['nullable', 'string', 'email', 'max:255', Rule::unique('users', 'email')],
@@ -58,6 +62,19 @@ class StoreUserRequest extends FormRequest
                     'username',
                     'Minimal satu identitas login (username, email, atau nomor HP) wajib diisi.'
                 );
+            }
+
+            if (Auth::user()?->hasRole('Developer')) {
+                $roles = is_array($this->input('roles')) ? $this->input('roles') : [];
+                $isTargetDeveloper = collect($roles)
+                    ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+
+                if (!$isTargetDeveloper && !$this->filled('store_id')) {
+                    $validator->errors()->add(
+                        'store_id',
+                        'Toko wajib dipilih untuk pengguna dengan role selain Developer.'
+                    );
+                }
             }
         });
     }

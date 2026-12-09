@@ -15,6 +15,13 @@ export function formatLocalDate(date = new Date()) {
 }
 
 /**
+ * Alias for formatLocalDate — returns local `YYYY-MM-DD`.
+ */
+export function getLocalDateString(date = new Date()) {
+  return formatLocalDate(date);
+}
+
+/**
  * Local `YYYY-MM-DD` for today.
  */
 export function getLocalToday() {

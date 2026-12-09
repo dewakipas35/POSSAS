@@ -20,11 +20,15 @@ class UpdateUserRequest extends FormRequest
             ? $routeUser
             : ($routeUser !== null ? \App\Models\User::find($routeUser) : null);
         $targetUserId = $targetUser?->id ?? (is_object($routeUser) ? $routeUser->id : $routeUser);
-        $targetStoreId = $targetUser
-            ? ($targetUser->store_id ?? Auth::user()?->store_id)
+        $isDeveloper = Auth::user()?->hasRole('Developer') ?? false;
+        $targetStoreId = $isDeveloper
+            ? ($this->exists('store_id')
+                ? ($this->filled('store_id') ? (int) $this->input('store_id') : null)
+                : $targetUser?->store_id)
             : Auth::user()?->store_id;
 
         return [
+            'store_id' => ['sometimes', 'nullable', 'integer', 'exists:stores,id'],
             'name' => 'required|string|max:255',
             'username' => [
                 'nullable',
@@ -75,6 +79,24 @@ class UpdateUserRequest extends FormRequest
                     'username',
                     'Minimal satu identitas login (username, email, atau nomor HP) harus tetap terisi.'
                 );
+            }
+
+            if (Auth::user()?->hasRole('Developer')) {
+                $effectiveRoles = $this->exists('roles') && is_array($this->input('roles'))
+                    ? $this->input('roles')
+                    : ($targetUser ? $targetUser->getRoleNames()->all() : []);
+                $isTargetDeveloper = collect($effectiveRoles)
+                    ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+                $effectiveStoreId = $this->exists('store_id')
+                    ? ($this->filled('store_id') ? (int) $this->input('store_id') : null)
+                    : $targetUser?->store_id;
+
+                if (!$isTargetDeveloper && empty($effectiveStoreId)) {
+                    $validator->errors()->add(
+                        'store_id',
+                        'Toko wajib dipilih untuk pengguna dengan role selain Developer.'
+                    );
+                }
             }
         });
     }
