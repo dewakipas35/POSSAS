@@ -18,6 +18,27 @@ class Account extends Model
         'is_cash_account' => 'boolean',
     ];
 
+    protected static function booted(): void
+    {
+        static::saving(function (Account $account) {
+            $isAsset = in_array(strtolower((string) $account->type), ['aset', 'asset'], true);
+            $code = trim((string) $account->code);
+
+            if (!$isAsset || $code === '1103') {
+                $account->is_cash_account = false;
+                return;
+            }
+
+            if (
+                !$account->exists
+                && !array_key_exists('is_cash_account', $account->getAttributes())
+                && in_array($code, ['1101', '1102'], true)
+            ) {
+                $account->is_cash_account = true;
+            }
+        });
+    }
+
     public function journalEntries()
     {
         return $this->hasMany(JournalEntry::class);
