@@ -4,7 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\UpdateSettingRequest;
+use App\Models\Material;
+use App\Models\Product;
+use App\Models\Sale;
 use App\Models\Setting;
+use App\Models\Store;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use OpenApi\Annotations as OA;
@@ -336,20 +340,24 @@ class SettingController extends Controller
 
         $mode = $validated['mode'] ?? 'all_data';
         $storeId = $store->id;
+        $blockedByActivePayout = false;
 
-        // Blokir reset apabila masih ada payout aktif agar tidak merusak rekonsiliasi pencairan dana
-        $hasActivePayouts = DB::table('payout_requests')
-            ->where('store_id', $storeId)
-            ->whereIn('status', ['pending', 'processing', 'needs_reconciliation'])
-            ->exists();
+        DB::transaction(function () use ($storeId, $mode, &$blockedByActivePayout) {
+            // Kunci baris store di dalam transaksi (selaras dengan PayoutController::requestPayout)
+            // agar pengecekan hasActivePayouts tidak race dengan pengajuan payout yang dibuat bersamaan.
+            Store::where('id', $storeId)->lockForUpdate()->firstOrFail();
 
-        if ($hasActivePayouts) {
-            return response()->json([
-                'message' => 'Data toko tidak dapat di-reset karena masih terdapat pengajuan pencairan dana (payout) yang sedang aktif. Harap selesaikan proses pencairan dana terlebih dahulu.',
-            ], 422);
-        }
+            // Blokir reset apabila masih ada payout aktif agar tidak merusak rekonsiliasi pencairan dana
+            $hasActivePayouts = DB::table('payout_requests')
+                ->where('store_id', $storeId)
+                ->whereIn('status', ['pending', 'processing', 'needs_reconciliation'])
+                ->exists();
 
-        DB::transaction(function () use ($storeId, $mode) {
+            if ($hasActivePayouts) {
+                $blockedByActivePayout = true;
+                return;
+            }
+
             // 1. Ambil ID relasi untuk toko ini
             $saleIds = DB::table('sales')->where('store_id', $storeId)->pluck('id');
             $saleReturnIds = DB::table('sale_returns')->where('store_id', $storeId)->pluck('id');
@@ -366,7 +374,7 @@ class SettingController extends Controller
                 DB::table('sale_details')->whereIn('sale_id', $saleIds)->delete();
                 if (Schema::hasTable('activity_log')) {
                     DB::table('activity_log')
-                        ->where('subject_type', 'App\\Models\\Sale')
+                        ->where('subject_type', Sale::class)
                         ->whereIn('subject_id', $saleIds)
                         ->delete();
                 }
@@ -421,13 +429,13 @@ class SettingController extends Controller
                 ->orWhere(function ($q) use ($productIds, $materialIds) {
                     if ($productIds->isNotEmpty()) {
                         $q->where(function ($sq) use ($productIds) {
-                            $sq->where('stockable_type', 'App\\Models\\Product')
+                            $sq->where('stockable_type', Product::class)
                                ->whereIn('stockable_id', $productIds);
                         });
                     }
                     if ($materialIds->isNotEmpty()) {
                         $q->orWhere(function ($sq) use ($materialIds) {
-                            $sq->where('stockable_type', 'App\\Models\\Material')
+                            $sq->where('stockable_type', Material::class)
                                ->whereIn('stockable_id', $materialIds);
                         });
                     }
@@ -454,6 +462,12 @@ class SettingController extends Controller
                 DB::table('materials')->where('store_id', $storeId)->update(['stock' => 0]);
             }
         });
+
+        if ($blockedByActivePayout) {
+            return response()->json([
+                'message' => 'Data toko tidak dapat di-reset karena masih terdapat pengajuan pencairan dana (payout) yang sedang aktif. Harap selesaikan proses pencairan dana terlebih dahulu.',
+            ], 422);
+        }
 
         // Hanya bersihkan cache milik toko ini — JANGAN panggil Cache::flush() global
         Cache::forget("store_{$storeId}_settings");

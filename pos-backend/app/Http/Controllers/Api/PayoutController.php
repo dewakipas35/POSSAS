@@ -359,13 +359,15 @@ class PayoutController extends Controller
                 'payout_type' => PayoutRequest::TYPE_PLATFORM_DEVELOPER,
             ]);
 
-            StoreBroadcaster::dispatch(
-                $lockedStore->id,
-                StoreBroadcaster::EVENT_FINANCE_UPDATED,
-                'payouts',
-                'requested',
-                $payout->id
-            );
+            DB::afterCommit(function () use ($lockedStore, $payout) {
+                StoreBroadcaster::dispatch(
+                    $lockedStore->id,
+                    StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                    'payouts',
+                    'requested',
+                    $payout->id
+                );
+            });
 
             return response()->json([
                 'message' => 'Permintaan penarikan dana sebesar Rp ' . number_format($requestedAmount, 0, ',', '.') . ' (Diterima: Rp ' . number_format($netAmountToTransfer, 0, ',', '.') . ') berhasil diajukan!',
@@ -1030,13 +1032,15 @@ class PayoutController extends Controller
             // Buat Jurnal Akuntansi Otomatis
             $this->recordPayoutJournals($payout);
 
-            StoreBroadcaster::dispatch(
-                $payout->store_id,
-                StoreBroadcaster::EVENT_FINANCE_UPDATED,
-                'payouts',
-                'disbursed',
-                $payout->id
-            );
+            DB::afterCommit(function () use ($payout) {
+                StoreBroadcaster::dispatch(
+                    $payout->store_id,
+                    StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                    'payouts',
+                    'disbursed',
+                    $payout->id
+                );
+            });
 
             return response()->json([
                 'message' => 'Pencairan saldo Midtrans Mandiri sebesar Rp ' . number_format($requestedAmount, 0, ',', '.') . ' berhasil dieksekusi ke rekening bank Anda!',

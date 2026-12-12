@@ -361,7 +361,8 @@ class AuditRound6PolishTest extends TestCase
             'stock' => 10,
         ]);
 
-        // 1. Partial refund (gateway_refunded_amount = 20.000 dari 50.000) -> WAJIB ditolak 422 & arahkan ke mark_refunded
+        // 1. UNBOOKED + Partial refund (gateway_refunded_amount = 20.000 dari 50.000, sesuai R7a):
+        //    accept_payment memotong stok + membukukan penjualan + menjurnal selisih refund 20.000 secara seimbang
         $partialRefundRecon = Sale::withoutGlobalScopes()->create([
             'store_id' => $store->id,
             'user_id' => $superadmin->id,
@@ -387,13 +388,18 @@ class AuditRound6PolishTest extends TestCase
 
         $partialRes = $this->postJson("/api/v1/sales/{$partialRefundRecon->id}/resolve-reconciliation", [
             'action' => 'accept_payment',
-            'note' => 'Coba terima transaksi dengan refund parsial di Midtrans',
+            'note' => 'Terima transaksi late settlement dengan refund parsial 20k di Midtrans',
         ]);
-        $partialRes->assertStatus(422);
-        $this->assertStringContainsString('mark_refunded', (string) $partialRes->json('message'));
-        $this->assertSame('needs_reconciliation', $partialRefundRecon->fresh()->payment_status);
-        $this->assertEquals(10, $product->fresh()->stock);
-        $this->assertSame(0, JournalEntry::withoutGlobalScopes()->where('journalable_type', Sale::class)->where('journalable_id', $partialRefundRecon->id)->count());
+        $partialRes->assertOk();
+        $partialRefundRecon->refresh();
+        $this->assertSame('paid', $partialRefundRecon->payment_status);
+        $this->assertEquals(20000.0, (float) $partialRefundRecon->gateway_refund_journaled_amount);
+        $this->assertEquals(9, $product->fresh()->stock);
+        $partialJournals = JournalEntry::withoutGlobalScopes()
+            ->where('journalable_type', Sale::class)
+            ->where('journalable_id', $partialRefundRecon->id)
+            ->get();
+        $this->assertEqualsWithDelta((float) $partialJournals->sum('debit'), (float) $partialJournals->sum('credit'), 0.01);
 
         // 2. Full refund (gateway_refunded_amount = 50.000 dari 50.000) -> WAJIB ditolak 422 & arahkan ke mark_refunded
         $fullRefundRecon = Sale::withoutGlobalScopes()->create([
@@ -426,7 +432,7 @@ class AuditRound6PolishTest extends TestCase
         $fullRes->assertStatus(422);
         $this->assertStringContainsString('mark_refunded', (string) $fullRes->json('message'));
         $this->assertSame('needs_reconciliation', $fullRefundRecon->fresh()->payment_status);
-        $this->assertEquals(10, $product->fresh()->stock);
+        $this->assertEquals(9, $product->fresh()->stock);
         $this->assertSame(0, JournalEntry::withoutGlobalScopes()->where('journalable_type', Sale::class)->where('journalable_id', $fullRefundRecon->id)->count());
 
         // 3. Tanpa refund (gateway_refunded_amount = 0) -> accept_payment tetap berhasil
@@ -459,7 +465,7 @@ class AuditRound6PolishTest extends TestCase
         ])->assertOk();
 
         $this->assertSame('paid', $cleanRecon->fresh()->payment_status);
-        $this->assertEquals(9, $product->fresh()->stock);
+        $this->assertEquals(8, $product->fresh()->stock);
         $this->assertGreaterThan(0, JournalEntry::withoutGlobalScopes()->where('journalable_type', Sale::class)->where('journalable_id', $cleanRecon->id)->count());
     }
 

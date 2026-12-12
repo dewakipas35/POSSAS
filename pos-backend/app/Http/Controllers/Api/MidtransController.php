@@ -690,7 +690,7 @@ class MidtransController extends Controller
             $lockedSale->save();
 
             if ($deltaRefund > 0.009) {
-                $this->postGatewayRefundMoneyJournals($lockedSale, $deltaRefund, 'Refund Penuh Midtrans');
+                $this->postGatewayRefundMoneyJournals($lockedSale, $deltaRefund, 'Refund Penuh Midtrans', true);
             }
 
             // Kembalikan stok sekali saja + balik jurnal HPP/Persediaan sekali saja
@@ -736,10 +736,14 @@ class MidtransController extends Controller
     /**
      * Jurnal pembalik uang refund/chargeback proporsional:
      * Debit Pendapatan (4101) + Debit PPN (2102), Kredit Bank (1102) + Kredit Diskon (5103).
-     * Dijamin seimbang Debit === Kredit hingga sen terakhir.
+     * Dijamin seimbang Debit === Kredit hingga sen terakhir, serta menambah sales.gateway_refund_journaled_amount.
      */
-    protected function postGatewayRefundMoneyJournals(Sale $sale, float $refundAmount, string $label): void
-    {
+    protected function postGatewayRefundMoneyJournals(
+        Sale $sale,
+        float $refundAmount,
+        string $label,
+        bool $absorbResiduals = false
+    ): void {
         $refundAmount = round($refundAmount, 2);
         if ($refundAmount <= 0) {
             return;
@@ -778,7 +782,9 @@ class MidtransController extends Controller
                 ->sum('credit');
             $remainingDiscount = max(0.0, round($saleDiscount - $alreadyReversedDiscount, 2));
             if ($remainingDiscount > 0) {
-                $discountPortion = min($remainingDiscount, round($refundAmount * ($saleDiscount / $saleFinal), 2));
+                $discountPortion = $absorbResiduals
+                    ? $remainingDiscount
+                    : min($remainingDiscount, round($refundAmount * ($saleDiscount / $saleFinal), 2));
             }
         }
 
@@ -804,7 +810,9 @@ class MidtransController extends Controller
                 ->sum('debit');
             $remainingTax = max(0.0, round($saleTax - $alreadyReversedTax, 2));
             if ($remainingTax > 0) {
-                $taxPortion = min($remainingTax, round($refundAmount * ($saleTax / $saleFinal), 2), $grossReversal);
+                $taxPortion = $absorbResiduals
+                    ? min($remainingTax, $grossReversal)
+                    : min($remainingTax, round($refundAmount * ($saleTax / $saleFinal), 2), $grossReversal);
             }
         }
 
@@ -859,6 +867,13 @@ class MidtransController extends Controller
             'journalable_id' => $sale->id,
             'journalable_type' => Sale::class,
         ]);
+
+        // Catat nominal refund gateway yang benar-benar telah dibukukan ke jurnal
+        $sale->gateway_refund_journaled_amount = round(
+            (float) ($sale->gateway_refund_journaled_amount ?? 0) + $refundAmount,
+            2
+        );
+        $sale->save();
     }
 
     /**
@@ -1376,37 +1391,113 @@ class MidtransController extends Controller
             $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->findOrFail($sale->id);
 
             if ($lockedSale->payment_status !== 'needs_reconciliation') {
-                return null;
+                return ['status' => 'not_needs_reconciliation'];
             }
 
+            $hasOriginalJournal = $lockedSale->journalEntries()->withoutGlobalScopes()->exists();
+            $saleFinal = round((float) $lockedSale->final_amount, 2);
+            $gatewayRefunded = round((float) ($lockedSale->gateway_refunded_amount ?? 0), 2);
+            $alreadyJournaled = round((float) ($lockedSale->gateway_refund_journaled_amount ?? 0), 2);
+            $existingManualRefunds = round((float) $lockedSale->returns()->withoutGlobalScopes()->sum('total_refund_amount'), 2);
+            $unbookedGatewayRefund = round(max(0.0, $gatewayRefunded - $alreadyJournaled), 2);
+
             if ($action === 'accept_payment') {
-                $alreadyGatewayRefunded = (float) ($lockedSale->gateway_refunded_amount ?? 0);
-                if ($alreadyGatewayRefunded > 0) {
+                // Refund penuh di Midtrans tidak pernah boleh diterima sebagai lunas (baik UNBOOKED maupun BOOKED)
+                if ($saleFinal > 0 && $gatewayRefunded >= ($saleFinal - 0.01)) {
                     abort(
                         422,
-                        'Transaksi ini sudah memiliki riwayat refund di Midtrans (Rp ' . number_format($alreadyGatewayRefunded, 0, ',', '.') . ') sehingga tidak dapat diterima sebagai lunas (accept_payment). Gunakan tindakan mark_refunded.'
+                        'Transaksi ini sudah menerima refund penuh di Midtrans sehingga tidak dapat diterima sebagai lunas (accept_payment). Gunakan tindakan mark_refunded.'
                     );
                 }
 
-                $lockedSale->payment_status = 'paid';
-                $lockedSale->save();
+                if (!$hasOriginalJournal) {
+                    // (a) UNBOOKED (late settlement): potong stok + jurnal penjualan + selisih refund gateway yang belum dijurnal
+                    $lockedSale->payment_status = 'paid';
+                    $lockedSale->save();
 
-                $this->deductStock($lockedSale);
-                $this->createAccountingJournals($lockedSale);
+                    $this->deductStock($lockedSale);
+                    $this->createAccountingJournals($lockedSale);
 
-                $events = [
-                    [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $lockedSale->id],
-                    [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $lockedSale->id],
-                    [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $lockedSale->id],
-                ];
+                    if ($unbookedGatewayRefund > 0.009) {
+                        $this->postGatewayRefundMoneyJournals($lockedSale, $unbookedGatewayRefund, 'Refund Parsial Midtrans (Rekonsiliasi)');
+                    }
+
+                    $events = [
+                        [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $lockedSale->id],
+                        [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $lockedSale->id],
+                        [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $lockedSale->id],
+                    ];
+                } else {
+                    // (b) BOOKED (konflik retur manual + refund gateway): stok & jurnal asli sudah ada.
+                    // Batasi pembalikan maksimal sebesar sisa nilai transaksi yang belum dibalik (final - retur manual - sudah dijurnal).
+                    // Kelebihan di atas batas TIDAK dibukukan diam-diam: tolak 422 + Log::critical + activity.
+                    $remainingReversible = round(max(0.0, $saleFinal - $existingManualRefunds - $alreadyJournaled), 2);
+                    if ($unbookedGatewayRefund > ($remainingReversible + 0.01)) {
+                        return [
+                            'status' => 'rejected_excess',
+                            'sale' => $lockedSale,
+                            'unbooked' => $unbookedGatewayRefund,
+                            'remaining_reversible' => $remainingReversible,
+                            'excess' => round($unbookedGatewayRefund - $remainingReversible, 2),
+                            'existing_manual_refunds' => $existingManualRefunds,
+                            'already_journaled' => $alreadyJournaled,
+                        ];
+                    }
+
+                    $toJournal = round(min($unbookedGatewayRefund, $remainingReversible), 2);
+                    if ($toJournal > 0.009) {
+                        $this->postGatewayRefundMoneyJournals($lockedSale, $toJournal, 'Refund Parsial Midtrans (Rekonsiliasi)');
+                    }
+
+                    // Kembalikan ke status 'paid' (selaras dengan PayoutController/ReportController untuk transaksi dengan refund parsial)
+                    $lockedSale->payment_status = 'paid';
+                    $lockedSale->save();
+
+                    $events = [
+                        [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $lockedSale->id],
+                        [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $lockedSale->id],
+                    ];
+                }
             } else {
-                $lockedSale->payment_status = 'refunded';
-                $lockedSale->save();
+                // action === 'mark_refunded'
+                if (!$hasOriginalJournal) {
+                    // (a) UNBOOKED: tandai refunded tanpa jurnal & tanpa pemotongan/restorasi stok
+                    $lockedSale->payment_status = 'refunded';
+                    $lockedSale->save();
 
-                $events = [
-                    [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'refunded', $lockedSale->id],
-                    [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'refunded', $lockedSale->id],
-                ];
+                    $events = [
+                        [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'refunded', $lockedSale->id],
+                        [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'refunded', $lockedSale->id],
+                    ];
+                } else {
+                    // (b) BOOKED: balik sisa pendapatan/PPN/diskon/bank yang BELUM dibalik (final - retur manual - sudah dijurnal),
+                    // kembalikan stok hanya sisa yang belum diretur (idempoten), dan balik sisa HPP jika ada stok yang direstorasi.
+                    $remainingToReverse = round(max(0.0, $saleFinal - $existingManualRefunds - $alreadyJournaled), 2);
+                    if ($remainingToReverse > 0.009) {
+                        $this->postGatewayRefundMoneyJournals(
+                            $lockedSale,
+                            $remainingToReverse,
+                            'Refund Penuh Midtrans (Rekonsiliasi)',
+                            true
+                        );
+                    }
+
+                    $restored = $this->restoreStockIfDeducted($lockedSale);
+                    if ($restored) {
+                        $this->postGatewayRefundCogsJournals($lockedSale);
+                    }
+
+                    $lockedSale->payment_status = 'refunded';
+                    $lockedSale->save();
+
+                    $events = [
+                        [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'refunded', $lockedSale->id],
+                        [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'refunded', $lockedSale->id],
+                    ];
+                    if ($restored) {
+                        $events[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_restored', $lockedSale->id];
+                    }
+                }
             }
 
             if (function_exists('activity')) {
@@ -1415,17 +1506,23 @@ class MidtransController extends Controller
                     ->causedBy($actor)
                     ->withProperties([
                         'reconciliation_action' => $action,
+                        'reconciliation_origin' => $hasOriginalJournal ? 'booked' : 'unbooked',
                         'note' => $cleanNote,
                         'new_payment_status' => $lockedSale->payment_status,
+                        'gateway_refunded_amount' => (float) $lockedSale->gateway_refunded_amount,
+                        'gateway_refund_journaled_amount' => (float) $lockedSale->gateway_refund_journaled_amount,
                     ])
-                    ->log("Rekonsiliasi transaksi #{$lockedSale->id}: {$action} ({$cleanNote})");
+                    ->log("Rekonsiliasi transaksi #{$lockedSale->id} (" . ($hasOriginalJournal ? 'BOOKED' : 'UNBOOKED') . "): {$action} ({$cleanNote})");
             }
 
             Log::info('Sale reconciliation resolved', [
                 'sale_id' => $lockedSale->id,
                 'store_id' => $lockedSale->store_id,
+                'origin' => $hasOriginalJournal ? 'booked' : 'unbooked',
                 'action' => $action,
                 'new_status' => $lockedSale->payment_status,
+                'gateway_refunded_amount' => (float) $lockedSale->gateway_refunded_amount,
+                'gateway_refund_journaled_amount' => (float) $lockedSale->gateway_refund_journaled_amount,
                 'resolved_by' => $actor->id,
                 'note' => $cleanNote,
             ]);
@@ -1434,22 +1531,70 @@ class MidtransController extends Controller
                 StoreBroadcaster::dispatchMany($lockedSale->store_id, $events);
             });
 
-            return $lockedSale->fresh()->load(['details.product', 'paymentMethod']);
+            return [
+                'status' => 'resolved',
+                'origin' => $hasOriginalJournal ? 'booked' : 'unbooked',
+                'sale' => $lockedSale->fresh()->load(['details.product', 'paymentMethod']),
+            ];
         });
 
-        if (!$result) {
+        if (($result['status'] ?? null) === 'not_needs_reconciliation') {
             return response()->json([
                 'message' => 'Transaksi ini tidak berada dalam status perlu rekonsiliasi.',
             ], 422);
         }
 
-        $msg = $action === 'accept_payment'
-            ? 'Pembayaran diterima (paid), stok telah dipotong, dan jurnal telah dibukukan.'
-            : 'Transaksi ditandai telah direfund (refunded) tanpa pemotongan stok.';
+        if (($result['status'] ?? null) === 'rejected_excess') {
+            $rejectedSale = $result['sale'];
+            $excess = (float) $result['excess'];
+            $unbooked = (float) $result['unbooked'];
+            $remainingReversible = (float) $result['remaining_reversible'];
+
+            Log::critical('[MIDTRANS_RECONCILIATION_OVER_REFUND_EXCESS] accept_payment ditolak pada transaksi BOOKED karena selisih refund gateway melebihi sisa nilai transaksi yang boleh dibalik.', [
+                'sale_id' => $rejectedSale->id,
+                'store_id' => $rejectedSale->store_id,
+                'unbooked_gateway_refund' => $unbooked,
+                'remaining_reversible' => $remainingReversible,
+                'excess_over_refund' => $excess,
+                'existing_manual_refunds' => $result['existing_manual_refunds'],
+                'gateway_refund_journaled_amount' => $result['already_journaled'],
+                'actor_id' => $actor->id,
+                'note' => $cleanNote,
+            ]);
+
+            if (function_exists('activity')) {
+                activity('Sale')
+                    ->performedOn($rejectedSale)
+                    ->causedBy($actor)
+                    ->withProperties([
+                        'reconciliation_action' => $action,
+                        'unbooked_gateway_refund' => $unbooked,
+                        'remaining_reversible' => $remainingReversible,
+                        'excess_over_refund' => $excess,
+                        'note' => $cleanNote,
+                    ])
+                    ->log("Rekonsiliasi accept_payment Sale #{$rejectedSale->id} ditolak: kelebihan over-refund Rp {$excess} melebihi batas sisa Rp {$remainingReversible}.");
+            }
+
+            return response()->json([
+                'message' => 'Kelebihan refund gateway sebesar Rp ' . number_format($excess, 0, ',', '.') . ' melebihi sisa nilai transaksi yang boleh dibalik (Rp ' . number_format($remainingReversible, 0, ',', '.') . ') setelah memperhitungkan retur manual dan jurnal refund sebelumnya. Gunakan tindakan mark_refunded atau selesaikan selisih lebih secara manual.',
+            ], 422);
+        }
+
+        $isBooked = ($result['origin'] ?? 'unbooked') === 'booked';
+        if ($action === 'accept_payment') {
+            $msg = $isBooked
+                ? 'Rekonsiliasi diterima (paid); hanya selisih refund gateway yang belum dijurnal yang dibukukan tanpa pemotongan stok ulang.'
+                : 'Pembayaran diterima (paid), stok telah dipotong, dan jurnal telah dibukukan.';
+        } else {
+            $msg = $isBooked
+                ? 'Transaksi ditandai telah direfund (refunded); sisa pendapatan/PPN/HPP telah dibalik dan sisa stok yang belum diretur telah dikembalikan.'
+                : 'Transaksi ditandai telah direfund (refunded) tanpa pemotongan stok.';
+        }
 
         return response()->json([
             'message' => $msg,
-            'data' => $result,
+            'data' => $result['sale'],
         ]);
     }
 }

@@ -46,8 +46,9 @@ class SaleReturnController extends Controller
             $totalProratedDiscount = 0.0;
             $totalReturnCost = 0.0;
 
-            // Buat record SaleReturn terlebih dahulu dengan nilai sementara
+            // Buat record SaleReturn terlebih dahulu dengan nilai sementara (sertakan store_id eksplisit sebagai pengaman)
             $return = $lockedSale->returns()->create([
+                'store_id' => $storeId,
                 'user_id' => $request->user()->id,
                 'total_refund_amount' => 0,
                 'notes' => $validatedData['notes'] ?? null,
@@ -55,8 +56,14 @@ class SaleReturnController extends Controller
 
             $returnedThisRequest = [];
 
+            // Urutkan details berdasarkan product_id ASC sebelum loop lockForUpdate untuk mencegah deadlock AB-BA
+            $sortedDetails = collect($validatedData['details'])
+                ->sortBy('product_id')
+                ->values()
+                ->all();
+
             // Proses setiap item dalam satu loop yang efisien
-            foreach ($validatedData['details'] as $item) {
+            foreach ($sortedDetails as $item) {
                 // Kunci produk untuk update stok
                 $product = Product::withoutGlobalScopes()
                     ->where('store_id', $storeId)
@@ -303,7 +310,7 @@ class SaleReturnController extends Controller
             }
 
             return $return;
-        });
+        }, 3);
 
         StoreBroadcaster::dispatchMany($saleReturn->store_id ?? $sale->store_id, [
             [StoreBroadcaster::EVENT_SALE_RETURNED, 'sale_returns', 'created', $saleReturn->id],

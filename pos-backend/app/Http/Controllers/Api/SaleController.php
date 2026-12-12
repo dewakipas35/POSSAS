@@ -117,8 +117,8 @@ class SaleController extends Controller
         // Fase A (DB::transaction): validasi stok, lock voucher, buat sale (+ midtrans_order_id untuk Midtrans), lalu COMMIT.
         $sale = DB::transaction(function () use ($validatedData, $request, &$isMidtrans) {
             $productIds = collect($validatedData['details'])->pluck('product_id');
-            // Gunakan lockForUpdate() untuk mengunci row produk selama transaksi (mencegah race condition)
-            $products = Product::whereIn('id', $productIds)->lockForUpdate()->get()->keyBy('id');
+            // Gunakan orderBy('id')->lockForUpdate() agar penguncian baris produk selalu deterministik (cegah deadlock AB-BA)
+            $products = Product::whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $totalAmount = 0;
             $totalCost = 0;
             foreach ($validatedData['details'] as $detail) {

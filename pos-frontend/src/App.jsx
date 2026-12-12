@@ -5,6 +5,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import SuperadminLayout from './components/layouts/SuperadminLayout';
 import toast, { Toaster, ToastBar } from 'react-hot-toast';
 import { Loader2 } from 'lucide-react';
+import { usePostLoginRedirect } from './utils/postLoginRedirect';
 
 // Route-level code splitting for faster initial paint & smaller bundles
 const Login = lazy(() => import('./Login'));
@@ -71,30 +72,27 @@ const RouteChangeTracker = () => {
   return null;
 };
 
-const consumePostLoginRedirect = (isDeveloper, isSuperadmin, fallback) => {
-  try {
-    const saved = sessionStorage.getItem('post_login_redirect');
-    if (!saved) return fallback;
-    sessionStorage.removeItem('post_login_redirect');
-    if (!saved.startsWith('/') || saved.startsWith('//')) return fallback;
-    if (saved === '/login' || saved === '/developer/login' || saved === '/register-store') return fallback;
-
-    const isDevPath =
-      saved.startsWith('/superadmin/developer-portal') || saved.startsWith('/superadmin/stores');
-    if (isDeveloper) {
-      return isDevPath ? saved : fallback;
-    }
-    if (isSuperadmin) {
-      return saved.startsWith('/superadmin/') && !isDevPath ? saved : fallback;
-    }
-    return saved.startsWith('/cashier') ? saved : fallback;
-  } catch {
-    return fallback;
-  }
-};
-
 const App = () => {
   const { user, loading } = useAuth();
+
+  const isDeveloper = Boolean(user && (
+    user.role === 'Developer' ||
+    (Array.isArray(user.roles) && user.roles.some((r) => (typeof r === 'string' ? r : r.name) === 'Developer'))
+  ));
+
+  const isSuperadmin = Boolean(user && (
+    user.role === 'Superadmin' ||
+    (Array.isArray(user.roles) && user.roles.some((r) => (typeof r === 'string' ? r : r.name) === 'Superadmin'))
+  ));
+
+  const defaultLanding = isDeveloper ? '/superadmin/developer-portal' : (isSuperadmin ? '/superadmin/dashboard' : '/cashier');
+  const postLoginTarget = usePostLoginRedirect({
+    user,
+    loading,
+    isDeveloper,
+    isSuperadmin,
+    defaultLanding,
+  });
 
   if (loading) {
     return (
@@ -115,19 +113,6 @@ const App = () => {
       </div>
     );
   }
-
-  const isDeveloper = user && (
-    user.role === 'Developer' ||
-    (Array.isArray(user.roles) && user.roles.some((r) => (typeof r === 'string' ? r : r.name) === 'Developer'))
-  );
-
-  const isSuperadmin = user && (
-    user.role === 'Superadmin' ||
-    (Array.isArray(user.roles) && user.roles.some((r) => (typeof r === 'string' ? r : r.name) === 'Superadmin'))
-  );
-
-  const defaultLanding = isDeveloper ? '/superadmin/developer-portal' : (isSuperadmin ? '/superadmin/dashboard' : '/cashier');
-  const postLoginTarget = user ? consumePostLoginRedirect(isDeveloper, isSuperadmin, defaultLanding) : defaultLanding;
 
   return (
     <Router>

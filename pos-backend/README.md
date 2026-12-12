@@ -99,10 +99,57 @@ Urutan wajib saat deploy ke server staging/production yang sudah memiliki data l
    php artisan route:cache
    php artisan up
    ```
-7. **Pastikan cron scheduler Laravel aktif** (`* * * * * php artisan schedule:run`) agar pembersihan token Sanctum kedaluwarsa (`sanctum:prune-expired --hours=24`) dan pembatalan penjualan gateway yatim (`sales:cancel-orphan-gateway-sales`, tiap 5 menit) berjalan otomatis.
+7. **Pastikan cron scheduler Laravel aktif** (`* * * * * php artisan schedule:run`) agar pembersihan token Sanctum kedaluwarsa (`sanctum:prune-expired --hours=24`), pembatalan penjualan gateway yatim (`sales:cancel-orphan-gateway-sales`, tiap 5 menit), dan sinkronisasi status pencairan IRIS (`payouts:sync-iris`, tiap 5 menit) berjalan otomatis.
 8. **Konfigurasi `TRUSTED_PROXIES` di `.env` (WAJIB bila di belakang Nginx / Cloudflare / Load Balancer)**:
    - Default `TRUSTED_PROXIES` kosong (`null`) agar klien langsung tidak bisa memalsukan `X-Forwarded-For`.
    - Jika server berjalan di belakang reverse proxy (mis. Nginx lokal `127.0.0.1` atau subnet proxy/Cloudflare), WAJIB isi `TRUSTED_PROXIES=127.0.0.1` (atau daftar IP/CIDR proxy dipisah koma) agar `$request->ip()` membaca IP asli klien dan rate limiter per-IP tidak mengunci semua pengguna secara bersamaan. Setelah mengubah `.env`, jalankan ulang `php artisan config:cache`.
+9. **Checklist Audit `payment_methods` (`is_gateway = 1` per toko) pasca-migrasi**:
+   - Setelah `php artisan migrate --force`, jalankan query pemeriksaan berikut di MySQL/MariaDB untuk memastikan setiap toko hanya menandai metode Midtrans/QRIS dinamis yang benar sebagai `is_gateway = 1` (bukan QRIS Statis/Manual/Offline atau metode kas):
+     ```sql
+     -- 1) Ringkasan jumlah metode is_gateway = 1 per toko (waspadai toko dengan 0 atau > 1 metode gateway)
+     SELECT
+         s.id AS store_id,
+         s.code AS store_code,
+         s.name AS store_name,
+         COUNT(pm.id) AS gateway_method_count,
+         GROUP_CONCAT(CONCAT(pm.id, ':', pm.name, ' [type=', pm.type, ', sys=', pm.is_system, ', code=', COALESCE(pm.system_code, 'NULL'), ']') SEPARATOR ' | ') AS gateway_methods
+     FROM stores s
+     LEFT JOIN payment_methods pm
+         ON pm.store_id = s.id
+         AND pm.is_gateway = 1
+     GROUP BY s.id, s.code, s.name
+     ORDER BY gateway_method_count DESC, s.id ASC;
+
+     -- 2) Deteksi anomali: metode bertanda is_gateway = 1 yang namanya mengindikasikan statis/manual/offline atau bertipe cash
+     SELECT id, store_id, name, type, is_gateway, is_system, system_code, is_active
+     FROM payment_methods
+     WHERE is_gateway = 1
+       AND (
+           LOWER(type) = 'cash'
+           OR LOWER(name) LIKE '%statis%'
+           OR LOWER(name) LIKE '%static%'
+           OR LOWER(name) LIKE '%manual%'
+           OR LOWER(name) LIKE '%offline%'
+       )
+     ORDER BY store_id, id;
+     ```
+   - **Cara memperbaiki anomali data (JANGAN pernah mengedit migrasi lama yang sudah pernah berjalan di produksi):**
+     - Karena tabel `migrations` mencatat file migrasi lama sudah tereksekusi, mengedit migrasi lama **tidak akan pernah dijalankan ulang** pada database produksi yang sudah berjalan dan berisiko merusak konsistensi antar-environment.
+     - Lakukan koreksi melalui **migrasi data baru yang idempoten** (contoh: `php artisan make:migration fix_store_gateway_payment_methods_flags`) **atau** melalui **Artisan command sekali-jalan terpisah** (dengan opsi `--dry-run`, `--store-id=...`, transaksi `DB::transaction`, dan pencatatan `Log::info`). Contoh pola perbaikan aman di migrasi data / Artisan command terpisah:
+       ```php
+       DB::transaction(function () use ($targetIds) {
+           DB::table('payment_methods')
+               ->whereIn('id', $targetIds)
+               ->where('is_gateway', true)
+               ->update([
+                   'is_gateway' => false,
+                   'is_system' => false,
+                   'system_code' => null,
+                   'updated_at' => now(),
+               ]);
+       });
+       ```
+     - Setelah koreksi selesai, jalankan ulang query pemeriksaan #1 dan #2 di atas untuk memastikan `gateway_method_count` setiap toko sudah sesuai dan anomali bernilai `0` baris.
 
 ---
 
