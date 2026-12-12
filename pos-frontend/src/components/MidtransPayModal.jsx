@@ -13,13 +13,17 @@ const MidtransPayModal = ({
   onPaymentSuccess
 }) => {
   const [status, setStatus] = useState('waiting'); // 'waiting' | 'paid' | 'expired' | 'error'
+  const [errorMessage, setErrorMessage] = useState('');
   const [timeLeft, setTimeLeft] = useState(300); // 5 minutes
   const [isChecking, setIsChecking] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const pollIntervalRef = useRef(null);
   const countdownTimerRef = useRef(null);
   const timeoutsRef = useRef(new Set());
   const isResolvedRef = useRef(false);
+  const isCancellingRef = useRef(false);
   const isMountedRef = useRef(true);
+  const timeLeftRef = useRef(300);
 
   const isDemoMode = snapData?.is_demo || snapData?.token?.startsWith('DEMO-');
 
@@ -83,12 +87,92 @@ const MidtransPayModal = ({
       if (e?.response?.status === 401) {
         clearAllTimers();
         isResolvedRef.current = true;
+        setErrorMessage('Sesi login berakhir saat memverifikasi pembayaran. Silakan login kembali.');
         setStatus('error');
         toast.error('Sesi berakhir saat memverifikasi pembayaran. Silakan login kembali.');
         return;
       }
+      if (e?.response?.status === 422) {
+        clearAllTimers();
+        isResolvedRef.current = true;
+        const msg = e.response?.data?.message || 'Nominal pembayaran tidak sesuai dengan transaksi.';
+        setErrorMessage(msg);
+        setStatus('error');
+        toast.error(msg);
+        return;
+      }
       if (attempt < 3 && !isResolvedRef.current && isMountedRef.current) {
         scheduleTimeout(() => verifyPaymentWithServer(attempt + 1), 1500);
+      }
+    }
+  };
+
+  // Pembatalan aman terhadap race condition pelunasan:
+  // Jika pelanggan baru saja melunasi saat kasir batal / waktu habis, backend mengembalikan
+  // HTTP 422 { already_paid: true, sale }. Wajib selesaikan sebagai PAID agar tidak terjadi double-charge!
+  const cancelPendingSaleSafely = async ({ fromTimeout = false } = {}) => {
+    if (isResolvedRef.current || isCancellingRef.current) return;
+    isCancellingRef.current = true;
+    if (isMountedRef.current) setIsCancelling(true);
+    clearAllTimers();
+
+    const saleId = sale?.id || snapData?.order_id?.split('-')[1];
+    if (!saleId) {
+      isResolvedRef.current = true;
+      isCancellingRef.current = false;
+      if (isMountedRef.current) {
+        setIsCancelling(false);
+        if (fromTimeout) {
+          setStatus('expired');
+        } else {
+          onClose();
+        }
+      }
+      return;
+    }
+
+    try {
+      const res = await api.post(`/sales/${saleId}/cancel`);
+      if (!isMountedRef.current) return;
+
+      if (res.data?.already_paid || res.data?.status === 'paid') {
+        isCancellingRef.current = false;
+        setIsCancelling(false);
+        handlePaid(res.data?.sale || sale);
+        return;
+      }
+
+      isResolvedRef.current = true;
+      isCancellingRef.current = false;
+      setIsCancelling(false);
+      if (fromTimeout) {
+        setStatus('expired');
+      } else {
+        onClose();
+      }
+    } catch (e) {
+      if (!isMountedRef.current) return;
+      isCancellingRef.current = false;
+      setIsCancelling(false);
+
+      const errData = e?.response?.data;
+      if (
+        e?.response?.status === 422 &&
+        (errData?.already_paid || errData?.status === 'paid')
+      ) {
+        handlePaid(errData?.sale || sale);
+        return;
+      }
+
+      // Jika gagal karena jaringan/error lain saat klik Batal, jangan biarkan modal hang
+      isResolvedRef.current = true;
+      if (fromTimeout) {
+        setStatus('expired');
+      } else {
+        if (errData?.message) {
+          toast.error(errData.message);
+        }
+        onClose();
       }
     }
   };
@@ -102,37 +186,36 @@ const MidtransPayModal = ({
 
     let isEffectCancelled = false;
     isResolvedRef.current = false;
+    isCancellingRef.current = false;
+    timeLeftRef.current = 300;
     setStatus('waiting');
+    setErrorMessage('');
+    setIsCancelling(false);
     setTimeLeft(300);
 
-    // Countdown timer (berjalan di mode demo maupun live)
+    // Countdown timer (side-effect pembatalan dijalankan di luar updater React)
     countdownTimerRef.current = setInterval(() => {
-      setTimeLeft(prev => {
-        if (isResolvedRef.current) return prev;
-        if (prev <= 1) {
-          clearAllTimers();
-          isResolvedRef.current = true;
-          setStatus('expired');
-          const saleId = sale?.id || snapData?.order_id?.split('-')[1];
-          if (saleId) {
-            api.post(`/sales/${saleId}/cancel`).catch(() => {});
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
+      if (isResolvedRef.current || isCancellingRef.current) return;
+      if (timeLeftRef.current <= 1) {
+        timeLeftRef.current = 0;
+        setTimeLeft(0);
+        cancelPendingSaleSafely({ fromTimeout: true });
+        return;
+      }
+      timeLeftRef.current -= 1;
+      setTimeLeft(timeLeftRef.current);
     }, 1000);
 
     // Realtime Polling untuk status pembayaran
     const saleId = sale?.id || snapData?.order_id?.split('-')[1];
     if (saleId) {
       pollIntervalRef.current = setInterval(async () => {
-        if (isResolvedRef.current) {
-          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+        if (isResolvedRef.current || isCancellingRef.current) {
+          if (isResolvedRef.current && pollIntervalRef.current) clearInterval(pollIntervalRef.current);
           return;
         }
         try {
-          const res = await api.get(`/sales/${saleId}/status`);
+          const res = await api.get(`/sales/${saleId}/status`, { skipDedup: true });
           if (isResolvedRef.current || isEffectCancelled) return;
 
           if (res.data?.status === 'paid') {
@@ -146,8 +229,16 @@ const MidtransPayModal = ({
           if (e?.response?.status === 401) {
             clearAllTimers();
             isResolvedRef.current = true;
+            setErrorMessage('Sesi login berakhir. Pengecekan pembayaran QRIS dihentikan, silakan login kembali.');
             setStatus('error');
             toast.error('Sesi login berakhir. Pengecekan pembayaran QRIS dihentikan, silakan login kembali.');
+          } else if (e?.response?.status === 422) {
+            clearAllTimers();
+            isResolvedRef.current = true;
+            const msg = e.response?.data?.message || 'Nominal pembayaran tidak sesuai dengan transaksi.';
+            setErrorMessage(msg);
+            setStatus('error');
+            toast.error(msg);
           }
         }
       }, 3000);
@@ -295,26 +386,25 @@ const MidtransPayModal = ({
   };
 
   const handleCloseOrCancel = async () => {
+    if (isCancellingRef.current) return;
     if (status === 'waiting' && !isResolvedRef.current) {
-      isResolvedRef.current = true;
-      clearAllTimers();
-      const saleId = sale?.id || snapData?.order_id?.split('-')[1];
-      if (saleId) {
-        try {
-          await api.post(`/sales/${saleId}/cancel`);
-        } catch (e) {
-          // ignore
-        }
-      }
+      await cancelPendingSaleSafely({ fromTimeout: false });
+      return;
     }
     onClose();
   };
 
   const reopenSnap = () => {
-    if (!isDemoMode && window.snap && snapData?.token && !isResolvedRef.current) {
+    if (!isDemoMode && window.snap && snapData?.token && !isResolvedRef.current && !isCancellingRef.current) {
       window.snap.pay(snapData.token, {
         onSuccess: () => verifyPaymentWithServer(1),
-        onError: () => toast.error('Pembayaran gagal.'),
+        onPending: () => {
+          // Masih menunggu, lanjutkan polling latar belakang
+        },
+        onError: () => toast.error('Pembayaran gagal atau dibatalkan.'),
+        onClose: () => {
+          // Popup Snap ditutup, polling tetap aktif
+        },
       });
     }
   };
@@ -531,12 +621,13 @@ const MidtransPayModal = ({
 
                 <button
                   onClick={handleCloseOrCancel}
+                  disabled={isCancelling}
                   className="btn-outline"
                   style={{
                     padding: '0.6rem',
                     borderRadius: '10px',
                     fontWeight: '600',
-                    cursor: 'pointer',
+                    cursor: isCancelling ? 'not-allowed' : 'pointer',
                     background: 'transparent',
                     border: '1px solid var(--border)',
                     color: 'var(--text-muted)',
@@ -546,7 +637,8 @@ const MidtransPayModal = ({
                     gap: '0.5rem'
                   }}
                 >
-                  <X size={16} /> Batal / Ganti Metode Bayar
+                  {isCancelling ? <Loader2 size={16} className="animate-spin" /> : <X size={16} />}
+                  {isCancelling ? 'Memeriksa & Membatalkan...' : 'Batal / Ganti Metode Bayar'}
                 </button>
               </div>
             </>
@@ -601,6 +693,38 @@ const MidtransPayModal = ({
                 style={{ marginTop: '0.5rem', padding: '0.6rem 1.25rem', borderRadius: '8px' }}
               >
                 Tutup & Kembali
+              </button>
+            </div>
+          )}
+
+          {status === 'error' && (
+            <div style={{ padding: '1rem 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
+              <div style={{
+                width: '64px',
+                height: '64px',
+                borderRadius: '50%',
+                background: '#fee2e2',
+                color: '#dc2626',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <AlertCircle size={40} />
+              </div>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: '800', color: '#dc2626' }}>
+                  Verifikasi Pembayaran Terhenti
+                </h2>
+                <p style={{ margin: '0.5rem 0 0 0', color: 'var(--text-muted, #64748b)', fontSize: '0.85rem' }}>
+                  {errorMessage || 'Terjadi gangguan saat memeriksa status pembayaran. Periksa riwayat transaksi sebelum menagih ulang pelanggan.'}
+                </p>
+              </div>
+              <button
+                onClick={onClose}
+                className="btn-outline"
+                style={{ marginTop: '0.5rem', padding: '0.6rem 1.25rem', borderRadius: '8px' }}
+              >
+                Tutup
               </button>
             </div>
           )}

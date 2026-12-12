@@ -62,6 +62,9 @@ api.interceptors.request.use((config) => {
     const cached = etagCache.get(cacheKey);
     if (cached?.etag && !config.headers['If-None-Match']) {
       config.headers['If-None-Match'] = cached.etag;
+      // Snapshot cached data onto request config so concurrent etagCache.clear()
+      // cannot leave a 304 Not Modified response with an empty string body.
+      config._etagCachedData = cached.data;
     }
   } else if (['post', 'put', 'patch', 'delete'].includes(method)) {
     etagCache.clear();
@@ -69,6 +72,22 @@ api.interceptors.request.use((config) => {
 
   return config;
 });
+
+let isRedirectingOn401 = false;
+
+function parseRetryAfterSeconds(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const asInt = Number.parseInt(String(raw).trim(), 10);
+  if (Number.isFinite(asInt) && String(asInt) === String(raw).trim() && asInt > 0) {
+    return asInt;
+  }
+  const parsedDate = Date.parse(String(raw));
+  if (Number.isFinite(parsedDate)) {
+    const delta = Math.ceil((parsedDate - Date.now()) / 1000);
+    return delta > 0 ? delta : null;
+  }
+  return null;
+}
 
 api.interceptors.response.use(
   (response) => {
@@ -78,8 +97,10 @@ api.interceptors.response.use(
     if (method === 'get' && cacheKey) {
       if (response.status === 304) {
         const cached = etagCache.get(cacheKey);
-        if (cached) {
+        if (cached && cached.data !== undefined) {
           response.data = cached.data;
+        } else if (response.config?._etagCachedData !== undefined) {
+          response.data = response.config._etagCachedData;
         }
       } else if (response.status === 200) {
         const etag = response.headers?.etag || response.headers?.ETag;
@@ -100,32 +121,35 @@ api.interceptors.response.use(
           reqUrl.includes('/auth/') ||
           reqUrl.includes('/register-store');
 
-        if (!isPublicAuthRequest && localStorage.getItem('token')) {
+        const isAlreadyOnLogin =
+          window.location.pathname === '/login' ||
+          window.location.pathname === '/developer/login';
+
+        if (!isPublicAuthRequest && !isAlreadyOnLogin && !isRedirectingOn401) {
+          isRedirectingOn401 = true;
+          setTimeout(() => {
+            isRedirectingOn401 = false;
+          }, 10000);
+
           localStorage.removeItem('token');
           localStorage.removeItem('token_expires_at');
           clearApiCache();
 
           const currentPath = `${window.location.pathname}${window.location.search}`;
-          const isAlreadyOnLogin =
-            window.location.pathname === '/login' ||
-            window.location.pathname === '/developer/login';
-
-          if (!isAlreadyOnLogin) {
-            try {
-              sessionStorage.setItem('post_login_redirect', currentPath);
-              sessionStorage.setItem('session_expired_message', 'Sesi berakhir. Silakan login kembali.');
-            } catch {
-              // ignore storage quota errors
-            }
-            window.dispatchEvent(new CustomEvent('auth:session-expired'));
-            const loginTarget =
-              window.location.pathname.startsWith('/superadmin/developer') ||
-              window.location.pathname.startsWith('/superadmin/stores') ||
-              window.location.pathname.startsWith('/developer')
-                ? '/developer/login'
-                : '/login';
-            window.location.assign(loginTarget);
+          try {
+            sessionStorage.setItem('post_login_redirect', currentPath);
+            sessionStorage.setItem('session_expired_message', 'Sesi berakhir. Silakan login kembali.');
+          } catch {
+            // ignore storage quota errors
           }
+          window.dispatchEvent(new CustomEvent('auth:session-expired'));
+          const loginTarget =
+            window.location.pathname.startsWith('/superadmin/developer') ||
+            window.location.pathname.startsWith('/superadmin/stores') ||
+            window.location.pathname.startsWith('/developer')
+              ? '/developer/login'
+              : '/login';
+          window.location.assign(loginTarget);
         }
       } else if (error.response.status === 422) {
         const data = error.response.data;
@@ -137,22 +161,47 @@ api.interceptors.response.use(
       } else if (error.response.status === 429) {
         const retryAfterRaw =
           error.response.headers?.['retry-after'] ?? error.response.headers?.['Retry-After'];
-        const retryAfterSeconds = Number.parseInt(String(retryAfterRaw ?? ''), 10);
+        const retryAfterSeconds = parseRetryAfterSeconds(retryAfterRaw);
         let waitText = 'beberapa saat';
-        if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+        if (retryAfterSeconds && retryAfterSeconds > 0) {
           waitText =
             retryAfterSeconds >= 60
               ? `${Math.ceil(retryAfterSeconds / 60)} menit (${retryAfterSeconds} detik)`
               : `${retryAfterSeconds} detik`;
         }
+        const existingMessage =
+          typeof error.response.data?.message === 'string'
+            ? error.response.data.message.trim()
+            : '';
+        const isGenericThrottle =
+          !existingMessage || existingMessage.toLowerCase() === 'too many attempts.';
+
         error.response.data = {
-          ...(error.response.data || {}),
-          message: `Terlalu banyak percobaan. Silakan tunggu ${waitText} lalu coba lagi.`,
+          ...(typeof error.response.data === 'object' && error.response.data !== null
+            ? error.response.data
+            : {}),
+          message: isGenericThrottle
+            ? `Terlalu banyak percobaan. Silakan tunggu ${waitText} lalu coba lagi.`
+            : existingMessage,
         };
       } else if (error.response.status >= 500) {
+        const rawData =
+          typeof error.response.data === 'object' && error.response.data !== null
+            ? error.response.data
+            : {};
+        const existingMessage =
+          typeof rawData.message === 'string' ? rawData.message.trim() : '';
+        const looksInternal =
+          !existingMessage ||
+          Boolean(rawData.exception) ||
+          Boolean(rawData.trace) ||
+          /SQLSTATE|PDOException|Stack trace|vendor[\\/]/i.test(existingMessage);
+
         error.response.data = {
-          ...(error.response.data || {}),
-          message: 'Terjadi kesalahan internal pada server. Silakan coba lagi.',
+          ...rawData,
+          message: looksInternal
+            ? 'Terjadi kesalahan internal pada server. Silakan coba lagi.'
+            : existingMessage,
         };
       }
     } else if (error.request) {

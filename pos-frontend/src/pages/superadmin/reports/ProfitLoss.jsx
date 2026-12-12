@@ -11,7 +11,7 @@ import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
-import { getLocalDateString, getLocalFirstDayOfMonth, getLocalLastDayOfMonth } from '../../../utils/date';
+import { getLocalDateString, getLocalFirstDayOfMonth, getLocalLastDayOfMonth, parseLocalDate } from '../../../utils/date';
 
 const ProfitLoss = () => {
   const [startDate, setStartDate] = useState(() => getLocalFirstDayOfMonth());
@@ -254,7 +254,7 @@ const ProfitLoss = () => {
                 <div style={{ position: 'relative', display: 'flex' }}>
                   <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                   <DatePicker
-                    selected={startDate ? new Date(startDate) : null}
+                    selected={parseLocalDate(startDate)}
                     onChange={(date) => {
                       setStartDate(date ? getLocalDateString(date) : '');
                     }}
@@ -276,7 +276,7 @@ const ProfitLoss = () => {
                 <div style={{ position: 'relative', display: 'flex' }}>
                   <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                   <DatePicker
-                    selected={endDate ? new Date(endDate) : null}
+                    selected={parseLocalDate(endDate)}
                     onChange={(date) => {
                       setEndDate(date ? getLocalDateString(date) : '');
                     }}

@@ -11,6 +11,7 @@ import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import { PageHeader, StatusBadge, TableSkeleton } from '../../../components/ui/DataTableUI';
+import { parseLocalDate } from '../../../utils/date';
 
 const BalanceSheet = () => {
   const [date, setDate] = useState('');
@@ -322,7 +323,7 @@ const BalanceSheet = () => {
               <div style={{ position: 'relative', display: 'flex' }}>
                 <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                 <DatePicker
-                  selected={date ? new Date(date) : null}
+                  selected={parseLocalDate(date)}
                   onChange={(d) => {
                     if (d) {
                       setDate(getLocalDateString(d));

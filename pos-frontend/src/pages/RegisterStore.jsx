@@ -27,7 +27,7 @@ const RegisterStore = () => {
     email: '',
     password: '',
     phone: '',
-    payout_bank_name: 'BCA',
+    payout_bank_name: '',
     payout_account_number: '',
     payout_account_holder: '',
   });
@@ -69,8 +69,8 @@ const RegisterStore = () => {
     if (!formData.email.trim() || !formData.email.includes('@')) {
       return toast.error('Email login tidak valid');
     }
-    if (!formData.password || formData.password.length < 6) {
-      return toast.error('Password minimal 6 karakter');
+    if (!formData.password || formData.password.length < 8) {
+      return toast.error('Password akun pemilik toko minimal 8 karakter');
     }
     if (formData.password !== confirmPassword) {
       return toast.error('Konfirmasi password tidak cocok dengan password');
@@ -100,21 +100,20 @@ const RegisterStore = () => {
     if (isLoading) return;
 
     if (!skipOptional) {
+      const bankName = (formData.payout_bank_name || '').trim();
       const bankNum = (formData.payout_account_number || '').trim();
       const bankHolder = (formData.payout_account_holder || '').trim();
       const address = (formData.store_address || '').trim();
 
       // Ensure user fills something if they click the primary button
-      if (!bankNum && !bankHolder && !address) {
+      if (!bankName && !bankNum && !bankHolder && !address) {
         return toast.error('Silakan isi data terlebih dahulu, atau klik "Lewati Langkah Ini" jika belum siap.');
       }
 
-      // Validasi kelengkapan jika user mengisi data bank parsial
-      if (bankNum && !bankHolder) {
-        return toast.error('Silakan lengkapi Nama di Rekening sesuai buku tabungan.');
-      }
-      if (!bankNum && bankHolder) {
-        return toast.error('Silakan lengkapi Nomor Rekening.');
+      // Validasi kelengkapan jika user mengisi salah satu data bank
+      const hasAnyBankField = Boolean(bankName || bankNum || bankHolder);
+      if (hasAnyBankField && (!bankName || !bankNum || !bankHolder)) {
+        return toast.error('Lengkapi Nama Bank, Nomor Rekening, dan Nama di Rekening, atau kosongkan ketiganya.');
       }
       if (bankNum && !/^[0-9]+$/.test(bankNum)) {
         return toast.error('Nomor rekening hanya boleh berupa angka (tanpa huruf/spasi).');
@@ -210,6 +209,11 @@ const RegisterStore = () => {
 
       if (res.data.access_token) {
         localStorage.setItem('token', res.data.access_token);
+        if (res.data.expires_at) {
+          localStorage.setItem('token_expires_at', res.data.expires_at);
+        } else {
+          localStorage.removeItem('token_expires_at');
+        }
         toast.success(res.data.message || 'Verifikasi Berhasil! Selamat datang di POS.');
         window.location.href = '/superadmin/dashboard';
       }
@@ -556,10 +560,11 @@ const RegisterStore = () => {
                   <input
                     type={showPassword ? 'text' : 'password'}
                     required
+                    minLength={8}
                     value={formData.password}
                     onChange={e => setFormData({ ...formData, password: e.target.value })}
                     className="premium-input"
-                    placeholder="Min. 6 karakter"
+                    placeholder="Min. 8 karakter"
                     style={{ ...inputStyle, paddingRight: '2.6rem' }}
                   />
                   <button
@@ -754,6 +759,7 @@ const RegisterStore = () => {
                   value={formData.payout_bank_name}
                   onChange={e => setFormData({ ...formData, payout_bank_name: e.target.value })}
                   options={[
+                    { value: '', label: 'Belum diisi / Kosongkan' },
                     { value: 'BCA', label: 'Bank Central Asia (BCA)' },
                     { value: 'Mandiri', label: 'Bank Mandiri' },
                     { value: 'BRI', label: 'Bank Rakyat Indonesia (BRI)' },
@@ -762,9 +768,22 @@ const RegisterStore = () => {
                     { value: 'CIMB Niaga', label: 'Bank CIMB Niaga' },
                     { value: 'Permata', label: 'Bank Permata' },
                     { value: 'Danamon', label: 'Bank Danamon' },
+                    { value: 'BTN', label: 'Bank Tabungan Negara (BTN)' },
                     { value: 'Bank Jago', label: 'Bank Jago' },
                     { value: 'SeaBank', label: 'SeaBank Indonesia' },
-                    { value: 'Lainnya', label: 'Bank Lainnya' }
+                    { value: 'Maybank', label: 'Maybank Indonesia' },
+                    { value: 'OCBC', label: 'Bank OCBC NISP' },
+                    { value: 'Panin', label: 'Bank Panin' },
+                    { value: 'UOB', label: 'Bank UOB Indonesia' },
+                    { value: 'HSBC', label: 'Bank HSBC Indonesia' },
+                    { value: 'Bank Mega', label: 'Bank Mega' },
+                    { value: 'Sinarmas', label: 'Bank Sinarmas' },
+                    { value: 'KB Bukopin', label: 'KB Bank (Bukopin)' },
+                    { value: 'GoPay', label: 'GoPay' },
+                    { value: 'OVO', label: 'OVO' },
+                    { value: 'DANA', label: 'DANA' },
+                    { value: 'ShopeePay', label: 'ShopeePay' },
+                    { value: 'LinkAja', label: 'LinkAja' },
                   ]}
                   placeholder="Pilih Bank..."
                   searchable={true}

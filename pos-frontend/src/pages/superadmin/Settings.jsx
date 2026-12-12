@@ -12,6 +12,9 @@ const Settings = () => {
   const fileInputRef = useRef(null);
   const [showServerKey, setShowServerKey] = useState(false);
   const [showAdvancedApi, setShowAdvancedApi] = useState(false);
+  const [hasCustomMidtransKey, setHasCustomMidtransKey] = useState(false);
+  const [hasCustomMidtransClientKey, setHasCustomMidtransClientKey] = useState(false);
+  const [isClearingMidtransKeys, setIsClearingMidtransKeys] = useState(false);
   const [settings, setSettings] = useState({
     store_name: '',
     store_code: '',
@@ -36,40 +39,44 @@ const Settings = () => {
   const [isResetting, setIsResetting] = useState(false);
   const [sliderResetKey, setSliderResetKey] = useState(0);
 
+  const fetchSettings = async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await api.get('/settings');
+      const data = res.data || {};
+      const hasVal = (v) => v !== undefined && v !== null && v !== '';
+      const resolvedTaxRate = hasVal(data.tax_rate_percent)
+        ? String(data.tax_rate_percent)
+        : hasVal(data.ppn_percentage)
+        ? String(data.ppn_percentage)
+        : '11';
+      setHasCustomMidtransKey(Boolean(data.has_custom_midtrans_key));
+      setHasCustomMidtransClientKey(Boolean(data.has_custom_midtrans_client_key));
+      setSettings({
+        store_name: data.store_name || '',
+        store_code: data.store_code || '',
+        store_logo: data.store_logo || '',
+        store_address: data.store_address || '',
+        tax_rate_percent: resolvedTaxRate,
+        ppn_percentage: resolvedTaxRate,
+        receipt_footer: data.receipt_footer || '',
+        payout_bank_name: data.payout_bank_name || '',
+        payout_account_number: data.payout_account_number || '',
+        payout_account_holder: data.payout_account_holder || '',
+        // Jangan pernah isi input rahasia dengan nilai lama; isi hanya jika ingin mengganti
+        midtrans_server_key: '',
+        midtrans_client_key: '',
+        midtrans_is_production: data.midtrans_is_production === 'true' || data.midtrans_is_production === true,
+        midtrans_merchant_id: data.midtrans_merchant_id || '',
+      });
+    } catch (error) {
+      if (!silent) toast.error('Gagal mengambil pengaturan');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const fetchSettings = async (silent = false) => {
-      if (!silent) setLoading(true);
-      try {
-        const res = await api.get('/settings');
-        const data = res.data || {};
-        const hasVal = (v) => v !== undefined && v !== null && v !== '';
-        const resolvedTaxRate = hasVal(data.tax_rate_percent)
-          ? String(data.tax_rate_percent)
-          : hasVal(data.ppn_percentage)
-          ? String(data.ppn_percentage)
-          : '11';
-        setSettings({
-          store_name: data.store_name || '',
-          store_code: data.store_code || '',
-          store_logo: data.store_logo || '',
-          store_address: data.store_address || '',
-          tax_rate_percent: resolvedTaxRate,
-          ppn_percentage: resolvedTaxRate,
-          receipt_footer: data.receipt_footer || '',
-          payout_bank_name: data.payout_bank_name || '',
-          payout_account_number: data.payout_account_number || '',
-          payout_account_holder: data.payout_account_holder || '',
-          midtrans_server_key: data.midtrans_server_key || '',
-          midtrans_client_key: data.midtrans_client_key || '',
-          midtrans_is_production: data.midtrans_is_production === 'true' || data.midtrans_is_production === true,
-          midtrans_merchant_id: data.midtrans_merchant_id || '',
-        });
-      } catch (error) {
-        toast.error('Gagal mengambil pengaturan');
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    };
     fetchSettings();
   }, []);
 
@@ -77,8 +84,8 @@ const Settings = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      toast.error('File harus berupa gambar (PNG, JPG, WebP, SVG)');
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+      toast.error('File harus berupa gambar PNG, JPG, GIF, atau WebP (SVG tidak diizinkan demi keamanan).');
       return;
     }
 
@@ -171,19 +178,51 @@ const Settings = () => {
         payout_bank_name: bankName,
         payout_account_number: accountNumber,
         payout_account_holder: accountHolder,
-        midtrans_server_key: settings.midtrans_server_key,
-        midtrans_client_key: settings.midtrans_client_key,
         midtrans_is_production: settings.midtrans_is_production ? 'true' : 'false',
         midtrans_merchant_id: settings.midtrans_merchant_id,
       };
 
+      // JANGAN kirim key kosong agar kredensial Midtrans mandiri yang sudah tersimpan tidak terhapus diam-diam
+      const trimmedServerKey = (settings.midtrans_server_key || '').trim();
+      const trimmedClientKey = (settings.midtrans_client_key || '').trim();
+      if (trimmedServerKey !== '') {
+        payload.midtrans_server_key = trimmedServerKey;
+      }
+      if (trimmedClientKey !== '') {
+        payload.midtrans_client_key = trimmedClientKey;
+      }
+
       await api.post('/settings', { settings: payload });
       updateSettingsState(payload);
       toast.success('Pengaturan & identitas toko berhasil disimpan!');
+      fetchSettings(true);
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal menyimpan pengaturan');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleClearCustomMidtransKeys = async () => {
+    if (isClearingMidtransKeys) return;
+    setIsClearingMidtransKeys(true);
+    try {
+      await api.post('/settings', {
+        settings: { clear_custom_midtrans_keys: true },
+      });
+      setHasCustomMidtransKey(false);
+      setHasCustomMidtransClientKey(false);
+      setSettings((prev) => ({
+        ...prev,
+        midtrans_server_key: '',
+        midtrans_client_key: '',
+        midtrans_is_production: false,
+      }));
+      toast.success('Kunci Midtrans mandiri dihapus. Toko kini menggunakan Master Gateway Platform.');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Gagal mereset kunci Midtrans mandiri.');
+    } finally {
+      setIsClearingMidtransKeys(false);
     }
   };
 
@@ -324,7 +363,7 @@ const Settings = () => {
                       type="file"
                       ref={fileInputRef}
                       onChange={handleLogoUpload}
-                      accept="image/png, image/jpeg, image/webp, image/svg+xml"
+                      accept="image/png, image/jpeg, image/webp, image/gif"
                       style={{ display: 'none' }}
                     />
                     <button
@@ -349,7 +388,7 @@ const Settings = () => {
                     )}
                   </div>
                   <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    Format PNG, JPG, WebP, atau SVG. Logo akan tampil di sidebar, tab browser (favicon), dan struk.
+                    Format PNG, JPG, GIF, atau WebP. Logo akan tampil di sidebar, tab browser (favicon), dan struk.
                   </span>
                 </div>
               </div>
@@ -522,9 +561,19 @@ const Settings = () => {
                   { value: 'BTN', label: 'Bank Tabungan Negara (BTN)' },
                   { value: 'Bank Jago', label: 'Bank Jago' },
                   { value: 'SeaBank', label: 'SeaBank Indonesia' },
-                  { value: 'Blu BCA', label: 'Blu by BCA Digital' },
-                  { value: 'Allo Bank', label: 'Allo Bank' },
-                  { value: 'Lainnya', label: 'Bank Lainnya' }
+                  { value: 'Maybank', label: 'Maybank Indonesia' },
+                  { value: 'OCBC', label: 'Bank OCBC NISP' },
+                  { value: 'Panin', label: 'Bank Panin' },
+                  { value: 'UOB', label: 'Bank UOB Indonesia' },
+                  { value: 'HSBC', label: 'Bank HSBC Indonesia' },
+                  { value: 'Bank Mega', label: 'Bank Mega' },
+                  { value: 'Sinarmas', label: 'Bank Sinarmas' },
+                  { value: 'KB Bukopin', label: 'KB Bank (Bukopin)' },
+                  { value: 'GoPay', label: 'GoPay' },
+                  { value: 'OVO', label: 'OVO' },
+                  { value: 'DANA', label: 'DANA' },
+                  { value: 'ShopeePay', label: 'ShopeePay' },
+                  { value: 'LinkAja', label: 'LinkAja' },
                 ]}
                 placeholder="-- Pilih Bank Rekening --"
                 searchable={true}
@@ -580,9 +629,28 @@ const Settings = () => {
                   flexDirection: 'column',
                   gap: '1rem'
                 }}>
-                  <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                    Gunakan bagian ini HANYA jika toko/perusahaan Anda ingin menghubungkan akun Midtrans Merchant milik sendiri.
-                  </p>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                      Gunakan bagian ini HANYA jika toko/perusahaan Anda ingin menghubungkan akun Midtrans Merchant milik sendiri.
+                    </p>
+                    {(hasCustomMidtransKey || hasCustomMidtransClientKey) && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <StatusBadge variant="success" size="sm" icon={CheckCircle2}>
+                          Kunci Mandiri Aktif
+                        </StatusBadge>
+                        <button
+                          type="button"
+                          onClick={handleClearCustomMidtransKeys}
+                          disabled={isClearingMidtransKeys}
+                          className="dt-action-btn danger"
+                          style={{ height: '28px', fontSize: '12px' }}
+                        >
+                          <Trash2 size={12} />
+                          <span>{isClearingMidtransKeys ? 'Mereset...' : 'Reset ke Gateway Platform'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
 
                   {/* Mode Lingkungan */}
                   <div>
@@ -645,7 +713,7 @@ const Settings = () => {
                         value={settings.midtrans_server_key}
                         onChange={e => setSettings({ ...settings, midtrans_server_key: e.target.value })}
                         className="premium-input"
-                        placeholder="Default Master Gateway"
+                        placeholder={hasCustomMidtransKey ? 'Tersimpan — kosongkan jika tidak ingin mengubah' : 'Default Master Gateway'}
                         style={{ paddingRight: '2.5rem' }}
                       />
                       <button
@@ -676,7 +744,7 @@ const Settings = () => {
                       value={settings.midtrans_client_key}
                       onChange={e => setSettings({ ...settings, midtrans_client_key: e.target.value })}
                       className="premium-input"
-                      placeholder="Default Master Gateway"
+                      placeholder={hasCustomMidtransClientKey ? 'Tersimpan — kosongkan jika tidak ingin mengubah' : 'Default Master Gateway'}
                     />
                   </div>
                 </div>

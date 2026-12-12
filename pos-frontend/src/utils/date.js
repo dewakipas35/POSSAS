@@ -45,6 +45,21 @@ export function getLocalLastDayOfMonth(date = new Date()) {
 }
 
 /**
+ * Safely parse a `YYYY-MM-DD` date string into a local-timezone Date at 00:00:00
+ * (avoiding `new Date("YYYY-MM-DD")` UTC parsing which shifts dates in non-UTC zones).
+ */
+export function parseLocalDate(ymd) {
+  if (!ymd) return null;
+  if (ymd instanceof Date) return Number.isNaN(ymd.getTime()) ? null : ymd;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd).trim());
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  const d = new Date(ymd);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
  * Convert an ISO / SQL datetime string to local `YYYY-MM-DDTHH:mm`
  * suitable for `<input type="datetime-local">`.
  */

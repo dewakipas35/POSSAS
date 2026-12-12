@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -60,10 +60,37 @@ const RouteFallback = () => (
 
 const RouteChangeTracker = () => {
   const location = useLocation();
+  const prevPathRef = useRef(location.pathname);
   useEffect(() => {
-    toast.dismiss();
-  }, [location]);
+    // Lewati dismiss pada initial mount agar toast "Sesi berakhir" di halaman login tidak langsung terhapus
+    if (prevPathRef.current !== location.pathname) {
+      prevPathRef.current = location.pathname;
+      toast.dismiss();
+    }
+  }, [location.pathname]);
   return null;
+};
+
+const consumePostLoginRedirect = (isDeveloper, isSuperadmin, fallback) => {
+  try {
+    const saved = sessionStorage.getItem('post_login_redirect');
+    if (!saved) return fallback;
+    sessionStorage.removeItem('post_login_redirect');
+    if (!saved.startsWith('/') || saved.startsWith('//')) return fallback;
+    if (saved === '/login' || saved === '/developer/login' || saved === '/register-store') return fallback;
+
+    const isDevPath =
+      saved.startsWith('/superadmin/developer-portal') || saved.startsWith('/superadmin/stores');
+    if (isDeveloper) {
+      return isDevPath ? saved : fallback;
+    }
+    if (isSuperadmin) {
+      return saved.startsWith('/superadmin/') && !isDevPath ? saved : fallback;
+    }
+    return saved.startsWith('/cashier') ? saved : fallback;
+  } catch {
+    return fallback;
+  }
 };
 
 const App = () => {
@@ -100,6 +127,7 @@ const App = () => {
   );
 
   const defaultLanding = isDeveloper ? '/superadmin/developer-portal' : (isSuperadmin ? '/superadmin/dashboard' : '/cashier');
+  const postLoginTarget = user ? consumePostLoginRedirect(isDeveloper, isSuperadmin, defaultLanding) : defaultLanding;
 
   return (
     <Router>
@@ -158,9 +186,9 @@ const App = () => {
       </Toaster>
       <Suspense fallback={<RouteFallback />}>
         <Routes>
-          <Route path="/login" element={user ? <Navigate to={defaultLanding} replace /> : <Login />} />
-          <Route path="/developer/login" element={user ? <Navigate to={defaultLanding} replace /> : <DeveloperLogin />} />
-          <Route path="/register-store" element={user ? <Navigate to={defaultLanding} replace /> : <RegisterStore />} />
+          <Route path="/login" element={user ? <Navigate to={postLoginTarget} replace /> : <Login />} />
+          <Route path="/developer/login" element={user ? <Navigate to={postLoginTarget} replace /> : <DeveloperLogin />} />
+          <Route path="/register-store" element={user ? <Navigate to={postLoginTarget} replace /> : <RegisterStore />} />
 
           {/* Redirect root to appropriate dashboard */}
           <Route path="/" element={user ? <Navigate to={defaultLanding} replace /> : <Navigate to="/login" replace />} />

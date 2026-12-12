@@ -19,7 +19,7 @@ import useAutoRefresh from "../../hooks/useAutoRefresh";
 import Pagination from "../../components/Pagination";
 import DateShortcutButtons from "../../components/DateShortcutButtons";
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from "../../components/ui/DataTableUI";
-import { getLocalDateString } from "../../utils/date";
+import { getLocalDateString, parseLocalDate } from "../../utils/date";
 
 const CashierSessions = () => {
   const [sessions, setSessions] = useState([]);
@@ -249,7 +249,7 @@ const CashierSessions = () => {
                 <div style={{ position: "relative", display: "flex" }}>
                   <Calendar size={14} style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)", zIndex: 2 }} />
                   <DatePicker
-                    selected={startDate ? new Date(startDate) : null}
+                    selected={parseLocalDate(startDate)}
                     onChange={(date) => {
                       if (date) {
                         setStartDate(getLocalDateString(date));
@@ -273,7 +273,7 @@ const CashierSessions = () => {
                 <div style={{ position: "relative", display: "flex" }}>
                   <Calendar size={14} style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)", zIndex: 2 }} />
                   <DatePicker
-                    selected={endDate ? new Date(endDate) : null}
+                    selected={parseLocalDate(endDate)}
                     onChange={(date) => {
                       if (date) {
                         setEndDate(getLocalDateString(date));

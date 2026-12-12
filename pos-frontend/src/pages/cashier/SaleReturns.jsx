@@ -18,9 +18,9 @@ import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 
 const isSalePaid = (sale) => {
-  if (!sale?.payment_status) return true;
+  if (!sale?.payment_status) return false;
   const st = String(sale.payment_status).toLowerCase();
-  return st === 'paid' || st === 'completed';
+  return st === 'paid';
 };
 
 const getPaymentStatusBadge = (status) => {
@@ -29,6 +29,10 @@ const getPaymentStatusBadge = (status) => {
   if (st === 'pending') return { label: 'Menunggu Bayar', variant: 'warning' };
   if (st === 'expired') return { label: 'Kedaluwarsa', variant: 'danger' };
   if (st === 'cancelled') return { label: 'Dibatalkan', variant: 'danger' };
+  if (st === 'needs_reconciliation') return { label: 'Perlu Rekonsiliasi', variant: 'danger' };
+  if (st === 'refunded') return { label: 'Direfund', variant: 'danger' };
+  if (st === 'partial_refund') return { label: 'Refund Parsial', variant: 'warning' };
+  if (st === 'chargeback') return { label: 'Chargeback', variant: 'danger' };
   return { label: status || 'Belum Lunas', variant: 'neutral' };
 };
 
@@ -67,7 +71,9 @@ const SaleReturns = () => {
           per_page: perPageArg,
         };
         if (searchArg) {
-          params.search = searchArg;
+          // Bersihkan awalan #TRX- / TRX- / #INV- / INV- agar cocok dengan pencarian server-side by ID
+          const cleanedSearch = String(searchArg).replace(/^#?(?:trx|inv)-?/i, '').trim();
+          params.search = cleanedSearch || searchArg;
         }
         const response = await api.get('/sales', { params });
         const payload = response.data || {};
@@ -288,6 +294,11 @@ const SaleReturns = () => {
                             {statusBadge && (
                               <StatusBadge variant={statusBadge.variant} size="sm">
                                 {statusBadge.label}
+                              </StatusBadge>
+                            )}
+                            {paid && Number(sale.gateway_refunded_amount) > 0 && (
+                              <StatusBadge variant="warning" size="sm">
+                                Refund Parsial
                               </StatusBadge>
                             )}
                           </div>

@@ -35,9 +35,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
       setCategories(catRes.data.data || catRes.data || []);
       const accList = accRes.data.data || accRes.data || [];
       setAccounts(accList);
-      const validAccounts = accList.filter(
-        (a) => a.type === 'Aset' && String(a.code) !== '1103'
-      );
+      const validAccounts = accList.filter((a) => Boolean(a.is_cash_account));
       if (validAccounts.length > 0) {
         const defaultCash = validAccounts.find((a) => String(a.code) === '1101') || validAccounts[0];
         setAccountId(defaultCash.id);
@@ -46,6 +44,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
       }
     } catch (err) {
       console.error(err);
+      toast.error(err.response?.data?.message || 'Gagal memuat daftar akun dan kategori biaya.');
     }
   };
 
@@ -185,7 +184,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
                 value={accountId}
                 onChange={(e) => setAccountId(e.target.value)}
                 options={accounts
-                  .filter((a) => a.type === 'Aset' && String(a.code) !== '1103')
+                  .filter((a) => Boolean(a.is_cash_account))
                   .map((a) => ({
                     value: a.id,
                     label: `${String(a.code) === '1101' ? '💵' : '🏦'} ${a.name}`,

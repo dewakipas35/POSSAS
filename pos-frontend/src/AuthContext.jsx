@@ -51,6 +51,28 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     fetchUser();
 
+    const handleSessionExpired = () => {
+      resetClientSession();
+      toast.error('Sesi berakhir. Silakan login kembali.');
+    };
+    const handleStorageSync = (e) => {
+      if (e.key === 'token' && !e.newValue) {
+        resetClientSession();
+      }
+    };
+    window.addEventListener('auth:session-expired', handleSessionExpired);
+    window.addEventListener('storage', handleStorageSync);
+
+    return () => {
+      window.removeEventListener('auth:session-expired', handleSessionExpired);
+      window.removeEventListener('storage', handleStorageSync);
+      disconnectRealtime();
+    };
+  }, [fetchUser, resetClientSession]);
+
+  // Tampilkan pesan sesi berakhir SETELAH aplikasi selesai loading (saat <Toaster /> sudah terpasang)
+  useEffect(() => {
+    if (loading) return;
     try {
       const expiredMsg = sessionStorage.getItem('session_expired_message');
       if (expiredMsg) {
@@ -60,20 +82,9 @@ export const AuthProvider = ({ children }) => {
     } catch {
       // ignore
     }
+  }, [loading]);
 
-    const handleSessionExpired = () => {
-      resetClientSession();
-      toast.error('Sesi berakhir. Silakan login kembali.');
-    };
-    window.addEventListener('auth:session-expired', handleSessionExpired);
-
-    return () => {
-      window.removeEventListener('auth:session-expired', handleSessionExpired);
-      disconnectRealtime();
-    };
-  }, [fetchUser, resetClientSession]);
-
-  // Peringatan ±5 menit sebelum token kedaluwarsa
+  // Peringatan ±5 menit sebelum token kedaluwarsa (mendukung masa berlaku >= 24 jam lewat penjadwalan bertahap)
   useEffect(() => {
     if (!user) return;
     const expiresAtRaw = localStorage.getItem('token_expires_at');
@@ -82,17 +93,36 @@ export const AuthProvider = ({ children }) => {
     if (!Number.isFinite(expiresAtMs)) return;
 
     const warnLeadMs = 5 * 60 * 1000;
-    const delayMs = expiresAtMs - Date.now() - warnLeadMs;
-    if (delayMs <= 0 && expiresAtMs > Date.now()) {
-      toast('Sesi login Anda akan segera berakhir (kurang dari 5 menit).', { icon: '⏰' });
-      return;
-    }
-    if (delayMs > 0 && delayMs < 24 * 60 * 60 * 1000) {
-      const timerId = setTimeout(() => {
-        toast('Sesi login Anda akan berakhir dalam 5 menit. Silakan simpan pekerjaan Anda.', { icon: '⏰' });
-      }, delayMs);
-      return () => clearTimeout(timerId);
-    }
+    const maxChunkMs = 60 * 60 * 1000;
+    let timerId = null;
+    let cancelled = false;
+
+    const scheduleCheck = () => {
+      if (cancelled) return;
+      const nowMs = Date.now();
+      const delayMs = expiresAtMs - nowMs - warnLeadMs;
+      if (delayMs <= 0) {
+        if (expiresAtMs > nowMs) {
+          toast('Sesi login Anda akan segera berakhir (kurang dari 5 menit). Silakan simpan pekerjaan Anda.', { icon: '⏰' });
+        }
+        return;
+      }
+      if (delayMs > maxChunkMs) {
+        timerId = setTimeout(scheduleCheck, maxChunkMs);
+      } else {
+        timerId = setTimeout(() => {
+          if (!cancelled) {
+            toast('Sesi login Anda akan berakhir dalam 5 menit. Silakan simpan pekerjaan Anda.', { icon: '⏰' });
+          }
+        }, delayMs);
+      }
+    };
+
+    scheduleCheck();
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
   }, [user]);
 
   const login = async (credentials, optionsOrPassword = {}) => {

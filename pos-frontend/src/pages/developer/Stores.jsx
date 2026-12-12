@@ -71,9 +71,13 @@ const Stores = () => {
     name: '',
     email: '',
     password: '',
+    current_password: '',
+    otp: '',
     roles: ['Kasir'],
     store_id: '',
   });
+  const [contactOtpSent, setContactOtpSent] = useState(false);
+  const [isSendingContactOtp, setIsSendingContactOtp] = useState(false);
 
   const fetchData = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -93,7 +97,7 @@ const Stores = () => {
         setUsers(usersRes.data.data || usersRes.data || []);
       }
     } catch (e) {
-      toast.error('Gagal memuat data Toko & Pengguna');
+      if (!silent) toast.error('Gagal memuat data Toko & Pengguna');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -155,9 +159,9 @@ const Stores = () => {
     setEditingStore(store);
     setStoreForm({
       store_name: store.store_name || '',
-      store_address: store.store_address !== '-' ? store.store_address : '',
-      owner_name: store.owner_name || '',
-      owner_email: store.owner_email || '',
+      store_address: store.store_address && store.store_address !== '-' ? store.store_address : '',
+      owner_name: store.owner_name && store.owner_name !== 'Belum Ada Akun' ? store.owner_name : '',
+      owner_email: store.owner_email && store.owner_email !== '-' ? store.owner_email : '',
       password: '',
       payout_bank_name: store.payout_bank_name || '',
       payout_account_number: store.payout_account_number || '',
@@ -182,6 +186,35 @@ const Stores = () => {
     setIsStoreModalOpen(true);
   };
 
+  const isEditingSelf = Boolean(
+    editingUser && currentUser && String(editingUser.id) === String(currentUser.id)
+  );
+  const isSelfEmailChanged = Boolean(
+    isEditingSelf &&
+      (userForm.email || '').trim().toLowerCase() !== (editingUser?.email || '').trim().toLowerCase()
+  );
+
+  const handleRequestSelfContactOtp = async () => {
+    const newEmail = (userForm.email || '').trim();
+    if (!newEmail || !newEmail.includes('@')) {
+      return toast.error('Masukkan alamat email baru yang valid terlebih dahulu.');
+    }
+    if (isSendingContactOtp) return;
+    setIsSendingContactOtp(true);
+    try {
+      const res = await api.post('/users/request-contact-otp', {
+        type: 'email',
+        value: newEmail,
+      });
+      setContactOtpSent(true);
+      toast.success(res.data?.message || 'Kode OTP telah dikirim ke email baru Anda.');
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Gagal mengirim OTP verifikasi email.');
+    } finally {
+      setIsSendingContactOtp(false);
+    }
+  };
+
   // Handle User Submit
   const handleUserSubmit = async (e) => {
     e.preventDefault();
@@ -193,11 +226,20 @@ const Stores = () => {
       : 'PIN / Password Kasir minimal 6 karakter!';
 
     if (!userForm.name.trim()) return toast.error('Nama lengkap wajib diisi!');
+    if (selectedRole !== 'Kasir' && !userForm.email.trim()) {
+      return toast.error('Email wajib diisi untuk role Superadmin/Developer!');
+    }
     if (!editingUser && (!userForm.password || userForm.password.length < minPasswordLength)) {
       return toast.error(minPasswordError);
     }
     if (editingUser && userForm.password && userForm.password.length < minPasswordLength) {
       return toast.error(minPasswordError);
+    }
+    if (isEditingSelf && (userForm.password || isSelfEmailChanged) && !userForm.current_password) {
+      return toast.error('Password saat ini wajib diisi untuk mengubah email atau password akun Anda sendiri.');
+    }
+    if (isEditingSelf && isSelfEmailChanged && !(userForm.otp || '').trim()) {
+      return toast.error('Masukkan kode OTP verifikasi yang dikirim ke email baru Anda.');
     }
 
     if (selectedRole !== 'Developer' && !userForm.store_id) {
@@ -207,14 +249,21 @@ const Stores = () => {
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
+      const trimmedEmail = (userForm.email || '').trim();
       const payload = {
         name: userForm.name.trim(),
-        email: userForm.email.trim(),
+        email: trimmedEmail === '' ? null : trimmedEmail,
         roles: [selectedRole],
         store_id: selectedRole === 'Developer' ? null : Number(userForm.store_id),
       };
       if (userForm.password) {
         payload.password = userForm.password;
+      }
+      if (isEditingSelf && userForm.current_password) {
+        payload.current_password = userForm.current_password;
+      }
+      if (isEditingSelf && isSelfEmailChanged && (userForm.otp || '').trim()) {
+        payload.otp = userForm.otp.trim();
       }
 
       if (editingUser) {
@@ -226,6 +275,7 @@ const Stores = () => {
       }
       setIsUserModalOpen(false);
       setEditingUser(null);
+      setContactOtpSent(false);
       fetchData(true);
     } catch (e) {
       toast.error(e.response?.data?.message || 'Gagal menyimpan pengguna');
@@ -308,7 +358,8 @@ const Stores = () => {
               type="button"
               onClick={() => {
                 setEditingUser(null);
-                setUserForm({ name: '', email: '', password: '', roles: ['Kasir'], store_id: '' });
+                setContactOtpSent(false);
+                setUserForm({ name: '', email: '', password: '', current_password: '', otp: '', roles: ['Kasir'], store_id: '' });
                 setIsUserModalOpen(true);
               }}
               className="btn-primary"
@@ -642,10 +693,13 @@ const Stores = () => {
                               onClick={() => {
                                 const resolvedStoreId = u.store_id ?? u.store?.id ?? '';
                                 setEditingUser(u);
+                                setContactOtpSent(false);
                                 setUserForm({
                                   name: u.name || '',
                                   email: u.email || '',
                                   password: '',
+                                  current_password: '',
+                                  otp: '',
                                   roles:
                                     u.roles?.map((r) => (typeof r === 'string' ? r : r.name)) || [
                                       'Kasir',
@@ -867,9 +921,22 @@ const Stores = () => {
                       { value: 'CIMB Niaga', label: 'CIMB Niaga' },
                       { value: 'Permata', label: 'Bank Permata' },
                       { value: 'Danamon', label: 'Bank Danamon' },
+                      { value: 'BTN', label: 'Bank Tabungan Negara (BTN)' },
                       { value: 'Bank Jago', label: 'Bank Jago' },
-                      { value: 'SeaBank', label: 'SeaBank' },
-                      { value: 'Lainnya', label: 'Bank Lainnya' },
+                      { value: 'SeaBank', label: 'SeaBank Indonesia' },
+                      { value: 'Maybank', label: 'Maybank Indonesia' },
+                      { value: 'OCBC', label: 'Bank OCBC NISP' },
+                      { value: 'Panin', label: 'Bank Panin' },
+                      { value: 'UOB', label: 'Bank UOB Indonesia' },
+                      { value: 'HSBC', label: 'Bank HSBC Indonesia' },
+                      { value: 'Bank Mega', label: 'Bank Mega' },
+                      { value: 'Sinarmas', label: 'Bank Sinarmas' },
+                      { value: 'KB Bukopin', label: 'KB Bank (Bukopin)' },
+                      { value: 'GoPay', label: 'GoPay' },
+                      { value: 'OVO', label: 'OVO' },
+                      { value: 'DANA', label: 'DANA' },
+                      { value: 'ShopeePay', label: 'ShopeePay' },
+                      { value: 'LinkAja', label: 'LinkAja' },
                     ]}
                     placeholder="Pilih Bank..."
                     searchable={true}
@@ -993,16 +1060,63 @@ const Stores = () => {
               </div>
 
               <div>
-                <label style={labelStyle}>Email *</label>
-                <input
-                  type="email"
-                  required
-                  value={userForm.email}
-                  onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
-                  className="premium-input"
-                  placeholder="email@pos.com"
-                />
+                <label style={labelStyle}>
+                  Email {(userForm.roles[0] || 'Kasir') === 'Kasir' ? '(Opsional untuk Kasir)' : '*'}
+                </label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="email"
+                    required={(userForm.roles[0] || 'Kasir') !== 'Kasir'}
+                    value={userForm.email}
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, email: e.target.value, otp: '' });
+                      setContactOtpSent(false);
+                    }}
+                    className="premium-input"
+                    placeholder="email@pos.com"
+                  />
+                  {isSelfEmailChanged && (
+                    <button
+                      type="button"
+                      onClick={handleRequestSelfContactOtp}
+                      disabled={isSendingContactOtp}
+                      className="btn-outline"
+                      style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                    >
+                      {isSendingContactOtp ? 'Mengirim...' : contactOtpSent ? 'Kirim Ulang OTP' : 'Kirim OTP'}
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {isSelfEmailChanged && (
+                <div>
+                  <label style={labelStyle}>Kode OTP Verifikasi Email Baru *</label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    required
+                    value={userForm.otp}
+                    onChange={(e) => setUserForm({ ...userForm, otp: e.target.value.replace(/\D/g, '') })}
+                    className="premium-input tabular-nums"
+                    placeholder="Masukkan 6 digit kode OTP"
+                  />
+                </div>
+              )}
+
+              {isEditingSelf && (userForm.password || isSelfEmailChanged) && (
+                <div>
+                  <label style={labelStyle}>Password Saat Ini (Konfirmasi Keamanan) *</label>
+                  <input
+                    type="password"
+                    required
+                    value={userForm.current_password}
+                    onChange={(e) => setUserForm({ ...userForm, current_password: e.target.value })}
+                    className="premium-input"
+                    placeholder="Masukkan password Anda saat ini"
+                  />
+                </div>
+              )}
 
               <div>
                 <label style={labelStyle}>
@@ -1031,22 +1145,36 @@ const Stores = () => {
 
               <div>
                 <label style={labelStyle}>Role / Hak Akses</label>
-                <CustomSelect
-                  value={userForm.roles[0] || 'Kasir'}
-                  onChange={(e) => {
-                    const nextRole = e.target.value;
-                    setUserForm({
-                      ...userForm,
-                      roles: [nextRole],
-                      store_id: nextRole === 'Developer' ? '' : userForm.store_id,
-                    });
-                  }}
-                  options={[
-                    { value: 'Kasir', label: 'Kasir', sublabel: 'Akses Kasir POS' },
-                    { value: 'Superadmin', label: 'Superadmin', sublabel: 'Pemilik Toko' },
-                    { value: 'Developer', label: 'Developer', sublabel: 'Platform Owner' },
-                  ]}
-                />
+                {isEditingSelf ? (
+                  <div
+                    className="premium-input"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      backgroundColor: 'var(--bg-subtle)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    {userForm.roles[0] || 'Developer'} (Tidak dapat mengubah role akun sendiri)
+                  </div>
+                ) : (
+                  <CustomSelect
+                    value={userForm.roles[0] || 'Kasir'}
+                    onChange={(e) => {
+                      const nextRole = e.target.value;
+                      setUserForm({
+                        ...userForm,
+                        roles: [nextRole],
+                        store_id: nextRole === 'Developer' ? '' : userForm.store_id,
+                      });
+                    }}
+                    options={[
+                      { value: 'Kasir', label: 'Kasir', sublabel: 'Akses Kasir POS' },
+                      { value: 'Superadmin', label: 'Superadmin', sublabel: 'Pemilik Toko' },
+                      { value: 'Developer', label: 'Developer', sublabel: 'Platform Owner' },
+                    ]}
+                  />
+                )}
               </div>
 
               {(userForm.roles[0] || 'Kasir') !== 'Developer' && (

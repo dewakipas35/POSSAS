@@ -71,8 +71,12 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
         identifier: identifier.trim()
       });
 
-      const data = res.data;
-      setResetToken(data.reset_token || '');
+      const data = res.data || {};
+      if (!data.reset_token) {
+        toast.error(data.message || 'Gagal memulai sesi verifikasi OTP. Silakan coba lagi.');
+        return;
+      }
+      setResetToken(data.reset_token);
       setUserEmail(data.email || '');
       setTargetDisplay(data.target || identifier);
       setOtp('');
@@ -115,8 +119,8 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
   // Step 3: Submit New Password
   const handleResetPassword = async (e) => {
     e.preventDefault();
-    if (newPassword.length < 6) {
-      toast.error('Password minimal 6 karakter (minimal 8 karakter untuk Superadmin/Developer).');
+    if (newPassword.length < 8) {
+      toast.error('Password baru minimal 8 karakter.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -207,10 +211,10 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
               </div>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: '800', color: 'var(--text-main)' }}>
-                  Lupa Sandi Pemilik Toko
+                  Lupa Sandi Akun
                 </h3>
                 <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                  Pemulihan akses akun Pemilik Toko via OTP
+                  Pemulihan akses akun Pemilik Toko / Developer via OTP
                 </span>
               </div>
             </div>
@@ -415,10 +419,11 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
                   <input
                     type={showNewPassword ? 'text' : 'password'}
                     required
+                    minLength={8}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className="premium-input"
-                    placeholder="Minimal 6 karakter"
+                    placeholder="Minimal 8 karakter"
                     style={{ ...inputStyle, paddingRight: '2.5rem' }}
                     disabled={isLoading}
                     autoFocus

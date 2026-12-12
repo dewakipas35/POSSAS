@@ -9,7 +9,7 @@ import useAutoRefresh from '../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
 import Pagination from '../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
-import { getLocalDateString, getLocalFirstDayOfMonth, getLocalLastDayOfMonth } from '../../utils/date';
+import { getLocalDateString, getLocalFirstDayOfMonth, getLocalLastDayOfMonth, parseLocalDate } from '../../utils/date';
 
 const GeneralLedger = () => {
   const [data, setData] = useState([]);
@@ -306,7 +306,7 @@ const GeneralLedger = () => {
               <div style={{ position: 'relative', display: 'flex' }}>
                 <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                 <DatePicker
-                  selected={dateRange.start_date ? new Date(dateRange.start_date) : null}
+                  selected={parseLocalDate(dateRange.start_date)}
                   onChange={(date) => {
                     setDateRange(prev => ({ ...prev, start_date: date ? getLocalDateString(date) : '' }));
                   }}
@@ -327,7 +327,7 @@ const GeneralLedger = () => {
               <div style={{ position: 'relative', display: 'flex' }}>
                 <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                 <DatePicker
-                  selected={dateRange.end_date ? new Date(dateRange.end_date) : null}
+                  selected={parseLocalDate(dateRange.end_date)}
                   onChange={(date) => {
                     setDateRange(prev => ({ ...prev, end_date: date ? getLocalDateString(date) : '' }));
                   }}

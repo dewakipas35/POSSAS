@@ -64,7 +64,7 @@ const ProductPlannings = () => {
       const response = await api.get('/product-plannings', { params });
       setPlannings(response.data?.data || response.data || []);
     } catch (error) {
-      toast.error('Failed to fetch purchase orders');
+      if (!silent) toast.error('Gagal memuat daftar pembelian (PO)');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -84,7 +84,7 @@ const ProductPlannings = () => {
       setProducts(prodRes.data?.data || prodRes.data || []);
       setAccounts(accRes.data?.data || accRes.data || []);
     } catch (error) {
-      toast.error('Failed to load form dependencies');
+      if (!silent) toast.error('Gagal memuat data referensi form');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -204,7 +204,7 @@ const ProductPlannings = () => {
 
     if (po.payment_status === 'paid') {
       const pickDefaultAccount = (accList) => {
-        const eligible = accList.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
+        const eligible = accList.filter(acc => Boolean(acc.is_cash_account));
         const cashAcc = eligible.find(a => String(a.code) === '1101');
         return cashAcc ? String(cashAcc.id) : (eligible[0] ? String(eligible[0].id) : '');
       };
@@ -271,7 +271,7 @@ const ProductPlannings = () => {
       const accList = accRes.data?.data || accRes.data || [];
       setAccounts(accList);
 
-      const eligible = accList.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
+      const eligible = accList.filter(acc => Boolean(acc.is_cash_account));
       const poOriginalAmount = parseFloat(po?.total_amount || 0);
       const poReturnedAmount = parseFloat(po?.total_returned_amount || (po?.returns || []).reduce((sum, r) => sum + (parseFloat(r.total_amount) || 0), 0) || 0);
       const poAmount = Math.max(0, poOriginalAmount - poReturnedAmount);
@@ -896,7 +896,7 @@ const ProductPlannings = () => {
       )}
 
       {showPayModal && (() => {
-        const eligibleAccounts = accounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
+        const eligibleAccounts = accounts.filter(acc => Boolean(acc.is_cash_account));
         const selectedAccount = accounts.find(a => String(a.id) === String(payAccountId));
         const poOriginalAmount = parseFloat(selectedPo?.total_amount || 0);
         const poReturnedAmount = parseFloat(selectedPo?.total_returned_amount || (selectedPo?.returns || []).reduce((sum, r) => sum + (parseFloat(r.total_amount) || 0), 0) || 0);
@@ -1298,7 +1298,7 @@ const ProductPlannings = () => {
       {showReturnModal && returnPo && (() => {
         const totalRetur = returnItems.reduce((sum, item) => sum + (parseFloat(item.quantity) || 0) * item.price_per_unit, 0);
         const hasItems = returnItems.some(i => parseFloat(i.quantity) > 0);
-        const eligibleRefundAccounts = accounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
+        const eligibleRefundAccounts = accounts.filter(acc => Boolean(acc.is_cash_account));
         const canSubmitReturn = hasItems && (returnPo.payment_status !== 'paid' || Boolean(returnAccountId));
         return (
           <div className="modal-overlay" onClick={handleCloseReturnModal} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>

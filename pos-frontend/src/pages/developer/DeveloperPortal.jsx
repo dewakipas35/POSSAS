@@ -65,6 +65,7 @@ const DeveloperPortal = () => {
   const [autoDisburseModalOpen, setAutoDisburseModalOpen] = useState(false);
   const [disbursePayoutTarget, setDisbursePayoutTarget] = useState(null);
   const [isDisbursing, setIsDisbursing] = useState(false);
+  const [syncingPayoutId, setSyncingPayoutId] = useState(null);
 
   // Reconciliation modal state
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
@@ -100,18 +101,25 @@ const DeveloperPortal = () => {
     recent_qris_sales: [],
   });
 
-  const fetchData = async (silent = false) => {
+  const fetchSettings = async () => {
+    try {
+      const settingsRes = await api.get('/developer/settings');
+      if (settingsRes.data) {
+        setSettings((prev) => ({ ...prev, ...settingsRes.data }));
+      }
+    } catch {
+      // handled in initial loader
+    }
+  };
+
+  const fetchStatsAndPayouts = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [settingsRes, statsRes, payoutsRes] = await Promise.all([
-        api.get('/developer/settings'),
+      const [statsRes, payoutsRes] = await Promise.all([
         api.get('/developer/platform-stats'),
         api.get('/developer/payouts'),
       ]);
 
-      if (settingsRes.data) {
-        setSettings((prev) => ({ ...prev, ...settingsRes.data }));
-      }
       if (statsRes.data) {
         setStats(statsRes.data);
       }
@@ -119,17 +127,25 @@ const DeveloperPortal = () => {
         setPayouts(payoutsRes.data.data);
       }
     } catch (e) {
-      toast.error('Gagal memuat data Developer Portal');
+      if (!silent) {
+        toast.error(e.response?.data?.message || 'Gagal memuat data Developer Portal');
+      }
     } finally {
       if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
+    const loadAll = async () => {
+      setLoading(true);
+      await Promise.all([fetchSettings(), fetchStatsAndPayouts(true)]);
+      setLoading(false);
+    };
+    loadAll();
   }, []);
 
-  useAutoRefresh(fetchData, 15000);
+  // Auto-refresh hanya memperbarui statistik & payout agar form Settings yang sedang diketik tidak pernah tertimpa
+  useAutoRefresh(() => fetchStatsAndPayouts(true), 15000);
 
   const handleLogoUpload = (e) => {
     const file = e.target.files?.[0];
@@ -167,7 +183,7 @@ const DeveloperPortal = () => {
       });
 
       toast.success('Pengaturan Branding & Master Gateway berhasil disimpan!');
-      fetchData(true);
+      await Promise.all([fetchSettings(), fetchStatsAndPayouts(true)]);
     } catch (e) {
       toast.error(e.response?.data?.message || 'Gagal menyimpan pengaturan Developer');
     } finally {
@@ -197,7 +213,7 @@ const DeveloperPortal = () => {
       });
       toast.success(res.data?.message || 'Status penarikan berhasil diperbarui!');
       setProcessModalOpen(false);
-      fetchData(true);
+      fetchStatsAndPayouts(true);
     } catch (e) {
       toast.error(e.response?.data?.message || 'Gagal memproses penarikan dana');
     } finally {
@@ -220,12 +236,31 @@ const DeveloperPortal = () => {
       toast.success(res.data?.message || 'Transfer otomatis berhasil dieksekusi!');
       setAutoDisburseModalOpen(false);
       setDisbursePayoutTarget(null);
-      fetchData(true);
+      fetchStatsAndPayouts(true);
     } catch (err) {
       toast.dismiss();
       toast.error(err.response?.data?.message || 'Gagal mengeksekusi transfer otomatis.');
+      if (err.response?.data?.needs_reconciliation || err.response?.status >= 500) {
+        setAutoDisburseModalOpen(false);
+        setDisbursePayoutTarget(null);
+        fetchStatsAndPayouts(true);
+      }
     } finally {
       setIsDisbursing(false);
+    }
+  };
+
+  const handleSyncIrisPayout = async (payout) => {
+    if (!payout || syncingPayoutId) return;
+    setSyncingPayoutId(payout.id);
+    try {
+      const res = await api.post(`/developer/payouts/${payout.id}/sync-iris`);
+      toast.success(res.data?.message || 'Status IRIS berhasil disinkronkan.');
+      fetchStatsAndPayouts(true);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Gagal menyinkronkan status Midtrans IRIS.');
+    } finally {
+      setSyncingPayoutId(null);
     }
   };
 
@@ -252,7 +287,7 @@ const DeveloperPortal = () => {
       toast.success(res.data?.message || 'Rekonsiliasi pencairan berhasil diselesaikan!');
       setResolveModalOpen(false);
       setResolveTarget(null);
-      fetchData(true);
+      fetchStatsAndPayouts(true);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Gagal menyelesaikan rekonsiliasi pencairan.');
     } finally {
@@ -260,7 +295,10 @@ const DeveloperPortal = () => {
     }
   };
 
-  const webhookUrl = `${window.location.origin.replace('5173', '8000')}/api/midtrans/callback`;
+  const backendApiBase = String(api.defaults.baseURL || '/api/v1').replace(/\/+$/, '');
+  const webhookUrl = /^https?:\/\//i.test(backendApiBase)
+    ? `${backendApiBase}/midtrans/callback`
+    : `${window.location.origin.replace('5173', '8000')}${backendApiBase}/midtrans/callback`;
 
   const copyWebhook = () => {
     navigator.clipboard.writeText(webhookUrl);
@@ -727,6 +765,22 @@ const DeveloperPortal = () => {
                         </div>
                       ) : p.status === 'needs_reconciliation' || p.status === 'processing' ? (
                         <div className="dt-actions">
+                          {p.status === 'processing' && p.iris_reference_no && (
+                            <button
+                              type="button"
+                              onClick={() => handleSyncIrisPayout(p)}
+                              disabled={syncingPayoutId === p.id}
+                              className="dt-action-btn"
+                              title="Sinkronkan status transfer terkini langsung dari Midtrans IRIS"
+                            >
+                              {syncingPayoutId === p.id ? (
+                                <Loader2 size={13} className="animate-spin" />
+                              ) : (
+                                <RotateCcw size={13} />
+                              )}
+                              <span>{syncingPayoutId === p.id ? 'Menyinkronkan...' : 'Sinkronkan IRIS'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenResolveModal(p)}
@@ -1376,12 +1430,17 @@ const DeveloperPortal = () => {
                 <TableSkeleton rows={5} cols={7} />
               ) : recentQrisSales.length > 0 ? (
                 recentQrisSales.map((sale) => {
-                  const fee = (sale.final_amount * stats.fee_percent) / 100;
+                  const isCustomGateway = sale.gateway_type === 'store_custom';
+                  const fee = isCustomGateway
+                    ? 0
+                    : sale.platform_fee_amount !== null && sale.platform_fee_amount !== undefined
+                      ? Number(sale.platform_fee_amount)
+                      : (Number(sale.final_amount || 0) * Number(stats.fee_percent || 0)) / 100;
                   return (
                     <tr key={sale.id}>
                       <td>
                         <span className="dt-code">
-                          {sale.invoice_number || `#INV-${sale.id}`}
+                          {sale.midtrans_order_id || `#INV-${sale.id}`}
                         </span>
                       </td>
                       <td style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>

@@ -86,12 +86,17 @@ const SuperadminLayout = ({ children }) => {
     setShowLogoutModal(true);
   };
 
+  const isDeveloper =
+    user?.roles?.some((r) => (typeof r === 'string' ? r : r.name) === 'Developer') ||
+    user?.role === 'Developer';
+
   const handleLogout = async () => {
     setIsLoggingOut(true);
+    const targetLogin = isDeveloper ? '/developer/login' : '/login';
     try {
       await logout();
       localStorage.removeItem('token');
-      navigate('/login', { replace: true });
+      navigate(targetLogin, { replace: true });
     } catch (e) {
       toast.error('Gagal logout');
     } finally {
@@ -99,10 +104,6 @@ const SuperadminLayout = ({ children }) => {
       setShowLogoutModal(false);
     }
   };
-
-  const isDeveloper =
-    user?.roles?.some((r) => (typeof r === 'string' ? r : r.name) === 'Developer') ||
-    user?.role === 'Developer';
 
   const menuGroups = useMemo(() => {
     if (isDeveloper) {

@@ -41,10 +41,14 @@ import { useSettings } from '../../SettingsContext';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import { emitRealtimeSync } from '../../lib/realtime';
 
-const getPaymentMethodIcon = (name = '') => {
-  const lower = name.toLowerCase();
+const getPaymentMethodIcon = (pm) => {
+  if (pm && typeof pm === 'object') {
+    if (pm.is_gateway) return <QrCode size={15} />;
+    if (pm.type === 'cash') return <Banknote size={15} />;
+  }
+  const lower = (typeof pm === 'string' ? pm : pm?.name || '').toLowerCase();
   if (lower.includes('qris') || lower.includes('midtrans')) return <QrCode size={15} />;
-  if (lower.includes('tunai') || lower.includes('cas')) return <Banknote size={15} />;
+  if (lower.includes('tunai') || lower === 'cash') return <Banknote size={15} />;
   if (lower.includes('transfer') || lower.includes('debit') || lower.includes('kartu') || lower.includes('bank')) {
     return <CreditCard size={15} />;
   }
@@ -134,7 +138,7 @@ const CashierDashboard = () => {
     },
   });
 
-  const { data: paymentMethods = [], refetch: refetchPaymentMethods } = useQuery({
+  const { data: rawPaymentMethods = [], refetch: refetchPaymentMethods } = useQuery({
     queryKey: ['payment-methods'],
     queryFn: async () => {
       const res = await api.get('/payment-methods');
@@ -142,7 +146,73 @@ const CashierDashboard = () => {
     },
   });
 
-  const effectivePaymentMethod = selectedPaymentMethod || (paymentMethods[0]?.id ?? '');
+  // Hanya tampilkan metode pembayaran yang aktif di kasir
+  const paymentMethods = useMemo(
+    () => rawPaymentMethods.filter((pm) => pm.is_active !== false && pm.is_active !== 0),
+    [rawPaymentMethods]
+  );
+
+  const effectivePaymentMethod = useMemo(() => {
+    if (selectedPaymentMethod && paymentMethods.some((pm) => String(pm.id) === String(selectedPaymentMethod))) {
+      return selectedPaymentMethod;
+    }
+    return paymentMethods[0]?.id ?? '';
+  }, [selectedPaymentMethod, paymentMethods]);
+
+  // Rekonsiliasi keranjang (termasuk hasil pemulihan sessionStorage) terhadap katalog produk terbaru:
+  // sinkronkan harga & nama, clamp stok, dan buang produk yang telah dihapus/habis.
+  useEffect(() => {
+    if (!products || products.length === 0 || cart.length === 0) return;
+
+    const productMap = new Map(products.map((p) => [p.id, p]));
+    let changed = false;
+    const removedNames = [];
+    const adjustedNames = [];
+
+    const reconciled = [];
+    for (const item of cart) {
+      const live = productMap.get(item.id);
+      if (!live || Number(live.stock) <= 0) {
+        changed = true;
+        removedNames.push(item.name || `#${item.id}`);
+        continue;
+      }
+
+      const livePrice = Number(live.price);
+      const liveStock = Number(live.stock);
+      const clampedQty = Math.min(Number(item.qty) || 1, liveStock);
+
+      if (
+        livePrice !== Number(item.price) ||
+        live.name !== item.name ||
+        liveStock !== Number(item.stock) ||
+        clampedQty !== Number(item.qty)
+      ) {
+        changed = true;
+        if (livePrice !== Number(item.price) || clampedQty !== Number(item.qty)) {
+          adjustedNames.push(live.name);
+        }
+        reconciled.push({
+          ...item,
+          name: live.name,
+          price: livePrice,
+          stock: liveStock,
+          qty: clampedQty,
+        });
+      } else {
+        reconciled.push(item);
+      }
+    }
+
+    if (changed) {
+      setCart(reconciled);
+      if (removedNames.length > 0) {
+        toast(`Item dihapus dari keranjang karena stok habis/tidak tersedia: ${removedNames.join(', ')}`, { icon: '⚠️' });
+      } else if (adjustedNames.length > 0) {
+        toast(`Harga/stok keranjang disinkronkan dengan katalog terbaru (${adjustedNames.join(', ')})`, { icon: 'ℹ️' });
+      }
+    }
+  }, [products]);
 
   // Check active cashier session on mount
   useEffect(() => {
@@ -307,23 +377,24 @@ const CashierDashboard = () => {
   let discountAmount = 0;
   if (appliedVoucher) {
     if (appliedVoucher.type === 'percent') {
-      discountAmount = (subTotal * appliedVoucher.value) / 100;
+      // Selaraskan pembulatan diskon ke rupiah penuh dengan backend (PHP_ROUND_HALF_UP)
+      discountAmount = Math.round((subTotal * Number(appliedVoucher.value || 0)) / 100);
     } else {
-      discountAmount = appliedVoucher.value;
+      discountAmount = Math.round(Number(appliedVoucher.value || 0));
     }
     if (discountAmount > subTotal) discountAmount = subTotal;
   }
-  const finalTotal = subTotal - discountAmount;
+  const finalTotal = Math.max(0, subTotal - discountAmount);
 
   const selectedPMObj = useMemo(
     () => paymentMethods.find((p) => p.id === parseInt(effectivePaymentMethod, 10)),
     [paymentMethods, effectivePaymentMethod]
   );
 
+  // Deteksi tunai HANYA dari tipe eksplisit 'cash' (bukan substring nama seperti 'Cashless')
   const isTunaiSelected = useMemo(() => {
     if (!selectedPMObj) return false;
-    const lower = (selectedPMObj?.name || '').toLowerCase();
-    return lower.includes('tunai') || lower.includes('cas');
+    return selectedPMObj.type === 'cash';
   }, [selectedPMObj]);
 
   // Optimistic Stock Deduction directly on TanStack Query ['products'] cache
@@ -428,12 +499,28 @@ const CashierDashboard = () => {
       emitRealtimeSync('sales');
       emitRealtimeSync('products');
 
+      const serverTotal = Number(saleData?.final_amount ?? finalTotal);
+      const serverCart =
+        Array.isArray(saleData?.details) && saleData.details.length > 0
+          ? saleData.details.map((d) => ({
+              id: d.product_id,
+              name:
+                d.product?.name ||
+                soldCartSnapshot.find((i) => i.id === d.product_id)?.name ||
+                'Produk',
+              price: Number(d.price_per_unit ?? 0),
+              qty: Number(d.quantity ?? 0),
+            }))
+          : soldCartSnapshot;
+      const authoritativeCash = isTunaiSelected ? cashAmount : serverTotal;
+      const authoritativeChange = isTunaiSelected ? Math.max(0, authoritativeCash - serverTotal) : 0;
+
       setReceiptData({
         sale: saleData,
-        cart: soldCartSnapshot,
-        total: finalTotal,
-        cash_received: cashAmount,
-        change: changeAmount,
+        cart: serverCart,
+        total: serverTotal,
+        cash_received: authoritativeCash,
+        change: authoritativeChange,
       });
 
       setCart([]);
@@ -458,12 +545,26 @@ const CashierDashboard = () => {
     emitRealtimeSync('sales');
     emitRealtimeSync('products');
 
+    const serverTotal = Number(confirmedSale?.final_amount ?? finalTotal);
+    const serverCart =
+      Array.isArray(confirmedSale?.details) && confirmedSale.details.length > 0
+        ? confirmedSale.details.map((d) => ({
+            id: d.product_id,
+            name:
+              d.product?.name ||
+              soldCartSnapshot.find((i) => i.id === d.product_id)?.name ||
+              'Produk',
+            price: Number(d.price_per_unit ?? 0),
+            qty: Number(d.quantity ?? 0),
+          }))
+        : soldCartSnapshot;
+
     setIsMidtransModalOpen(false);
     setReceiptData({
       sale: confirmedSale,
-      cart: soldCartSnapshot,
-      total: finalTotal,
-      cash_received: finalTotal,
+      cart: serverCart,
+      total: serverTotal,
+      cash_received: serverTotal,
       change: 0,
     });
     setCart([]);
@@ -489,6 +590,14 @@ const CashierDashboard = () => {
   const handleConfirmLogout = async () => {
     setIsLoggingOut(true);
     try {
+      if (cartStorageKey) {
+        try {
+          sessionStorage.removeItem(cartStorageKey);
+        } catch {
+          // ignore
+        }
+      }
+      setCart([]);
       await logout();
     } catch (e) {
       console.error('Logout error:', e);
@@ -564,6 +673,14 @@ const CashierDashboard = () => {
         onClose={() => setIsCloseSessionModalOpen(false)}
         onSessionClosed={async () => {
           setIsCloseSessionModalOpen(false);
+          if (cartStorageKey) {
+            try {
+              sessionStorage.removeItem(cartStorageKey);
+            } catch {
+              // ignore
+            }
+          }
+          setCart([]);
           try {
             await logout();
           } catch (e) {
@@ -1220,7 +1337,7 @@ const CashierDashboard = () => {
                       className={`pos-pm-btn ${isActive ? 'active' : ''}`}
                     >
                       <span style={{ display: 'flex', flexShrink: 0 }}>
-                        {getPaymentMethodIcon(pm.name)}
+                        {getPaymentMethodIcon(pm)}
                       </span>
                       <span
                         style={{

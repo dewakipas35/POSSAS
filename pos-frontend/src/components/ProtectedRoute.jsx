@@ -1,16 +1,22 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../AuthContext';
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
   const { user, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Memuat...</div>;
   }
 
   if (!user) {
-    return <Navigate to="/login" replace />;
+    const isDeveloperRoute =
+      (Array.isArray(allowedRoles) && allowedRoles.length === 1 && allowedRoles[0] === 'Developer') ||
+      location.pathname.startsWith('/superadmin/developer') ||
+      location.pathname.startsWith('/superadmin/stores') ||
+      location.pathname.startsWith('/developer');
+    return <Navigate to={isDeveloperRoute ? '/developer/login' : '/login'} replace />;
   }
 
   if (allowedRoles) {

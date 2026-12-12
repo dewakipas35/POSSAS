@@ -124,7 +124,7 @@ const Accounts = () => {
             const response = await api.get('/accounts', { params });
             setAccounts(response.data.data || response.data);
         } catch (error) {
-            toast.error('Gagal mengambil data akun');
+            if (!silent) toast.error('Gagal mengambil data akun');
             console.error('Error fetching accounts:', error);
         } finally {
             if (!silent) setIsLoading(false);
@@ -170,7 +170,7 @@ const Accounts = () => {
         setTaxDate(getLocalDateString());
         setTaxReferenceNo('');
         setTaxNotes('Penyetoran PPN ke Kas Negara');
-        const firstCash = accounts.find(acc => String(acc.code) === '1101') || accounts.find(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
+        const firstCash = accounts.find(acc => String(acc.code) === '1101') || accounts.find(acc => Boolean(acc.is_cash_account));
         if (firstCash) {
             setTaxAccountId(firstCash.id);
         }
@@ -256,11 +256,18 @@ const Accounts = () => {
         if (isSubmitting) return;
         setIsSubmitting(true);
         try {
+            const normalizedPayload = {
+                ...formData,
+                is_cash_account:
+                    formData.type === 'Aset' && String(formData.code || '').trim() !== '1103'
+                        ? Boolean(formData.is_cash_account)
+                        : false,
+            };
             if (formData.id) {
-                await api.put(`/accounts/${formData.id}`, formData);
+                await api.put(`/accounts/${formData.id}`, normalizedPayload);
                 toast.success('Akun berhasil diperbarui');
             } else {
-                await api.post('/accounts', formData);
+                await api.post('/accounts', normalizedPayload);
                 toast.success('Akun berhasil ditambahkan');
             }
             fetchAccounts();
@@ -309,7 +316,7 @@ const Accounts = () => {
         '5103': 'Total potongan harga atau voucher promo yang diberikan ke pelanggan'
     };
 
-    const cashBankAccounts = accounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103');
+    const cashBankAccounts = accounts.filter(acc => Boolean(acc.is_cash_account));
     const inventoryAccounts = accounts.filter(acc => String(acc.code) === '1103');
     const liabilityAccounts = accounts.filter(acc => acc.type === 'Liabilitas');
     const equityAccounts = accounts.filter(acc => acc.type === 'Ekuitas');
@@ -322,7 +329,7 @@ const Accounts = () => {
 
     const filteredAccounts = accounts.filter(acc => {
         // 1. Filter Tab Kategori
-        if (activeTab === 'cash_bank' && (acc.type !== 'Aset' || String(acc.code) === '1103')) return false;
+        if (activeTab === 'cash_bank' && !Boolean(acc.is_cash_account)) return false;
         if (activeTab === 'inventory' && String(acc.code) !== '1103') return false;
         if (activeTab === 'liabilities' && acc.type !== 'Liabilitas') return false;
         if (activeTab === 'equity' && acc.type !== 'Ekuitas') return false;
@@ -363,7 +370,9 @@ const Accounts = () => {
             return <StatusBadge variant="info" icon={Package}>Stok Barang</StatusBadge>;
         }
         if (account.type === 'Aset') {
-            return <StatusBadge variant="success" icon={Wallet}>Kas & Bank</StatusBadge>;
+            return account.is_cash_account
+                ? <StatusBadge variant="success" icon={Wallet}>Kas & Bank</StatusBadge>
+                : <StatusBadge variant="neutral" icon={Layers}>Aset Non-Kas</StatusBadge>;
         }
         if (account.type === 'Liabilitas') {
             return <StatusBadge variant="warning" icon={Scale}>Hutang / Titipan</StatusBadge>;
@@ -867,7 +876,17 @@ const Accounts = () => {
                                             type="text"
                                             required
                                             value={formData.code}
-                                            onChange={(e) => setFormData({...formData, code: e.target.value})}
+                                            onChange={(e) => {
+                                                const nextCode = e.target.value;
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    code: nextCode,
+                                                    is_cash_account:
+                                                        String(nextCode).trim() === '1103' || prev.type !== 'Aset'
+                                                            ? false
+                                                            : prev.is_cash_account,
+                                                }));
+                                            }}
                                             className="premium-input"
                                             style={{
                                                 width: '100%',
@@ -915,11 +934,17 @@ const Accounts = () => {
                                         gap: '0.5rem'
                                     }}>
                                         <Lock size={16} />
-                                        <span>Harta / Kas (Khusus Penyimpanan Uang)</span>
+                                        <span>
+                                            {formData.id
+                                                ? (typeLabels[formData.type] || formData.type)
+                                                : 'Harta / Kas (Khusus Penyimpanan Uang)'}
+                                        </span>
                                     </div>
-                                    <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
-                                        *Penambahan akun baru dibatasi khusus untuk tempat penyimpanan uang (Kas/Bank/E-Wallet).
-                                    </p>
+                                    {!formData.id && (
+                                        <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
+                                            *Penambahan akun baru dibatasi khusus untuk tempat penyimpanan uang (Kas/Bank/E-Wallet).
+                                        </p>
+                                    )}
                                 </div>
                                 {formData.type === 'Aset' && String(formData.code) !== '1103' && (
                                     <label
@@ -1623,7 +1648,7 @@ const Accounts = () => {
                                     >
                                         <option value="" disabled>-- Pilih Akun Kas / Bank --</option>
                                         {accounts
-                                            .filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103')
+                                            .filter(acc => Boolean(acc.is_cash_account))
                                             .map(acc => (
                                                 <option key={acc.id} value={acc.id}>
                                                     [{acc.code}] {acc.name} (Saldo: {formatCurrency(acc.balance)})

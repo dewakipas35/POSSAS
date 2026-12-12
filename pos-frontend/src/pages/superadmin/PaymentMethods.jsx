@@ -30,7 +30,7 @@ const PaymentMethods = () => {
       const response = await api.get('/payment-methods');
       setPaymentMethods(response.data.data || response.data);
     } catch (error) {
-      toast.error('Gagal mengambil data metode pembayaran');
+      if (!silent) toast.error('Gagal mengambil data metode pembayaran');
       console.error(error);
     } finally {
       if (!silent) setLoading(false);
@@ -49,14 +49,18 @@ const PaymentMethods = () => {
         id: method.id,
         name: method.name,
         type: method.type,
-        is_active: method.is_active === 1 || method.is_active === true
+        is_active: method.is_active === 1 || method.is_active === true,
+        is_system: Boolean(method.is_system),
+        is_gateway: Boolean(method.is_gateway),
       });
     } else {
       setFormData({
         id: null,
         name: '',
         type: 'non-cash',
-        is_active: true
+        is_active: true,
+        is_system: false,
+        is_gateway: false,
       });
     }
     setIsModalOpen(true);
@@ -181,7 +185,19 @@ const PaymentMethods = () => {
                 paginatedData.map((method) => (
                   <tr key={method.id}>
                     <td>
-                      <div className="dt-cell-title">{method.name}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span className="dt-cell-title">{method.name}</span>
+                        {method.is_gateway && (
+                          <StatusBadge variant="info" size="sm">
+                            Gateway Midtrans
+                          </StatusBadge>
+                        )}
+                        {method.is_system && (
+                          <StatusBadge variant="neutral" size="sm">
+                            Bawaan Sistem
+                          </StatusBadge>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <StatusBadge
@@ -210,15 +226,17 @@ const PaymentMethods = () => {
                         >
                           <Edit2 size={14} />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(method.id, method.name)}
-                          className="dt-action-btn icon-only danger"
-                          title="Hapus Metode"
-                          aria-label="Hapus Metode"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        {!method.is_system && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(method.id, method.name)}
+                            className="dt-action-btn icon-only danger"
+                            title="Hapus Metode"
+                            aria-label="Hapus Metode"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -294,21 +312,35 @@ const PaymentMethods = () => {
 
                 <div>
                   <label style={{ display: 'block', marginBottom: '6px', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>Tipe Pembayaran</label>
-                  <CustomSelect
-                    value={formData.type}
-                    onChange={(e) => setFormData({...formData, type: e.target.value})}
-                    options={[
-                      { value: 'cash', label: 'Tunai (Uang Fisik Laci)' },
-                      { value: 'non-cash', label: 'Non-Tunai (QRIS / EDC / Transfer / E-Wallet)' }
-                    ]}
-                    required
-                  />
+                  {formData.is_system ? (
+                    <div
+                      className="premium-input"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        background: 'var(--bg-subtle)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      {formData.type === 'cash' ? 'Tunai (Uang Fisik Laci)' : 'Non-Tunai (Gateway / Digital)'} — Terkunci (Metode Sistem)
+                    </div>
+                  ) : (
+                    <CustomSelect
+                      value={formData.type}
+                      onChange={(e) => setFormData({...formData, type: e.target.value})}
+                      options={[
+                        { value: 'cash', label: 'Tunai (Uang Fisik Laci)' },
+                        { value: 'non-cash', label: 'Non-Tunai (EDC / Transfer Bank / QRIS Statis)' }
+                      ]}
+                      required
+                    />
+                  )}
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '10px 12px', background: 'var(--bg-subtle)', borderRadius: '8px', fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: '1.45', border: '1px solid var(--border)' }}>
                   <Info size={15} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: '2px' }} />
                   <div>
-                    <strong style={{ color: 'var(--text-main)' }}>Tips Integrasi:</strong> Beri nama mengandung kata <strong>QRIS</strong> atau <strong>Midtrans</strong> jika ingin sistem otomatis memunculkan barcode QRIS di layar kasir. Beri nama <strong>EDC / Transfer</strong> untuk transaksi mesin kartu fisik manual.
+                    <strong style={{ color: 'var(--text-main)' }}>Info Integrasi Gateway:</strong> Popup QRIS dinamis otomatis (Midtrans) hanya aktif pada metode bawaan sistem bertanda <strong>Gateway Midtrans</strong>. Metode tambahan yang Anda buat di sini bersifat pencatatan manual/offline (seperti EDC BCA, Transfer Bank, atau QRIS Statis).
                   </div>
                 </div>
 

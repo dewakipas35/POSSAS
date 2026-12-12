@@ -10,7 +10,7 @@ import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import Pagination from '../../../components/Pagination';
 import CustomSelect from '../../../components/CustomSelect';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
-import { getLocalDateString, getLocalToday } from '../../../utils/date';
+import { getLocalDateString, getLocalToday, parseLocalDate } from '../../../utils/date';
 
 const SalesHistory = () => {
   const [sales, setSales] = useState([]);
@@ -171,7 +171,7 @@ const SalesHistory = () => {
               <div style={{ position: 'relative', display: 'flex' }}>
                 <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                 <DatePicker
-                  selected={filters.start_date ? new Date(filters.start_date) : null}
+                  selected={parseLocalDate(filters.start_date)}
                   onChange={(date) => {
                     setFilters(prev => ({ ...prev, start_date: date ? getLocalDateString(date) : '' }));
                   }}
@@ -193,7 +193,7 @@ const SalesHistory = () => {
               <div style={{ position: 'relative', display: 'flex' }}>
                 <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                 <DatePicker
-                  selected={filters.end_date ? new Date(filters.end_date) : null}
+                  selected={parseLocalDate(filters.end_date)}
                   onChange={(date) => {
                     setFilters(prev => ({ ...prev, end_date: date ? getLocalDateString(date) : '' }));
                   }}
@@ -321,6 +321,11 @@ const SalesHistory = () => {
                             </StatusBadge>
                           );
                         })()}
+                        {['paid', 'completed'].includes(String(sale.payment_status || '').toLowerCase()) && Number(sale.gateway_refunded_amount) > 0 && (
+                          <StatusBadge variant="warning" size="sm">
+                            Refund Parsial
+                          </StatusBadge>
+                        )}
                         {String(sale.payment_status || '').toLowerCase() === 'needs_reconciliation' && (
                           <button
                             type="button"
@@ -336,6 +341,11 @@ const SalesHistory = () => {
                     </td>
                     <td className="dt-num dt-num-pos">
                       <div>{formatCurrency(sale.final_amount ?? sale.total_amount ?? 0)}</div>
+                      {Number(sale.gateway_refunded_amount) > 0 && (
+                        <div style={{ fontSize: '11px', color: 'var(--warning)', fontWeight: 600, marginTop: '2px' }}>
+                          Refund Gateway: -{formatCurrency(sale.gateway_refunded_amount)}
+                        </div>
+                      )}
                       {Number(sale.discount_amount) > 0 && (
                         <div style={{ fontSize: '11px', color: 'var(--danger)', fontWeight: 500, marginTop: '2px' }}>
                           Diskon: -{formatCurrency(sale.discount_amount)}

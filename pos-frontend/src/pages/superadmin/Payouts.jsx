@@ -76,7 +76,7 @@ const Payouts = () => {
       if (sumRes.data) setSummary(sumRes.data);
       if (histRes.data?.data) setHistory(histRes.data.data);
     } catch (e) {
-      toast.error('Gagal memuat data pencairan dana');
+      if (!silent) toast.error('Gagal memuat data pencairan dana');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -182,6 +182,18 @@ const Payouts = () => {
         return (
           <StatusBadge variant="danger" icon={XCircle}>
             Ditolak
+          </StatusBadge>
+        );
+      case 'processing':
+        return (
+          <StatusBadge variant="info" icon={Clock}>
+            Sedang Diproses Bank
+          </StatusBadge>
+        );
+      case 'needs_reconciliation':
+        return (
+          <StatusBadge variant="danger" icon={AlertCircle}>
+            Perlu Rekonsiliasi
           </StatusBadge>
         );
       default:
@@ -405,7 +417,7 @@ const Payouts = () => {
             </div>
           </div>
           <StatusBadge variant="purple" icon={CheckCircle2}>
-            Diterima Toko: {(100 - (summary.financials.mdr_fee_percent || 0.7) - (summary.financials.platform_fee_percent || 0.3)).toFixed(1)}% Bersih
+            Diterima Toko: {(100 - (summary.financials.mdr_fee_percent ?? 0.7) - (summary.financials.platform_fee_percent ?? 0.3)).toFixed(1)}% Bersih
           </StatusBadge>
         </div>
 
@@ -429,23 +441,23 @@ const Payouts = () => {
           )}
 
           <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)', padding: '10px 14px', borderRadius: '10px' }}>
-            <div style={{ fontSize: '0.74rem', color: 'var(--danger)', fontWeight: 600 }}>MDR Midtrans / BI ({summary.financials.mdr_fee_percent || 0.7}%)</div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--danger)', fontWeight: 600 }}>MDR Midtrans / BI ({summary.financials.mdr_fee_percent ?? 0.7}%)</div>
             <div className="tabular-nums" style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--danger)', marginTop: '2px' }}>
-              -Rp {(summary.financials.mdr_fee_total ?? Math.round(((summary.financials.gross_qris_sales || 0) - (summary.financials.qris_returns || 0)) * (summary.financials.mdr_fee_percent || 0.7) / 100)).toLocaleString('id-ID')}
+              -Rp {(summary.financials.mdr_fee_total ?? Math.round(((summary.financials.gross_qris_sales || 0) - (summary.financials.qris_returns || 0)) * (summary.financials.mdr_fee_percent ?? 0.7) / 100)).toLocaleString('id-ID')}
             </div>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>Jaringan Bank Indonesia</div>
           </div>
 
           <div style={{ background: 'var(--purple-soft)', border: '1px solid var(--purple-border)', padding: '10px 14px', borderRadius: '10px' }}>
-            <div style={{ fontSize: '0.74rem', color: 'var(--purple)', fontWeight: 600 }}>Layanan POS ({summary.financials.platform_fee_percent || 0.3}%)</div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--purple)', fontWeight: 600 }}>Layanan POS ({summary.financials.platform_fee_percent ?? 0.3}%)</div>
             <div className="tabular-nums" style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--purple)', marginTop: '2px' }}>
-              -Rp {(summary.financials.platform_fee_total ?? Math.round(((summary.financials.gross_qris_sales || 0) - (summary.financials.qris_returns || 0)) * (summary.financials.platform_fee_percent || 0.3) / 100)).toLocaleString('id-ID')}
+              -Rp {(summary.financials.platform_fee_total ?? Math.round(((summary.financials.gross_qris_sales || 0) - (summary.financials.qris_returns || 0)) * (summary.financials.platform_fee_percent ?? 0.3) / 100)).toLocaleString('id-ID')}
             </div>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>Server & Sistem Kasir</div>
           </div>
 
           <div style={{ background: 'var(--success-soft)', border: '1px solid var(--success-border)', padding: '10px 14px', borderRadius: '10px' }}>
-            <div style={{ fontSize: '0.74rem', color: 'var(--success)', fontWeight: 700 }}>Bersih Milik Toko ({(100 - (summary.financials.mdr_fee_percent || 0.7) - (summary.financials.platform_fee_percent || 0.3)).toFixed(1)}%)</div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--success)', fontWeight: 700 }}>Bersih Milik Toko ({(100 - (summary.financials.mdr_fee_percent ?? 0.7) - (summary.financials.platform_fee_percent ?? 0.3)).toFixed(1)}%)</div>
             <div className="tabular-nums" style={{ fontSize: '1.02rem', fontWeight: 800, color: 'var(--success)', marginTop: '2px' }}>
               Rp {(summary.financials.net_qris_earned || 0).toLocaleString('id-ID')}
             </div>
@@ -655,17 +667,17 @@ const Payouts = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                   <span>Biaya Admin Transfer Bank:</span>
                   <span className="tabular-nums" style={{ fontWeight: 700, color: 'var(--danger)' }}>
-                    -Rp {(summary.financials.payout_admin_fee || 2500).toLocaleString('id-ID')}
+                    -Rp {(summary.financials.payout_admin_fee ?? 2500).toLocaleString('id-ID')}
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', paddingTop: '6px', borderTop: '1px dashed var(--border)' }}>
                   <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>Total Bersih Masuk Rekening:</span>
                   <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--success)', fontSize: '1.02rem' }}>
-                    Rp {Math.max(0, Number(withdrawAmount || 0) - (summary.financials.payout_admin_fee || 2500)).toLocaleString('id-ID')}
+                    Rp {Math.max(0, Number(withdrawAmount || 0) - (summary.financials.payout_admin_fee ?? 2500)).toLocaleString('id-ID')}
                   </span>
                 </div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px', lineHeight: '1.4' }}>
-                  * Biaya admin transfer bank sebesar Rp {(summary.financials.payout_admin_fee || 2500).toLocaleString('id-ID')} per transaksi penarikan.
+                  * Biaya admin transfer bank sebesar Rp {(summary.financials.payout_admin_fee ?? 2500).toLocaleString('id-ID')} per transaksi penarikan.
                 </div>
               </div>
 

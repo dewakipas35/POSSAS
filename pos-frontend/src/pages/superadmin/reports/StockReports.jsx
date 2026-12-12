@@ -9,7 +9,7 @@ import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import DateShortcutButtons from '../../../components/DateShortcutButtons';
 import Pagination from '../../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../../components/ui/DataTableUI';
-import { getLocalDateString, getLocalFirstDayOfMonth, getLocalToday } from '../../../utils/date';
+import { getLocalDateString, getLocalFirstDayOfMonth, getLocalToday, parseLocalDate } from '../../../utils/date';
 
 const StockReports = () => {
     const [activeTab, setActiveTab] = useState('summary'); // 'summary' or 'inflow'
@@ -340,7 +340,7 @@ const StockReports = () => {
                                 <div style={{ position: 'relative', display: 'flex' }}>
                                     <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                                     <DatePicker
-                                        selected={startDate ? new Date(startDate) : null}
+                                        selected={parseLocalDate(startDate)}
                                         onChange={(date) => {
                                             setStartDate(date ? getLocalDateString(date) : '');
                                             setInflowsPage(1);
@@ -363,7 +363,7 @@ const StockReports = () => {
                                 <div style={{ position: 'relative', display: 'flex' }}>
                                     <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                                     <DatePicker
-                                        selected={endDate ? new Date(endDate) : null}
+                                        selected={parseLocalDate(endDate)}
                                         onChange={(date) => {
                                             setEndDate(date ? getLocalDateString(date) : '');
                                             setInflowsPage(1);

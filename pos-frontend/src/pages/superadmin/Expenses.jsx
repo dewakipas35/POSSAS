@@ -15,6 +15,7 @@ import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import ConfirmModal from '../../components/ConfirmModal';
+import { formatLocalDate, parseLocalDate } from '../../utils/date';
 
 const Expenses = () => {
   const [expenses, setExpenses] = useState([]);
@@ -66,7 +67,7 @@ const Expenses = () => {
       setCategories(categoriesRes.data?.data || []);
       setAccounts(accountsRes.data?.data || []);
     } catch (error) {
-      toast.error('Gagal mengambil data pengeluaran');
+      if (!silent) toast.error('Gagal mengambil data pengeluaran');
       console.error(error);
     } finally {
       if (!silent) setLoading(false);
@@ -74,7 +75,7 @@ const Expenses = () => {
   };
 
   useEffect(() => {
-    if (startDate && endDate && new Date(startDate) > new Date(endDate)) {
+    if (startDate && endDate && startDate > endDate) {
       toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
       return;
     }
@@ -347,14 +348,9 @@ const Expenses = () => {
               <div style={{ position: 'relative', display: 'flex' }}>
                 <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                 <DatePicker
-                  selected={startDate ? new Date(startDate) : null}
+                  selected={parseLocalDate(startDate)}
                   onChange={(date) => {
-                    if (date) {
-                      const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                      setStartDate(localDate);
-                    } else {
-                      setStartDate('');
-                    }
+                    setStartDate(date ? formatLocalDate(date) : '');
                     setCurrentPage(1);
                   }}
                   dateFormat="dd/MM/yyyy"
@@ -376,14 +372,9 @@ const Expenses = () => {
               <div style={{ position: 'relative', display: 'flex' }}>
                 <Calendar size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 2 }} />
                 <DatePicker
-                  selected={endDate ? new Date(endDate) : null}
+                  selected={parseLocalDate(endDate)}
                   onChange={(date) => {
-                    if (date) {
-                      const localDate = new Date(date.getTime() - (date.getTimezoneOffset() * 60000)).toISOString().split('T')[0];
-                      setEndDate(localDate);
-                    } else {
-                      setEndDate('');
-                    }
+                    setEndDate(date ? formatLocalDate(date) : '');
                     setCurrentPage(1);
                   }}
                   dateFormat="dd/MM/yyyy"
@@ -553,7 +544,7 @@ const Expenses = () => {
                   <CustomSelect
                     value={formData.account_id}
                     onChange={(e) => setFormData({...formData, account_id: e.target.value})}
-                    options={accounts.filter(acc => acc.type === 'Aset' && String(acc.code) !== '1103').map(acc => ({
+                    options={accounts.filter(acc => Boolean(acc.is_cash_account)).map(acc => ({
                       value: acc.id,
                       label: acc.name,
                       sublabel: `${acc.code} • Saldo: ${formatCurrency(acc.balance || 0)}`
