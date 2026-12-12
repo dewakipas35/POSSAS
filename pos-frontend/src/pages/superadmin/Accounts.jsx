@@ -231,14 +231,16 @@ const Accounts = () => {
                 id: account.id,
                 code: account.code,
                 name: account.name,
-                type: account.type
+                type: account.type,
+                is_cash_account: Boolean(account.is_cash_account),
             });
         } else {
             setFormData({
                 id: null,
                 code: '',
                 name: '',
-                type: 'Aset'
+                type: 'Aset',
+                is_cash_account: true,
             });
         }
         setIsModalOpen(true);
@@ -246,7 +248,7 @@ const Accounts = () => {
 
     const handleCloseModal = () => {
         setIsModalOpen(false);
-        setFormData({ id: null, code: '', name: '', type: 'Aset' });
+        setFormData({ id: null, code: '', name: '', type: 'Aset', is_cash_account: true });
     };
 
     const handleSubmit = async (e) => {
@@ -919,6 +921,39 @@ const Accounts = () => {
                                         *Penambahan akun baru dibatasi khusus untuk tempat penyimpanan uang (Kas/Bank/E-Wallet).
                                     </p>
                                 </div>
+                                {formData.type === 'Aset' && String(formData.code) !== '1103' && (
+                                    <label
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'flex-start',
+                                            gap: '10px',
+                                            padding: '0.75rem 0.9rem',
+                                            borderRadius: '10px',
+                                            border: '1px solid var(--border)',
+                                            backgroundColor: 'var(--bg-subtle)',
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={Boolean(formData.is_cash_account)}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    is_cash_account: e.target.checked,
+                                                }))
+                                            }
+                                            style={{ marginTop: '2px' }}
+                                        />
+                                        <span style={{ fontSize: '0.82rem', color: 'var(--text-main)', lineHeight: 1.4 }}>
+                                            <strong>Tandai sebagai Akun Kas / Bank Likuid</strong>
+                                            <br />
+                                            <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                                                Izinkan akun ini dipilih sebagai sumber/tujuan pembayaran kas, pajak, pengeluaran, dan mutasi modal.
+                                            </span>
+                                        </span>
+                                    </label>
+                                )}
                             </div>
                             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
                                 <button

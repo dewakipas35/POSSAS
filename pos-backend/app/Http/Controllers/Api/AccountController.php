@@ -130,12 +130,20 @@ class AccountController extends Controller
                 $nextCode = (string) ((int) $nextCode + 1);
             }
 
+            $isCashAccount = array_key_exists('is_cash_account', $validated)
+                ? (bool) $validated['is_cash_account']
+                : ($validated['type'] === 'Aset' && !empty($validated['account_number']));
+            if ($validated['type'] !== 'Aset' || $nextCode === '1103') {
+                $isCashAccount = false;
+            }
+
             return Account::create([
                 'store_id' => $storeId,
                 'name' => $validated['name'],
                 'type' => $validated['type'],
                 'account_number' => $validated['account_number'] ?? null,
                 'code' => $nextCode,
+                'is_cash_account' => $isCashAccount,
                 'is_system' => false,
             ]);
         });
@@ -162,7 +170,10 @@ class AccountController extends Controller
             return response()->json(['message' => 'Akun sistem tidak dapat diubah.'], 403);
         }
 
-        $validated = $request->safe()->only(['name', 'code', 'type', 'account_number']);
+        $validated = $request->safe()->only(['name', 'code', 'type', 'account_number', 'is_cash_account']);
+        if (($validated['type'] ?? $account->type) !== 'Aset' || ($validated['code'] ?? $account->code) === '1103') {
+            $validated['is_cash_account'] = false;
+        }
 
         $account->update($validated);
 

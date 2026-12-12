@@ -35,9 +35,15 @@ class StoreInitializerService
             ];
 
             foreach ($accounts as $acc) {
+                $isCashAccount = in_array($acc['code'], ['1101', '1102'], true);
                 Account::withoutGlobalScopes()->updateOrCreate(
                     ['store_id' => $storeId, 'code' => $acc['code']],
-                    ['name' => $acc['name'], 'type' => $acc['type'], 'is_system' => $acc['is_system']]
+                    [
+                        'name' => $acc['name'],
+                        'type' => $acc['type'],
+                        'is_system' => $acc['is_system'],
+                        'is_cash_account' => $isCashAccount,
+                    ]
                 );
             }
 
