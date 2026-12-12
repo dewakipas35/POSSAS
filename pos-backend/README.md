@@ -99,7 +99,10 @@ Urutan wajib saat deploy ke server staging/production yang sudah memiliki data l
    php artisan route:cache
    php artisan up
    ```
-7. **Pastikan cron scheduler Laravel aktif** (`* * * * * php artisan schedule:run`) agar pembersihan token Sanctum kedaluwarsa (`sanctum:prune-expired --hours=24`) berjalan otomatis.
+7. **Pastikan cron scheduler Laravel aktif** (`* * * * * php artisan schedule:run`) agar pembersihan token Sanctum kedaluwarsa (`sanctum:prune-expired --hours=24`) dan pembatalan penjualan gateway yatim (`sales:cancel-orphan-gateway-sales`, tiap 5 menit) berjalan otomatis.
+8. **Konfigurasi `TRUSTED_PROXIES` di `.env` (WAJIB bila di belakang Nginx / Cloudflare / Load Balancer)**:
+   - Default `TRUSTED_PROXIES` kosong (`null`) agar klien langsung tidak bisa memalsukan `X-Forwarded-For`.
+   - Jika server berjalan di belakang reverse proxy (mis. Nginx lokal `127.0.0.1` atau subnet proxy/Cloudflare), WAJIB isi `TRUSTED_PROXIES=127.0.0.1` (atau daftar IP/CIDR proxy dipisah koma) agar `$request->ip()` membaca IP asli klien dan rate limiter per-IP tidak mengunci semua pengguna secara bersamaan. Setelah mengubah `.env`, jalankan ulang `php artisan config:cache`.
 
 ---
 
