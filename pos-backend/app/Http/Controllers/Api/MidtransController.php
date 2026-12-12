@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Models\Setting;
 use App\Models\StockMovement;
 use App\Services\MidtransService;
+use App\Services\PlatformFeeCalculator;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -745,41 +746,9 @@ class MidtransController extends Controller
             $totalCost += $unitCost * $detail->quantity;
         }
 
-        // Hitung biaya MDR / Platform Fee untuk transaksi gateway platform (bukan store_custom)
-        // Jika setting global tidak dikonfigurasi (0/null), $mdrFee = 0 agar backward-compatible.
-        $mdrFee = 0.0;
-        if (($sale->gateway_type ?? 'platform_developer') !== 'store_custom') {
-            $feeSettings = Setting::withoutGlobalScopes()
-                ->whereNull('store_id')
-                ->whereIn('key', [
-                    'midtrans_mdr_percent',
-                    'platform_mdr_percent',
-                    'qris_mdr_percent',
-                    'platform_fee_percent',
-                    'platform_fee_fixed',
-                    'platform_fee_flat',
-                ])
-                ->pluck('value', 'key');
-
-            $mdrPercent = max(0.0, (float) (
-                $feeSettings['midtrans_mdr_percent']
-                ?? $feeSettings['platform_mdr_percent']
-                ?? $feeSettings['qris_mdr_percent']
-                ?? 0
-            ));
-            $platformPercent = max(0.0, (float) ($feeSettings['platform_fee_percent'] ?? 0));
-            $flatFee = max(0.0, (float) (
-                $feeSettings['platform_fee_fixed']
-                ?? $feeSettings['platform_fee_flat']
-                ?? 0
-            ));
-
-            if ($mdrPercent > 0 || $platformPercent > 0 || $flatFee > 0) {
-                $mdrAmount = $mdrPercent > 0 ? round(((float) $sale->final_amount * $mdrPercent) / 100, 2) : 0.0;
-                $platformAmount = $platformPercent > 0 ? round(((float) $sale->final_amount * $platformPercent) / 100, 2) : 0.0;
-                $mdrFee = min((float) $sale->final_amount, round($mdrAmount + $platformAmount + $flatFee, 2));
-            }
-        }
+        // Hitung & simpan snapshot biaya MDR / Platform Fee SEKALI via PlatformFeeCalculator (sumber tunggal)
+        $feeSnapshot = app(PlatformFeeCalculator::class)->snapshotForSale($sale);
+        $mdrFee = (float) $feeSnapshot['total_fee_amount'];
 
         $mdrExpenseAccount = $mdrFee > 0
             ? Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5102')->first()

@@ -10,6 +10,7 @@ use App\Models\Sale;
 use App\Models\Setting;
 use App\Models\Store;
 use App\Services\MidtransIrisService;
+use App\Services\PlatformFeeCalculator;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
@@ -33,28 +34,51 @@ class PayoutController extends Controller
     }
 
     /**
-     * Helper terpusat membaca pengaturan platform global (store_id IS NULL) tanpa terkena StoreScope.
+     * Helper terpusat membaca pengaturan platform global (store_id IS NULL) via PlatformFeeCalculator.
      */
     private function getPlatformSettings(): array
     {
-        $keys = [
-            'platform_fee_percent',
-            'platform_min_payout',
-            'platform_payout_fee',
-            'midtrans_mdr_percent',
-        ];
+        return app(PlatformFeeCalculator::class)->getSettings();
+    }
 
-        $settings = Setting::withoutGlobalScopes()
-            ->whereNull('store_id')
-            ->whereIn('key', $keys)
-            ->pluck('value', 'key')
-            ->toArray();
+    /**
+     * Hitung total biaya MDR & Platform dari snapshot tersimpan pada tabel sales.
+     * Untuk transaksi legacy (mdr_fee_amount IS NULL) sebelum backfill dijalankan, hitung dengan tarif saat ini.
+     */
+    private function computePlatformFees($platformSalesQuery, array $platformSettings): array
+    {
+        $snapshotted = (clone $platformSalesQuery)
+            ->whereNotNull('mdr_fee_amount')
+            ->whereNotNull('platform_fee_amount')
+            ->selectRaw('COALESCE(SUM(mdr_fee_amount), 0) as sum_mdr, COALESCE(SUM(platform_fee_amount), 0) as sum_platform')
+            ->first();
+
+        $mdrTotal = (float) ($snapshotted->sum_mdr ?? 0);
+        $platformTotal = (float) ($snapshotted->sum_platform ?? 0);
+
+        $legacySales = (clone $platformSalesQuery)
+            ->where(function ($q) {
+                $q->whereNull('mdr_fee_amount')
+                  ->orWhereNull('platform_fee_amount');
+            })
+            ->get(['final_amount', 'gateway_type']);
+
+        if ($legacySales->isNotEmpty()) {
+            $calculator = app(PlatformFeeCalculator::class);
+            foreach ($legacySales as $legacySale) {
+                $calc = $calculator->calculate(
+                    (float) $legacySale->final_amount,
+                    $legacySale->gateway_type ?? 'platform_developer',
+                    $platformSettings
+                );
+                $mdrTotal += $calc['mdr_fee_amount'];
+                $platformTotal += $calc['platform_fee_amount'];
+            }
+        }
 
         return [
-            'platform_fee_percent' => (float) ($settings['platform_fee_percent'] ?? 0.3),
-            'midtrans_mdr_percent' => (float) ($settings['midtrans_mdr_percent'] ?? 0.7),
-            'platform_min_payout' => (float) ($settings['platform_min_payout'] ?? 50000),
-            'platform_payout_fee' => (float) ($settings['platform_payout_fee'] ?? 2500),
+            'mdr_fee_total' => round($mdrTotal, 2),
+            'platform_fee_total' => round($platformTotal, 2),
         ];
     }
 
@@ -102,9 +126,10 @@ class PayoutController extends Controller
             ->sum('total_refund_amount') + $platformGatewayRefunds;
 
         $platformNetGross = (float) max(0, $platformSalesGross - $platformReturns);
-        $mdrFeeTotal = round(($platformNetGross * $mdrFeePercent) / 100);
-        $platformFeeTotal = round(($platformNetGross * $platformFeePercent) / 100);
-        $platformNetEarned = (float) floor(max(0, $platformNetGross - $mdrFeeTotal - $platformFeeTotal));
+        $feeTotals = $this->computePlatformFees($platformSalesQuery, $platformSettings);
+        $mdrFeeTotal = $feeTotals['mdr_fee_total'];
+        $platformFeeTotal = $feeTotals['platform_fee_total'];
+        $platformNetEarned = (float) floor(max(0, $platformSalesGross - $mdrFeeTotal - $platformFeeTotal - $platformReturns));
 
         // 2. Hitung Penjualan QRIS via MIDTRANS MANDIRI TOKO (Store Custom Key)
         $storeCustomSalesQuery = $this->applyGatewaySaleFilter(
@@ -234,7 +259,7 @@ class PayoutController extends Controller
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        return DB::transaction(function () use ($store, $user, $requestedAmount, $platformFeePercent, $mdrFeePercent, $payoutAdminFee) {
+        return DB::transaction(function () use ($store, $user, $requestedAmount, $platformSettings, $payoutAdminFee) {
             // Kunci baris store agar 2 request penarikan paralel tidak dapat double-withdraw
             $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
 
@@ -262,10 +287,10 @@ class PayoutController extends Controller
                 })
                 ->sum('total_refund_amount') + $platformGatewayRefunds;
 
-            $platformNetGross = (float) max(0, $platformSalesGross - $platformReturns);
-            $mdrTotal = round(($platformNetGross * $mdrFeePercent) / 100);
-            $feeTotal = round(($platformNetGross * $platformFeePercent) / 100);
-            $platformNetEarned = (float) floor(max(0, $platformNetGross - $mdrTotal - $feeTotal));
+            $feeTotals = $this->computePlatformFees($platformSalesQuery, $platformSettings);
+            $mdrTotal = $feeTotals['mdr_fee_total'];
+            $feeTotal = $feeTotals['platform_fee_total'];
+            $platformNetEarned = (float) floor(max(0, $platformSalesGross - $mdrTotal - $feeTotal - $platformReturns));
 
             $allocatedPayout = (float) PayoutRequest::withoutGlobalScopes()
                 ->where('store_id', $lockedStore->id)
