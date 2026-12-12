@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\OtpVerificationService;
+use App\Support\PasswordPolicy;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
@@ -379,7 +380,7 @@ class AuthController extends Controller
             'reset_token' => 'nullable|string|required_without:email',
             'email' => 'nullable|email|required_without:reset_token',
             'otp' => 'required|string|size:6',
-            'password' => 'required|string|min:6|confirmed',
+            'password' => 'required|string|confirmed',
         ]);
 
         $resetKey = $this->resolveResetEmail($request);
@@ -395,13 +396,20 @@ class AuthController extends Controller
             return $errorResponse;
         }
 
-        // Perbarui password user
+        // Tentukan user terlebih dahulu lalu terapkan kebijakan panjang password sesuai rolenya
         $user = str_starts_with($resetKey, 'user:')
             ? User::withoutGlobalScopes()->find((int) substr($resetKey, 5))
             : User::withoutGlobalScopes()->where('email', $resetKey)->first();
         if (!$user) {
             return response()->json(['message' => 'Akun tidak ditemukan.'], Response::HTTP_NOT_FOUND);
         }
+
+        $minPasswordLength = PasswordPolicy::minLengthForUser($user);
+        $request->validate([
+            'password' => ['required', 'string', "min:{$minPasswordLength}", 'confirmed'],
+        ], [
+            'password.min' => "Kata sandi minimal {$minPasswordLength} karakter untuk peran akun Anda.",
+        ]);
 
         $user->password = Hash::make($validated['password']);
         $user->save();

@@ -7,6 +7,7 @@ use App\Models\Sale;
 use App\Models\Setting;
 use App\Models\Store;
 use App\Models\User;
+use App\Support\PasswordPolicy;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -256,12 +257,14 @@ class DeveloperController extends Controller
      */
     public function storeNewStore(Request $request, \App\Services\StoreInitializerService $initializer)
     {
+        $ownerMinPassword = PasswordPolicy::minLengthFor(['Superadmin']);
+
         $validated = $request->validate([
             'store_name' => 'required|string|max:100',
             'store_address' => 'nullable|string|max:255',
             'owner_name' => 'required|string|max:100',
             'owner_email' => 'required|email|unique:users,email',
-            'password' => 'required|string|min:6',
+            'password' => ['required', 'string', "min:{$ownerMinPassword}"],
             'payout_bank_name' => 'nullable|string|max:50',
             'payout_account_number' => 'nullable|string|max:50',
             'payout_account_holder' => 'nullable|string|max:100',
@@ -324,6 +327,10 @@ class DeveloperController extends Controller
     {
         $owner = $store->users()->role('Superadmin')->first();
 
+        $ownerMinPassword = $owner
+            ? PasswordPolicy::minLengthForUser($owner)
+            : PasswordPolicy::minLengthFor(['Superadmin']);
+
         $validated = $request->validate([
             'store_name' => 'nullable|string|max:100',
             'store_address' => 'nullable|string|max:255',
@@ -334,7 +341,7 @@ class DeveloperController extends Controller
                 'max:255',
                 Rule::unique('users', 'email')->ignore($owner?->id),
             ],
-            'password' => 'nullable|string|min:6',
+            'password' => ['nullable', 'string', "min:{$ownerMinPassword}"],
             'payout_bank_name' => 'nullable|string|max:50',
             'payout_account_number' => 'nullable|string|max:50',
             'payout_account_holder' => 'nullable|string|max:100',

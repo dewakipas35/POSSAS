@@ -7,6 +7,7 @@ use App\Models\Store;
 use App\Models\User;
 use App\Services\OtpVerificationService;
 use App\Services\StoreInitializerService;
+use App\Support\PasswordPolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -57,12 +58,14 @@ class StoreRegistrationController extends Controller
      */
     public function requestOtp(Request $request, OtpVerificationService $otpService)
     {
+        $ownerMinPassword = PasswordPolicy::minLengthFor(['Superadmin']);
+
         $validated = $request->validate([
             'store_name' => 'required|string|max:100',
             'store_address' => 'nullable|string|max:255',
             'owner_name' => 'required|string|max:100',
             'email' => 'required|email|unique:users,email',
-            'password' => 'required|string|min:6',
+            'password' => ['required', 'string', "min:{$ownerMinPassword}"],
             'phone' => [
                 'required',
                 'string',
@@ -92,7 +95,7 @@ class StoreRegistrationController extends Controller
             'payout_account_holder' => 'nullable|string|max:100',
         ], [
             'email.unique' => 'Email ini sudah terdaftar. Silakan gunakan email lain atau login.',
-            'password.min' => 'Kata sandi minimal terdiri dari 6 karakter.',
+            'password.min' => "Kata sandi minimal terdiri dari {$ownerMinPassword} karakter.",
             'verification_method.in' => 'Metode verifikasi harus berupa email atau whatsapp.',
         ]);
 

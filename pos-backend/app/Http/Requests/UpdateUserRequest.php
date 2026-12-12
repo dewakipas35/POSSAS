@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\PasswordPolicy;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -31,10 +32,7 @@ class UpdateUserRequest extends FormRequest
         $effectiveRoles = is_array($incomingRoles) && count($incomingRoles) > 0
             ? $incomingRoles
             : ($targetUser ? $targetUser->getRoleNames()->all() : []);
-        $isPrivilegedRole = collect($effectiveRoles)->contains(
-            fn ($role) => in_array(strtolower((string) $role), ['superadmin', 'developer'], true)
-        );
-        $minPasswordLength = $isPrivilegedRole ? 8 : 6;
+        $minPasswordLength = PasswordPolicy::minLengthFor($effectiveRoles);
 
         return [
             'store_id' => ['sometimes', 'nullable', 'integer', 'exists:stores,id'],

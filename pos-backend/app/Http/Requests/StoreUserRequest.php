@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\PasswordPolicy;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -24,10 +25,7 @@ class StoreUserRequest extends FormRequest
             : Auth::user()?->store_id;
 
         $incomingRoles = is_array($this->input('roles')) ? $this->input('roles') : [];
-        $isPrivilegedRole = collect($incomingRoles)->contains(
-            fn ($role) => in_array(strtolower((string) $role), ['superadmin', 'developer'], true)
-        );
-        $minPasswordLength = $isPrivilegedRole ? 8 : 6;
+        $minPasswordLength = PasswordPolicy::minLengthFor($incomingRoles);
 
         return [
             'store_id' => ['nullable', 'integer', 'exists:stores,id'],
