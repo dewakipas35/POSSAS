@@ -9,6 +9,7 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
+Schedule::command('sales:cancel-orphan-gateway-sales')->everyFiveMinutes()->withoutOverlapping();
 
 if (app()->environment('testing')) {
     Artisan::command('test:concurrent-action {action} {payload} {--start-at=0}', function (string $action, string $payload) {
