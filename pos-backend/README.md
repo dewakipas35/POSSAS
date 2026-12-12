@@ -56,6 +56,49 @@ In order to ensure that the Laravel community is welcoming to all, please review
 
 If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
 
+## Deployment & Data Migration Guide (POSSAS)
+
+Urutan wajib saat deploy ke server staging/production yang sudah memiliki data lama (sebelum `APP_TIMEZONE=Asia/Jakarta` dan snapshot biaya platform):
+
+1. **Backup penuh database** sebelum melakukan perubahan apa pun.
+2. **Aktifkan maintenance mode**:
+   ```bash
+   php artisan down
+   ```
+3. **Jalankan migrasi skema**:
+   ```bash
+   php artisan migrate --force
+   ```
+4. **Migrasi zona waktu data lama (HANYA untuk DB lama yang sebelumnya menyimpan UTC — sekali jalan)**:
+   - Simulasi terlebih dahulu:
+     ```bash
+     php artisan app:shift-datetimes-to-app-timezone --dry-run
+     ```
+   - Eksekusi setelah hasil dry-run terverifikasi:
+     ```bash
+     php artisan app:shift-datetimes-to-app-timezone --confirm
+     ```
+   - Command ini menulis marker permanen sehingga tidak dapat dijalankan dua kali. **Jangan dijalankan pada database baru yang sejak awal sudah memakai `Asia/Jakarta`.**
+5. **Backfill snapshot biaya MDR & Platform untuk transaksi gateway lama**:
+   - Simulasi terlebih dahulu:
+     ```bash
+     php artisan sales:backfill-fees --dry-run
+     ```
+   - Eksekusi:
+     ```bash
+     php artisan sales:backfill-fees
+     ```
+6. **Jalankan preflight & cache config**:
+   ```bash
+   php artisan app:preflight
+   php artisan config:cache
+   php artisan route:cache
+   php artisan up
+   ```
+7. **Pastikan cron scheduler Laravel aktif** (`* * * * * php artisan schedule:run`) agar pembersihan token Sanctum kedaluwarsa (`sanctum:prune-expired --hours=24`) berjalan otomatis.
+
+---
+
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
