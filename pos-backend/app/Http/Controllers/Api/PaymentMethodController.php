@@ -101,6 +101,20 @@ class PaymentMethodController extends Controller
                     : (bool) $paymentMethod->is_active,
             ]);
         } else {
+            // Kunci perubahan tipe (cash <-> non-cash) untuk metode non-sistem yang sudah pernah dipakai transaksi
+            $isChangingType = strtolower((string) $validated['type']) !== strtolower((string) $paymentMethod->type);
+            if (
+                $isChangingType
+                && \App\Models\Sale::withoutGlobalScopes()->where('payment_method_id', $paymentMethod->id)->exists()
+            ) {
+                return response()->json([
+                    'message' => 'Tipe metode pembayaran tidak dapat diubah karena sudah pernah digunakan dalam transaksi penjualan.',
+                    'errors' => [
+                        'type' => ['Tipe metode pembayaran tidak dapat diubah karena sudah pernah digunakan dalam transaksi penjualan.'],
+                    ],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
             // Metode non-sistem tidak pernah boleh mengubah flag sistem atau gateway secara sepihak
             $paymentMethod->update([
                 'name' => $validated['name'],
