@@ -93,7 +93,41 @@ api.interceptors.response.use(
   },
   (error) => {
     if (error.response) {
-      if (error.response.status === 422) {
+      if (error.response.status === 401) {
+        const reqUrl = String(error.config?.url || '');
+        const isPublicAuthRequest =
+          reqUrl.includes('/login') ||
+          reqUrl.includes('/auth/') ||
+          reqUrl.includes('/register-store');
+
+        if (!isPublicAuthRequest && localStorage.getItem('token')) {
+          localStorage.removeItem('token');
+          localStorage.removeItem('token_expires_at');
+          clearApiCache();
+
+          const currentPath = `${window.location.pathname}${window.location.search}`;
+          const isAlreadyOnLogin =
+            window.location.pathname === '/login' ||
+            window.location.pathname === '/developer/login';
+
+          if (!isAlreadyOnLogin) {
+            try {
+              sessionStorage.setItem('post_login_redirect', currentPath);
+              sessionStorage.setItem('session_expired_message', 'Sesi berakhir. Silakan login kembali.');
+            } catch {
+              // ignore storage quota errors
+            }
+            window.dispatchEvent(new CustomEvent('auth:session-expired'));
+            const loginTarget =
+              window.location.pathname.startsWith('/superadmin/developer') ||
+              window.location.pathname.startsWith('/superadmin/stores') ||
+              window.location.pathname.startsWith('/developer')
+                ? '/developer/login'
+                : '/login';
+            window.location.assign(loginTarget);
+          }
+        }
+      } else if (error.response.status === 422) {
         const data = error.response.data;
         if (data?.errors) {
           const firstErrorKey = Object.keys(data.errors)[0];
@@ -101,9 +135,19 @@ api.interceptors.response.use(
           error.response.data.message = firstErrorMessage;
         }
       } else if (error.response.status === 429) {
+        const retryAfterRaw =
+          error.response.headers?.['retry-after'] ?? error.response.headers?.['Retry-After'];
+        const retryAfterSeconds = Number.parseInt(String(retryAfterRaw ?? ''), 10);
+        let waitText = 'beberapa saat';
+        if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+          waitText =
+            retryAfterSeconds >= 60
+              ? `${Math.ceil(retryAfterSeconds / 60)} menit (${retryAfterSeconds} detik)`
+              : `${retryAfterSeconds} detik`;
+        }
         error.response.data = {
           ...(error.response.data || {}),
-          message: 'Terlalu banyak percobaan. Silakan tunggu 1 menit lalu coba lagi.',
+          message: `Terlalu banyak percobaan. Silakan tunggu ${waitText} lalu coba lagi.`,
         };
       } else if (error.response.status >= 500) {
         error.response.data = {

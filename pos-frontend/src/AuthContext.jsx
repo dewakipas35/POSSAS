@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import toast from 'react-hot-toast';
 import api, { clearApiCache } from './api';
 import { queryClient } from './lib/queryClient';
 import { connectRealtime, disconnectRealtime } from './lib/realtime';
@@ -22,6 +23,7 @@ export const AuthProvider = ({ children }) => {
 
   const resetClientSession = useCallback(() => {
     localStorage.removeItem('token');
+    localStorage.removeItem('token_expires_at');
     disconnectRealtime();
     clearApiCache();
     queryClient.clear();
@@ -48,10 +50,50 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     fetchUser();
+
+    try {
+      const expiredMsg = sessionStorage.getItem('session_expired_message');
+      if (expiredMsg) {
+        sessionStorage.removeItem('session_expired_message');
+        toast.error(expiredMsg);
+      }
+    } catch {
+      // ignore
+    }
+
+    const handleSessionExpired = () => {
+      resetClientSession();
+      toast.error('Sesi berakhir. Silakan login kembali.');
+    };
+    window.addEventListener('auth:session-expired', handleSessionExpired);
+
     return () => {
+      window.removeEventListener('auth:session-expired', handleSessionExpired);
       disconnectRealtime();
     };
-  }, [fetchUser]);
+  }, [fetchUser, resetClientSession]);
+
+  // Peringatan ±5 menit sebelum token kedaluwarsa
+  useEffect(() => {
+    if (!user) return;
+    const expiresAtRaw = localStorage.getItem('token_expires_at');
+    if (!expiresAtRaw) return;
+    const expiresAtMs = Date.parse(expiresAtRaw);
+    if (!Number.isFinite(expiresAtMs)) return;
+
+    const warnLeadMs = 5 * 60 * 1000;
+    const delayMs = expiresAtMs - Date.now() - warnLeadMs;
+    if (delayMs <= 0 && expiresAtMs > Date.now()) {
+      toast('Sesi login Anda akan segera berakhir (kurang dari 5 menit).', { icon: '⏰' });
+      return;
+    }
+    if (delayMs > 0 && delayMs < 24 * 60 * 60 * 1000) {
+      const timerId = setTimeout(() => {
+        toast('Sesi login Anda akan berakhir dalam 5 menit. Silakan simpan pekerjaan Anda.', { icon: '⏰' });
+      }, delayMs);
+      return () => clearTimeout(timerId);
+    }
+  }, [user]);
 
   const login = async (credentials, optionsOrPassword = {}) => {
     try {
@@ -107,6 +149,11 @@ export const AuthProvider = ({ children }) => {
       clearApiCache();
       queryClient.clear();
       localStorage.setItem('token', token);
+      if (response.data?.expires_at) {
+        localStorage.setItem('token_expires_at', response.data.expires_at);
+      } else {
+        localStorage.removeItem('token_expires_at');
+      }
       setUser(profile);
       connectRealtime(profile);
 

@@ -80,6 +80,13 @@ const MidtransPayModal = ({
         }
       }
     } catch (e) {
+      if (e?.response?.status === 401) {
+        clearAllTimers();
+        isResolvedRef.current = true;
+        setStatus('error');
+        toast.error('Sesi berakhir saat memverifikasi pembayaran. Silakan login kembali.');
+        return;
+      }
       if (attempt < 3 && !isResolvedRef.current && isMountedRef.current) {
         scheduleTimeout(() => verifyPaymentWithServer(attempt + 1), 1500);
       }
@@ -136,7 +143,12 @@ const MidtransPayModal = ({
             setStatus('expired');
           }
         } catch (e) {
-          // ignore transient polling errors
+          if (e?.response?.status === 401) {
+            clearAllTimers();
+            isResolvedRef.current = true;
+            setStatus('error');
+            toast.error('Sesi login berakhir. Pengecekan pembayaran QRIS dihentikan, silakan login kembali.');
+          }
         }
       }, 3000);
     }

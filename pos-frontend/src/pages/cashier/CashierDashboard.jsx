@@ -64,6 +64,39 @@ const CashierDashboard = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('');
   const [cart, setCart] = useState([]);
+  const cartHydratedRef = useRef(false);
+  const cartStorageKey = user?.id ? `pos_cashier_cart_user_${user.id}` : null;
+
+  // Pulihkan keranjang kasir dari sessionStorage per user saat mount
+  useEffect(() => {
+    if (!cartStorageKey || cartHydratedRef.current) return;
+    cartHydratedRef.current = true;
+    try {
+      const saved = sessionStorage.getItem(cartStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setCart(parsed);
+        }
+      }
+    } catch {
+      // ignore corrupted sessionStorage
+    }
+  }, [cartStorageKey]);
+
+  // Sinkronkan keranjang kasir ke sessionStorage; hapus saat kosong / setelah checkout sukses
+  useEffect(() => {
+    if (!cartStorageKey || !cartHydratedRef.current) return;
+    try {
+      if (cart.length === 0) {
+        sessionStorage.removeItem(cartStorageKey);
+      } else {
+        sessionStorage.setItem(cartStorageKey, JSON.stringify(cart));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [cart, cartStorageKey]);
   const [voucherCode, setVoucherCode] = useState('');
   const [appliedVoucher, setAppliedVoucher] = useState(null);
   const [isApplyingVoucher, setIsApplyingVoucher] = useState(false);

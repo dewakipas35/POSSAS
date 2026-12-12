@@ -82,13 +82,14 @@ class AuthController extends Controller
                 ], Response::HTTP_UNAUTHORIZED);
             }
 
-            $token = $user->createToken('auth_token')->plainTextToken;
+            $issued = $this->issueAuthToken($user);
             $user->load(['roles', 'store']);
 
             return response()->json([
                 'message' => 'Login kasir berhasil',
-                'access_token' => $token,
+                'access_token' => $issued['token'],
                 'token_type' => 'Bearer',
+                'expires_at' => $issued['expires_at'],
                 'user' => [
                     'id' => $user->id,
                     'store_id' => $user->store_id,
@@ -150,13 +151,14 @@ class AuthController extends Controller
             return response()->json(['message' => 'Email/No. HP atau password salah.'], Response::HTTP_UNAUTHORIZED);
         }
 
-        $token = $user->createToken('auth_token')->plainTextToken;
+        $issued = $this->issueAuthToken($user);
         $user->load(['roles', 'store']);
 
         return response()->json([
             'message' => 'Login berhasil',
-            'access_token' => $token,
+            'access_token' => $issued['token'],
             'token_type' => 'Bearer',
+            'expires_at' => $issued['expires_at'],
             'user' => [
                 'id' => $user->id,
                 'store_id' => $user->store_id,
@@ -414,6 +416,21 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Password berhasil diperbarui! Silakan login menggunakan password baru Anda.'
         ]);
+    }
+
+    private function issueAuthToken(User $user): array
+    {
+        $expirationMinutes = config('sanctum.expiration');
+        $expiresAt = is_numeric($expirationMinutes) && (int) $expirationMinutes > 0
+            ? now()->addMinutes((int) $expirationMinutes)
+            : null;
+
+        $token = $user->createToken('auth_token', ['*'], $expiresAt)->plainTextToken;
+
+        return [
+            'token' => $token,
+            'expires_at' => $expiresAt?->toIso8601String(),
+        ];
     }
 
     private function maskContact(?string $contact): string
