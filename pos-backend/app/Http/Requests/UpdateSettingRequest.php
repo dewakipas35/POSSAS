@@ -97,7 +97,19 @@ class UpdateSettingRequest extends FormRequest
             'settings.midtrans_client_key' => 'nullable|string|max:255',
             'settings.midtrans_is_production' => 'nullable',
             'settings.midtrans_merchant_id' => 'nullable|string|max:100',
-            'settings.payout_bank_name' => 'nullable|string|max:100',
+            'settings.payout_bank_name' => [
+                'nullable',
+                'string',
+                'max:100',
+                function ($attribute, $value, $fail) {
+                    if ($value === null || trim((string) $value) === '') {
+                        return;
+                    }
+                    if (\App\Services\MidtransIrisService::resolveBankCode((string) $value) === null) {
+                        $fail('Nama bank pencairan tidak dikenal atau belum didukung oleh Midtrans IRIS (contoh: BCA, Mandiri, BNI, BRI, BSI, CIMB, Permata, Danamon, Jago, SeaBank).');
+                    }
+                },
+            ],
             'settings.payout_account_number' => ['nullable', 'string', 'min:5', 'max:30', 'regex:/^[0-9]+$/'],
             'settings.payout_account_holder' => 'nullable|string|max:150',
             'settings.payout_account_name' => 'nullable|string|max:150',

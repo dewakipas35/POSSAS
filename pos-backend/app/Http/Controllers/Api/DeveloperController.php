@@ -265,7 +265,16 @@ class DeveloperController extends Controller
             'owner_name' => 'required|string|max:100',
             'owner_email' => 'required|email|unique:users,email',
             'password' => ['required', 'string', "min:{$ownerMinPassword}"],
-            'payout_bank_name' => 'nullable|string|max:50',
+            'payout_bank_name' => [
+                'nullable',
+                'string',
+                'max:50',
+                function ($attribute, $value, $fail) {
+                    if ($value !== null && trim((string) $value) !== '' && \App\Services\MidtransIrisService::resolveBankCode((string) $value) === null) {
+                        $fail('Nama bank pencairan tidak dikenal atau belum didukung oleh Midtrans IRIS.');
+                    }
+                },
+            ],
             'payout_account_number' => 'nullable|string|max:50',
             'payout_account_holder' => 'nullable|string|max:100',
         ]);
@@ -342,7 +351,16 @@ class DeveloperController extends Controller
                 Rule::unique('users', 'email')->ignore($owner?->id),
             ],
             'password' => ['nullable', 'string', "min:{$ownerMinPassword}"],
-            'payout_bank_name' => 'nullable|string|max:50',
+            'payout_bank_name' => [
+                'nullable',
+                'string',
+                'max:50',
+                function ($attribute, $value, $fail) {
+                    if ($value !== null && trim((string) $value) !== '' && \App\Services\MidtransIrisService::resolveBankCode((string) $value) === null) {
+                        $fail('Nama bank pencairan tidak dikenal atau belum didukung oleh Midtrans IRIS.');
+                    }
+                },
+            ],
             'payout_account_number' => 'nullable|string|max:50',
             'payout_account_holder' => 'nullable|string|max:100',
         ]);

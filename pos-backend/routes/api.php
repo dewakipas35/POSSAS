@@ -69,7 +69,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // --- RUTE KHUSUS SUPERADMIN & DEVELOPER ---
     Route::middleware('role:Superadmin|Developer')->group(function () {
-        Route::post('/chatbot', [ChatbotController::class, 'ask']);
+        Route::post('/chatbot', [ChatbotController::class, 'ask'])->middleware('throttle:20,1');
         Route::post('/sales/{sale}/resolve-reconciliation', [MidtransController::class, 'resolveSaleReconciliation']);
 
         // Manajemen Data Master

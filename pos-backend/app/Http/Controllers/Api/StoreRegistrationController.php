@@ -90,7 +90,16 @@ class StoreRegistrationController extends Controller
                 },
             ],
             'verification_method' => 'required|in:email,whatsapp',
-            'payout_bank_name' => 'nullable|string|max:50',
+            'payout_bank_name' => [
+                'nullable',
+                'string',
+                'max:50',
+                function ($attribute, $value, $fail) {
+                    if ($value !== null && trim((string) $value) !== '' && \App\Services\MidtransIrisService::resolveBankCode((string) $value) === null) {
+                        $fail('Nama bank pencairan tidak dikenal atau belum didukung oleh Midtrans IRIS.');
+                    }
+                },
+            ],
             'payout_account_number' => 'nullable|string|max:50',
             'payout_account_holder' => 'nullable|string|max:100',
         ], [

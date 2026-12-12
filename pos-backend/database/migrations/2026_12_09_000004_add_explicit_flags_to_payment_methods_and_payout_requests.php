@@ -32,7 +32,7 @@ return new class extends Migration
                 $isSystem = (bool) $method->is_system;
                 $systemCode = $method->system_code;
 
-                if ($typeLower === 'cash' || str_contains($nameLower, 'tunai') || str_contains($nameLower, 'cash')) {
+                if ($typeLower === 'cash' || in_array($nameLower, ['tunai', 'cash'], true)) {
                     $isGateway = false;
                     $isSystem = true;
                     $systemCode = $systemCode ?: 'cash';

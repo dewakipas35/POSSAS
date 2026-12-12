@@ -295,11 +295,23 @@ class MidtransIrisService
     }
 
     /**
-     * Konversi nama bank umum menjadi kode bank Midtrans IRIS
+     * Daftar kode bank / e-wallet yang didukung oleh Midtrans IRIS.
      */
-    protected function normalizeBankCode(string $bank): string
+    public const SUPPORTED_BANK_CODES = [
+        'bca', 'mandiri', 'bni', 'bri', 'cimb', 'permata', 'danamon',
+        'bsi', 'jago', 'seabank', 'gopay', 'ovo', 'dana', 'shopeepay', 'linkaja',
+        'maybank', 'ocbc', 'panin', 'uob', 'hsbc', 'mega', 'btn', 'sinarmas', 'bukopin',
+    ];
+
+    /**
+     * Resolusi nama bank ke kode bank resmi Midtrans IRIS, atau null jika bank tidak dikenal.
+     */
+    public static function resolveBankCode(?string $bank): ?string
     {
-        $b = strtolower(trim($bank));
+        $b = strtolower(trim((string) ($bank ?? '')));
+        if ($b === '') {
+            return null;
+        }
         if (str_contains($b, 'bca')) return 'bca';
         if (str_contains($b, 'mandiri')) return 'mandiri';
         if (str_contains($b, 'bni')) return 'bni';
@@ -310,7 +322,40 @@ class MidtransIrisService
         if (str_contains($b, 'bsi') || str_contains($b, 'syariah')) return 'bsi';
         if (str_contains($b, 'jago')) return 'jago';
         if (str_contains($b, 'seabank')) return 'seabank';
-        if (str_contains($b, 'ovo') || str_contains($b, 'gopay') || str_contains($b, 'dana')) return 'gopay';
-        return $b;
+        if (str_contains($b, 'gopay')) return 'gopay';
+        if (str_contains($b, 'ovo')) return 'ovo';
+        if (str_contains($b, 'dana')) return 'dana';
+        if (str_contains($b, 'shopeepay')) return 'shopeepay';
+        if (str_contains($b, 'linkaja')) return 'linkaja';
+        if (str_contains($b, 'maybank')) return 'maybank';
+        if (str_contains($b, 'ocbc')) return 'ocbc';
+        if (str_contains($b, 'panin')) return 'panin';
+        if (str_contains($b, 'uob')) return 'uob';
+        if (str_contains($b, 'hsbc')) return 'hsbc';
+        if (str_contains($b, 'mega')) return 'mega';
+        if (str_contains($b, 'btn')) return 'btn';
+        if (str_contains($b, 'sinarmas')) return 'sinarmas';
+        if (str_contains($b, 'bukopin') || str_contains($b, 'kb bank')) return 'bukopin';
+
+        if (in_array($b, self::SUPPORTED_BANK_CODES, true)) {
+            return $b;
+        }
+
+        return null;
+    }
+
+    /**
+     * Konversi nama bank umum menjadi kode bank Midtrans IRIS; tolak jika bank tidak dikenal.
+     */
+    protected function normalizeBankCode(string $bank): string
+    {
+        $code = self::resolveBankCode($bank);
+        if ($code === null) {
+            throw new \RuntimeException(
+                "Nama bank tujuan '{$bank}' tidak dikenali / belum didukung oleh Midtrans IRIS.",
+                self::ERROR_CLIENT_REJECTED
+            );
+        }
+        return $code;
     }
 }

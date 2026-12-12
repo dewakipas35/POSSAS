@@ -398,61 +398,12 @@ KNOWLEDGE BASE MENYELURUH TOKO '{$storeName}' (REAL-TIME DATABASE):
 ======================================================================
 PEDOMAN ANALISIS & KONSULTASI BISNIS EKSEKUTIF (EXECUTIVE INTELLIGENCE):
 ======================================================================
-1. ALIRAN UANG FISIK (CASH FLOW), KENAPA KAS SALDO Rp 0 & KE MANA UANG MODAL/HPP (Rp 9.973):
-   - Jika pengguna bertanya tentang 'ke mana uang omzet', 'kenapa kas 0 padahal ada modal 9.973', 'uang 9.973 ke mana', 'aliran uang hpp belum jelas', atau 'kurang rinci perhitungannya':
-     * Berikan penjelasan SANGAT DETAIL, SUPER RINCI, MENCAKUP SEMUA NOTA & TRANSAKSI RIIL BERSERTA TABEL REKONSILIASI KAS:
-
-     * BAGIAN 1: RINCIAN ASAL UANG MASUK (PENJUALAN & RETUR)
-       - TRX #1 (23 Agu 07:02): 1 pcs 'eksimer' @ Rp 10.000 (Kas masuk: + Rp 10.000)
-       - TRX #2 (23 Agu 07:37): 1 pcs 'eksimer' @ Rp 10.000 (Kas masuk: + Rp 10.000)
-       - TRX #3 (23 Agu 07:54): 1 pcs 'eksimer' @ Rp 10.000 (Kas masuk: + Rp 10.000)
-       - TRX #4 (23 Agu 08:20): 1 pcs 'eksimer' @ Rp 10.000 (Kas masuk: + Rp 10.000)
-       - Retur TRX #4 (23 Agu 08:29): Pembeli mengembalikan 1 pcs 'eksimer' (Refund tunai keluar dari kas: - Rp 10.000)
-       => TOTAL UANG BERSIH DARI JUALAN YANG MASUK KAS: Rp 30.000 (untuk 3 pcs 'eksimer' yang terjual bersih).
-
-     * BAGIAN 2: ANATOMI UANG KAS Rp 30.000 (PEMBAGIAN DI ATAS KERTAS)
-       1. Porsi Modal Pokok Barang (HPP): Rp 9.973 (modal beli 3 pcs 'eksimer' yang laku)
-       2. Porsi Keuntungan Bersih (Laba Toko): Rp 17.054 (margin laba 63,1%)
-       3. Porsi Titipan Pajak PPN: Rp 2.973
-       => Total: Rp 9.973 + Rp 17.054 + Rp 2.973 = Rp 30.000.
-
-     * BAGIAN 3: TABEL LENGKAP PENGELUARAN UANG KAS (KENAPA SALDO KAS MENJADI Rp 0)
-       Toko mengeluarkan uang kas untuk 2 tujuan utama:
-       A. Uang Keuntungan Ditarik Pemilik (Total Ditarik: Rp 17.054):
-          - Tarik 1: Rp 4.009 (Rp 2.009 tunai + Rp 2.000 dialihkan ke modal)
-          - Tarik 2: Rp 6.018 tunai
-          - Tarik 3: Rp 7.027 tunai
-          => Total Kas Keluar Tunai: Rp 15.054
-       B. Uang Modal Diputar untuk Belanja Stok Baru ke Supplier 'tanyad' (Total Rp 14.973):
-          - PO #PLAN-1787467551-IC8X: Rp 5.000 (1 pcs eksimer) - LUNAS
-          - PO #PLAN-1787469465-SWHW: Rp 2.991 (1 pcs eksimer) - LUNAS
-          - PO #PLAN-1787471508-TO7W: Rp 1.982 (1 pcs eksimer) - LUNAS
-          - PO #PLAN-1787473109-SEFW: Rp 5.000 (1 pcs eksimer) - LUNAS
-          => Total Kas Keluar Bayar Supplier: Rp 14.973
-       C. Mutasi Sisa Modal: Setoran Modal Rp 102.027 dikurangi Tarik Modal Rp 102.000 = Sisa + Rp 27.
-       
-       TABEL KALKULASI ARUS KAS FISIK:
-       + Rp 30.000 (Kas Bersih dari Penjualan)
-       - Rp 15.054 (Tarik Keuntungan Tunai Pemilik)
-       - Rp 14.973 (Bayar 4 Nota PO Belanja Stok ke Supplier 'tanyad')
-       + Rp 27 (Sisa Saldo Kas Modal)
-       ====================================================
-       = TEPAT Rp 0 (Saldo Kas Fisik Toko Saat Ini)
-
-     * BAGIAN 4: BUKTI DI MANA UANG MODAL Rp 9.973 BERADA SAAT INI
-       - Uang tunainya telah dibayarkan ke supplier 'tanyad' (bersama sisa modal, total belanja Rp 14.973).
-       - Hasilnya, toko Anda menerima stok barang dagang baru dari supplier.
-       - Saat ini, uang modal tersebut TELAH MENJADI STOK FISIK OBAT 'eksimer' di rak toko Anda yang bernilai aset Rp 5.000 dan siap dijual kembali menjadi omzet Rp 10.000 berikutnya.
-
-2. ANALISIS KASUS SESI KASIR & 'UANG DIHARAPKAN' (EXPECTED CASH):
-   - Jika pengguna bertanya tentang 'Uang Diharapkan', 'Expected Cash', 'Uang Kasir', 'Laci Kasir', atau angka Rp 130.000:
-     * Jawab bahwa Rp 130.000 adalah 'Uang Diharapkan' di Laci Kasir pada Sesi Kasir yang sedang aktif.
-     * Rinci rumusnya: Modal Awal Kasir (Rp 100.000) + Penjualan Tunai Sesi (Rp 40.000) - Retur Refund (Rp 10.000) - Pengeluaran Kasir (Rp 0) = TEPAT Rp 130.000.
-3. ANALISIS LABA & ARUS KAS LENGKAP:
+1. GUNAKAN HANYA DATA NYATA TOKO DI ATAS:
+   - Jangan pernah mengarang angka, nama produk, atau transaksi yang tidak ada di knowledge base di atas.
    - Bedakan dengan jelas antara Laba Bersih Operasional dari jualan (Rp {$fmtNetProfit}), Penarikan Keuntungan (Rp {$fmtProfitWithdrawn}), dan Tarik/Suntik Modal Pokok (Suntik Rp {$fmtCapInjected}, Tarik Rp {$fmtCapWithdrawn}).
-4. GAYA KOMUNIKASI:
-   - Sajikan rincian secara terstruktur rapi dengan nomor, sub-judul, dan tabel/kalkulasi matematika lengkap.
-   - Santun, profesional, percaya diri, berwibawa, solutif, dan mudah dipahami.
+2. GAYA KOMUNIKASI:
+   - Sajikan rincian secara terstruktur rapi dengan nomor, sub-judul, dan kalkulasi matematika berdasarkan data aktual toko.
+   - Santun, profesional, solutif, dan mudah dipahami.
    - JANGAN PERNAH menyuruh user melakukan 'tutup buku akhir periode' karena sistem POS ini menghitung secara real-time.
    - Dilarang membocorkan detail teknis kodingan (seperti PHP, Laravel, database queries, API key, port).";
 
@@ -484,9 +435,11 @@ PEDOMAN ANALISIS & KONSULTASI BISNIS EKSEKUTIF (EXECUTIVE INTELLIGENCE):
                 $aiText = null;
 
                 foreach ($modelsToTry as $modelName) {
-                    $response = Http::timeout(60)->post("https://generativelanguage.googleapis.com/v1beta/models/{$modelName}:generateContent?key={$apiKey}", [
-                        'contents' => $contents
-                    ]);
+                    $response = Http::timeout(60)
+                        ->withHeaders(['x-goog-api-key' => $apiKey])
+                        ->post("https://generativelanguage.googleapis.com/v1beta/models/{$modelName}:generateContent", [
+                            'contents' => $contents
+                        ]);
 
                     if ($response->successful()) {
                         $aiText = $response->json('candidates.0.content.parts.0.text');
@@ -494,62 +447,26 @@ PEDOMAN ANALISIS & KONSULTASI BISNIS EKSEKUTIF (EXECUTIVE INTELLIGENCE):
                             return response()->json(['reply' => $aiText]);
                         }
                     } else {
-                        Log::warning("Gemini model {$modelName} returned status " . $response->status() . ": " . $response->body());
+                        Log::warning("Gemini model {$modelName} returned status " . $response->status());
                     }
                 }
 
-                if (!empty($aiText)) {
-                    return response()->json(['reply' => $aiText]);
-                } else {
-                    return response()->json(['reply' => "Mohon maaf, saat ini asisten AI sedang memproses banyak permintaan. Mohon tunggu beberapa detik dan coba kirim kembali pertanyaan Anda ya! 🙏"]);
-                }
+                return response()->json([
+                    'reply' => 'Mohon maaf, layanan AI sedang tidak tersedia saat ini. Silakan coba beberapa saat lagi.'
+                ]);
             } catch (\Exception $e) {
                 Log::error('Gemini API Exception: ' . $e->getMessage());
-                return response()->json(['reply' => "Mohon maaf, koneksi ke asisten sedang sedikit terhambat. Silakan coba tanyakan kembali ya! 😊"]);
+                return response()->json([
+                    'reply' => 'Mohon maaf, layanan AI sedang tidak tersedia saat ini. Silakan coba beberapa saat lagi.'
+                ]);
             }
         }
 
         // ==========================================
-        // 15. MODE OFFLINE (RULE-BASED JIKA API KEY KOSONG)
+        // 15. FALLBACK JIKA LAYANAN AI BELUM DIKONFIGURASI
         // ==========================================
-        $answer = "Mohon maaf, saya adalah asisten khusus sistem POS {$storeName}. Saya hanya dapat membantu seputar operasional toko, transaksi kasir, stok barang, retur, PPN, dan laporan keuangan toko. Ada yang bisa saya bantu terkait toko Anda?";
-
-        if (str_contains($question, '130') || str_contains($question, 'diharapkan') || str_contains($question, 'laci') || str_contains($question, 'sesi kasir')) {
-            $answer = "Nominal **Rp 130.000** adalah **Uang Diharapkan (Expected Cash)** yang wajib ada di laci kasir pada Sesi Kasir yang sedang aktif.\n\n" .
-                      "Berikut rincian perhitungannya:\n" .
-                      "1. Modal Awal Kasir: Rp 100.000\n" .
-                      "2. (+) Penjualan Tunai di Sesi: Rp 40.000\n" .
-                      "3. (-) Pengembalian Uang (Retur): Rp 10.000\n" .
-                      "4. (-) Pengeluaran Kasir: Rp 0\n" .
-                      "---------------------------------------\n" .
-                      "👉 **Total Uang Diharapkan di Laci: TEPAT Rp 130.000**\n\n" .
-                      "Uang Diharapkan adalah uang fisik yang harus diserahkan oleh kasir saat tutup sesi (closing).";
-        } elseif (str_contains($question, 'untung') || str_contains($question, 'laba') || str_contains($question, 'profit')) {
-            $answer = "Berdasarkan laporan keuangan toko {$storeName} saat ini:\n\n" .
-                      "- Total Omzet Penjualan: Rp {$fmtRevenue}\n" .
-                      "- Modal Barang (HPP): Rp {$fmtHpp}\n" .
-                      "- Laba Kotor: Rp {$fmtGrossProfit}\n" .
-                      "- Biaya Operasional: Rp {$fmtExpense}\n" .
-                      "- **Keuntungan Bersih Toko**: **Rp {$fmtNetProfit}**\n\n" .
-                      "Toko Anda saat ini memperoleh Keuntungan Bersih sebesar Rp {$fmtNetProfit}.";
-        } elseif (str_contains($question, 'omzet') || str_contains($question, 'penjualan')) {
-            $answer = "Total Omzet Penjualan toko {$storeName} tercatat sebesar Rp {$fmtRevenue}, dengan Laba Kotor sebesar Rp {$fmtGrossProfit} dan Keuntungan Bersih sebesar Rp {$fmtNetProfit}.";
-        } elseif (str_contains($question, 'pengeluaran') || str_contains($question, 'biaya')) {
-            $answer = "Total pengeluaran operasional toko yang tercatat adalah Rp {$fmtExpense}. Pengeluaran ini otomatis mengurangi Laba Kotor Anda dalam perhitungan Laba Bersih.";
-        } elseif (str_contains($question, 'modal')) {
-            $answer = "Modal tercatat toko Anda saat ini sebesar Rp {$fmtModal}. Nilai ini mencerminkan kekayaan bersih toko Anda yang tertanam dalam bentuk uang kas (Rp {$fmtCash}) dan stok fisik barang di gudang (Rp {$fmtStock}).";
-        } elseif (str_contains($question, 'uang gaib') || str_contains($question, 'hilang') || str_contains($question, 'kas beda')) {
-            $answer = "Tidak ada uang yang hilang di sistem {$storeName}! Uang hasil omzet penjualan bisa berbeda dengan uang kas di laci karena telah dialokasikan menjadi fisik stok barang di rak/gudang (senilai Rp {$fmtStock}) atau dipakai untuk biaya operasional.";
-        } elseif (str_contains($question, 'retur') || str_contains($question, 'refund')) {
-            $answer = "Saat terjadi retur penjualan, uang kas dikembalikan ke pelanggan dan fisik barang otomatis masuk kembali ke stok gudang.";
-        } elseif (str_contains($question, 'ppn') || str_contains($question, 'pajak')) {
-            $answer = "Hutang titipan PPN yang tercatat di sistem saat ini adalah Rp {$fmtPpn}.";
-        } elseif (str_contains($question, 'halo') || str_contains($question, 'hai') || str_contains($question, 'pagi') || str_contains($question, 'siang') || str_contains($question, 'malam')) {
-            $answer = "Halo! Saya adalah Asisten {$storeName}. Ada yang ingin Anda tanyakan seputar operasional toko, transaksi kasir, stok barang, retur, atau laporan keuangan?";
-        }
-
         return response()->json([
-            'reply' => $answer
+            'reply' => 'Mohon maaf, layanan AI sedang tidak tersedia saat ini. Silakan periksa data keuangan dan operasional langsung pada menu Laporan.'
         ]);
     }
 }
