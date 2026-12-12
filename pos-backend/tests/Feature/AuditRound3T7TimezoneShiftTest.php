@@ -47,7 +47,10 @@ class AuditRound3T7TimezoneShiftTest extends TestCase
         ]);
 
         // 1. Dry-run tidak mengubah data apa pun
-        $dryExit = Artisan::call('app:shift-datetimes-to-app-timezone', ['--dry-run' => true]);
+        $dryExit = Artisan::call('app:shift-datetimes-to-app-timezone', [
+            '--dry-run' => true,
+            '--before' => '2026-01-11 00:00:00',
+        ]);
         $this->assertEquals(0, $dryExit);
         $afterDry = DB::table('journal_entries')->where('id', $entryId)->first();
         $this->assertSame('2026-01-10 18:30:00', (string) $afterDry->created_at);
@@ -57,8 +60,12 @@ class AuditRound3T7TimezoneShiftTest extends TestCase
         $noConfirmExit = Artisan::call('app:shift-datetimes-to-app-timezone');
         $this->assertNotEquals(0, $noConfirmExit);
 
-        // 3. Run pertama dengan --confirm -> geser tepat +7 jam & hitung ulang date
-        $firstExit = Artisan::call('app:shift-datetimes-to-app-timezone', ['--confirm' => true]);
+        // 3. Run pertama dengan --confirm + --before + --allow-live -> geser tepat +7 jam & hitung ulang date
+        $firstExit = Artisan::call('app:shift-datetimes-to-app-timezone', [
+            '--confirm' => true,
+            '--before' => '2026-01-11 00:00:00',
+            '--allow-live' => true,
+        ]);
         $this->assertEquals(0, $firstExit);
 
         $afterFirst = DB::table('journal_entries')->where('id', $entryId)->first();
@@ -66,7 +73,11 @@ class AuditRound3T7TimezoneShiftTest extends TestCase
         $this->assertSame('2026-01-11', substr((string) $afterFirst->date, 0, 10));
 
         // 4. Run kedua ditolak karena marker sekali-jalan sudah tercatat; nilai tidak tergeser lagi
-        $secondExit = Artisan::call('app:shift-datetimes-to-app-timezone', ['--confirm' => true]);
+        $secondExit = Artisan::call('app:shift-datetimes-to-app-timezone', [
+            '--confirm' => true,
+            '--before' => '2026-01-11 00:00:00',
+            '--allow-live' => true,
+        ]);
         $this->assertNotEquals(0, $secondExit);
 
         $afterSecond = DB::table('journal_entries')->where('id', $entryId)->first();

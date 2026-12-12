@@ -70,15 +70,19 @@ Urutan wajib saat deploy ke server staging/production yang sudah memiliki data l
    php artisan migrate --force
    ```
 4. **Migrasi zona waktu data lama (HANYA untuk DB lama yang sebelumnya menyimpan UTC — sekali jalan)**:
-   - Simulasi terlebih dahulu:
+   - **Cara menentukan nilai cutover `--before="Y-m-d H:i:s"` (UTC)**:
+     - Ambil waktu UTC tepat saat aplikasi mulai memakai `APP_TIMEZONE=Asia/Jakarta` (misalnya waktu deploy rilis timezone WIB, atau `UTC_TIMESTAMP()` saat maintenance mode baru saja diaktifkan bila sebelumnya produksi masih 100% UTC).
+     - Pastikan tidak ada baris pasca-WIB yang memiliki timestamp `< cutover` dengan mengecek baris terbaru pada `sales` dan `journal_entries`.
+   - Simulasi terlebih dahulu (perhatikan kolom `recomputed` vs `skipped` pada `journal_entries.date`, serta pastikan `vouchers.valid_from` & `vouchers.valid_to` tidak ikut bergeser):
      ```bash
-     php artisan app:shift-datetimes-to-app-timezone --dry-run
+     php artisan app:shift-datetimes-to-app-timezone --before="2026-12-12 08:00:00" --dry-run
      ```
-   - Eksekusi setelah hasil dry-run terverifikasi:
+   - Eksekusi setelah hasil dry-run terverifikasi (wajib dalam maintenance mode `php artisan down`, atau gunakan `--allow-live` khusus staging terkontrol):
      ```bash
-     php artisan app:shift-datetimes-to-app-timezone --confirm
+     php artisan app:shift-datetimes-to-app-timezone --before="2026-12-12 08:00:00" --confirm
      ```
-   - Command ini menulis marker permanen sehingga tidak dapat dijalankan dua kali. **Jangan dijalankan pada database baru yang sejak awal sudah memakai `Asia/Jakarta`.**
+   - Command ini menulis marker permanen (berisi nilai `--before`) sehingga tidak dapat dijalankan dua kali. **Jangan dijalankan pada database baru yang sejak awal sudah memakai `Asia/Jakarta`.**
+   - **Rollback**: Jika hasil tidak sesuai, **restore penuh dari backup database** yang diambil pada langkah 1 (jangan jalankan ulang command).
 5. **Backfill snapshot biaya MDR & Platform untuk transaksi gateway lama**:
    - Simulasi terlebih dahulu:
      ```bash

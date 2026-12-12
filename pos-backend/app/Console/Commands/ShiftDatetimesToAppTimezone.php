@@ -12,11 +12,39 @@ class ShiftDatetimesToAppTimezone extends Command
 {
     public const MARKER_KEY = 'app_timezone_shifted_marker';
 
-    protected $signature = 'app:shift-datetimes-to-app-timezone
-                            {--dry-run : Simulasikan pergeseran waktu tanpa menulis perubahan ke database}
-                            {--confirm : Konfirmasi eksekusi permanen setelah backup database dan maintenance mode}';
+    /**
+     * Kolom datetime yang DIKECUALIKAN dari pergeseran timezone (format: "tabel.kolom").
+     *
+     * Alasan:
+     * - vouchers.valid_from & vouchers.valid_to diketik pengguna lewat input datetime-local
+     *   sebagai jam lokal dan disimpan apa adanya tanpa konversi UTC, sehingga ketika
+     *   APP_TIMEZONE berubah ke Asia/Jakarta nilainya sudah sesuai niat pengguna.
+     *
+     * @var array<int, string>
+     */
+    public const EXCLUDED_COLUMNS = [
+        'vouchers.valid_from',
+        'vouchers.valid_to',
+    ];
 
-    protected $description = 'Geser data kolom datetime/timestamp lama dari UTC ke APP_TIMEZONE (sekali jalan, dengan marker idempoten).';
+    /**
+     * Daftar putih eksplisit kolom bertipe DATE murni yang boleh dihitung ulang dari created_at.
+     * Hanya baris yang tanggal lamanya == tanggal UTC dari created_at lama yang dihitung ulang;
+     * baris yang tanggalnya diisi manual (mis. pembayaran pajak backdated) dibiarkan utuh.
+     *
+     * @var array<int, string>
+     */
+    public const PURE_DATE_WHITELIST = [
+        'journal_entries.date',
+    ];
+
+    protected $signature = 'app:shift-datetimes-to-app-timezone
+                            {--before= : Cutover UTC (format "Y-m-d H:i:s"). WAJIB untuk --confirm agar data baru pasca-WIB tidak bergeser dua kali}
+                            {--dry-run : Simulasikan pergeseran waktu tanpa menulis perubahan ke database}
+                            {--confirm : Konfirmasi eksekusi permanen setelah backup database dan maintenance mode}
+                            {--allow-live : Izinkan eksekusi di luar maintenance mode (HANYA untuk pengujian/staging terkontrol)}';
+
+    protected $description = 'Geser data kolom datetime/timestamp lama dari UTC ke APP_TIMEZONE secara aman dengan cutover --before, pengecualian kolom lokal, dan marker sekali-jalan.';
 
     /** @var array<int, string> */
     protected array $excludedTables = [
@@ -36,6 +64,13 @@ class ShiftDatetimesToAppTimezone extends Command
     {
         $dryRun = (bool) $this->option('dry-run');
         $confirm = (bool) $this->option('confirm');
+        $allowLive = (bool) $this->option('allow-live');
+        $beforeRaw = $this->option('before');
+        $before = is_string($beforeRaw) ? trim($beforeRaw) : null;
+        if ($before === '') {
+            $before = null;
+        }
+
         $targetTz = (string) config('app.timezone', 'Asia/Jakarta');
         $offsetMinutes = (int) Carbon::now($targetTz)->utcOffset();
 
@@ -45,6 +80,22 @@ class ShiftDatetimesToAppTimezone extends Command
         if ($offsetMinutes === 0) {
             $this->error("APP_TIMEZONE ({$targetTz}) memiliki offset 0 terhadap UTC. Tidak ada pergeseran yang diperlukan.");
             return self::FAILURE;
+        }
+
+        // Validasi format --before bila diisi
+        if ($before !== null) {
+            $parsedBefore = null;
+            try {
+                $parsedBefore = Carbon::createFromFormat('Y-m-d H:i:s', $before);
+            } catch (\Throwable) {
+                $parsedBefore = null;
+            }
+            if (!$parsedBefore || $parsedBefore->format('Y-m-d H:i:s') !== $before) {
+                $this->error("Format --before tidak valid ('{$before}'). Gunakan format UTC persis \"Y-m-d H:i:s\", contoh:");
+                $this->line('  php artisan app:shift-datetimes-to-app-timezone --before="2026-12-12 08:00:00" --confirm');
+                return self::FAILURE;
+            }
+            $this->line("Cutover (--before UTC): {$before}");
         }
 
         // Cek marker sekali-jalan
@@ -59,15 +110,34 @@ class ShiftDatetimesToAppTimezone extends Command
         }
 
         if (!$dryRun && !$confirm) {
-            $this->error('Eksekusi dibatalkan: gunakan --dry-run untuk simulasi atau tambahkan --confirm setelah backup database & maintenance mode.');
+            $this->error('Eksekusi dibatalkan: gunakan --dry-run untuk simulasi atau tambahkan --confirm --before="Y-m-d H:i:s" setelah backup database & maintenance mode.');
             return self::FAILURE;
+        }
+
+        // --before WAJIB untuk --confirm agar data pasca-WIB tidak tergeser dua kali
+        if ($confirm && !$dryRun && $before === null) {
+            $this->error('DITOLAK: Opsi --before="Y-m-d H:i:s" (UTC) WAJIB diisi saat menggunakan --confirm.');
+            $this->line('Contoh perintah:');
+            $this->line('  php artisan down');
+            $this->line('  php artisan app:shift-datetimes-to-app-timezone --before="2026-12-12 08:00:00" --confirm');
+            return self::FAILURE;
+        }
+
+        // Tolak eksekusi tulis bila tidak dalam maintenance mode (kecuali --allow-live)
+        if (!$dryRun && !app()->isDownForMaintenance() && !$allowLive) {
+            $this->error('DITOLAK: Aplikasi tidak sedang dalam maintenance mode. Jalankan `php artisan down` terlebih dahulu (atau tambahkan --allow-live khusus staging/testing).');
+            return self::FAILURE;
+        }
+
+        if ($dryRun && $before === null) {
+            $this->warn('Dry-run dijalankan tanpa --before (mensimulasikan seluruh baris). Saat --confirm nanti, --before="Y-m-d H:i:s" wajib disertakan.');
         }
 
         $driver = DB::getDriverName();
         $tables = Schema::getTables();
         $summaryRows = [];
 
-        $work = function () use ($tables, $driver, $offsetMinutes, $dryRun, $targetTz, &$summaryRows) {
+        $work = function () use ($tables, $driver, $offsetMinutes, $dryRun, $before, $targetTz, &$summaryRows) {
             foreach ($tables as $tableInfo) {
                 $tableName = is_array($tableInfo) ? ($tableInfo['name'] ?? '') : (string) $tableInfo;
                 if ($tableName === '' || in_array($tableName, $this->excludedTables, true)) {
@@ -83,9 +153,14 @@ class ShiftDatetimesToAppTimezone extends Command
                     $colName = $col['name'] ?? '';
                     $typeName = strtolower((string) ($col['type_name'] ?? ''));
                     $fullType = strtolower((string) ($col['type'] ?? ''));
+                    $qualified = "{$tableName}.{$colName}";
 
                     if ($colName === 'created_at') {
                         $hasCreatedAt = true;
+                    }
+
+                    if (in_array($qualified, self::EXCLUDED_COLUMNS, true)) {
+                        continue;
                     }
 
                     if (
@@ -94,39 +169,66 @@ class ShiftDatetimesToAppTimezone extends Command
                         || str_contains($fullType, 'timestamp')
                     ) {
                         $datetimeCols[] = $colName;
-                    } elseif ($typeName === 'date' || $fullType === 'date') {
+                    } elseif (
+                        ($typeName === 'date' || $fullType === 'date')
+                        && in_array($qualified, self::PURE_DATE_WHITELIST, true)
+                    ) {
                         $pureDateCols[] = $colName;
                     }
                 }
 
+                // 1. PENTING: Hitung ulang kolom DATE whitelist SEBELUM created_at digeser
+                //    sehingga perbandingan `date == UTC DATE(created_at)` menggunakan created_at asli!
+                if ($hasCreatedAt && !empty($pureDateCols)) {
+                    foreach ($pureDateCols as $colName) {
+                        [$recomputedCount, $skippedCount] = $this->countPureDateRows($tableName, $colName, $driver, $before);
+                        if ($recomputedCount === 0 && $skippedCount === 0) {
+                            continue;
+                        }
+
+                        if (!$dryRun && $recomputedCount > 0) {
+                            $this->recomputePureDateColumn($tableName, $colName, $driver, $offsetMinutes, $before);
+                        }
+
+                        $summaryRows[] = [
+                            $tableName,
+                            $colName,
+                            "date (recomputed={$recomputedCount}, skipped={$skippedCount})",
+                            (string) $recomputedCount,
+                        ];
+                    }
+                }
+
+                // 2. Geser seluruh kolom datetime KECUALI created_at terlebih dahulu
+                //    (updated_at pada tabel yang punya created_at difilter berdasarkan created_at asli < cutover)
+                $hasCreatedAtInList = in_array('created_at', $datetimeCols, true);
                 foreach ($datetimeCols as $colName) {
-                    $count = DB::table($tableName)->whereNotNull($colName)->count();
+                    if ($colName === 'created_at') {
+                        continue;
+                    }
+
+                    $filterByCreatedAt = ($colName === 'updated_at' && $hasCreatedAt);
+                    $count = $this->countEligibleDatetimeRows($tableName, $colName, $before, $filterByCreatedAt);
                     if ($count === 0) {
                         continue;
                     }
 
                     if (!$dryRun) {
-                        $this->shiftDatetimeColumn($tableName, $colName, $driver, $offsetMinutes);
+                        $this->shiftDatetimeColumn($tableName, $colName, $driver, $offsetMinutes, $before, $filterByCreatedAt);
                     }
 
                     $summaryRows[] = [$tableName, $colName, "datetime (+{$offsetMinutes}m)", (string) $count];
                 }
 
-                if ($hasCreatedAt && !empty($pureDateCols)) {
-                    foreach ($pureDateCols as $colName) {
-                        $count = DB::table($tableName)
-                            ->whereNotNull('created_at')
-                            ->whereNotNull($colName)
-                            ->count();
-                        if ($count === 0) {
-                            continue;
-                        }
-
+                // 3. Geser created_at paling akhir agar seluruh filter sebelumnya membaca created_at UTC asli
+                if ($hasCreatedAtInList) {
+                    $count = $this->countEligibleDatetimeRows($tableName, 'created_at', $before, false);
+                    if ($count > 0) {
                         if (!$dryRun) {
-                            $this->recomputePureDateColumn($tableName, $colName, $driver);
+                            $this->shiftDatetimeColumn($tableName, 'created_at', $driver, $offsetMinutes, $before, false);
                         }
 
-                        $summaryRows[] = [$tableName, $colName, 'date (recomputed from created_at)', (string) $count];
+                        $summaryRows[] = [$tableName, 'created_at', "datetime (+{$offsetMinutes}m)", (string) $count];
                     }
                 }
             }
@@ -134,7 +236,7 @@ class ShiftDatetimesToAppTimezone extends Command
             if (!$dryRun) {
                 Setting::withoutGlobalScopes()->updateOrCreate(
                     ['store_id' => null, 'key' => self::MARKER_KEY],
-                    ['value' => now()->toIso8601String() . "|tz={$targetTz}|offset={$offsetMinutes}m"]
+                    ['value' => now()->toIso8601String() . "|tz={$targetTz}|offset={$offsetMinutes}m|before={$before}"]
                 );
             }
         };
@@ -156,30 +258,53 @@ class ShiftDatetimesToAppTimezone extends Command
         return self::SUCCESS;
     }
 
-    protected function shiftDatetimeColumn(string $table, string $column, string $driver, int $offsetMinutes): void
+    protected function countEligibleDatetimeRows(string $table, string $column, ?string $before, bool $filterByCreatedAt): int
     {
+        $query = DB::table($table)->whereNotNull($column);
+
+        if ($before !== null) {
+            $query->where($column, '<', $before);
+            if ($filterByCreatedAt) {
+                $query->whereNotNull('created_at')->where('created_at', '<', $before);
+            }
+        }
+
+        return $query->count();
+    }
+
+    protected function shiftDatetimeColumn(
+        string $table,
+        string $column,
+        string $driver,
+        int $offsetMinutes,
+        ?string $before,
+        bool $filterByCreatedAt
+    ): void {
+        $baseQuery = DB::table($table)->whereNotNull($column);
+        if ($before !== null) {
+            $baseQuery->where($column, '<', $before);
+            if ($filterByCreatedAt) {
+                $baseQuery->whereNotNull('created_at')->where('created_at', '<', $before);
+            }
+        }
+
         if ($driver === 'sqlite') {
             $sign = $offsetMinutes >= 0 ? '+' : '';
-            DB::table($table)
-                ->whereNotNull($column)
-                ->update([
-                    $column => DB::raw("datetime(\"{$column}\", '{$sign}{$offsetMinutes} minutes')"),
-                ]);
+            $baseQuery->update([
+                $column => DB::raw("datetime(\"{$column}\", '{$sign}{$offsetMinutes} minutes')"),
+            ]);
             return;
         }
 
         if (in_array($driver, ['mysql', 'mariadb'], true)) {
-            DB::table($table)
-                ->whereNotNull($column)
-                ->update([
-                    $column => DB::raw("DATE_ADD(`{$column}`, INTERVAL {$offsetMinutes} MINUTE)"),
-                ]);
+            $baseQuery->update([
+                $column => DB::raw("DATE_ADD(`{$column}`, INTERVAL {$offsetMinutes} MINUTE)"),
+            ]);
             return;
         }
 
         // Fallback driver generik berbasis Carbon
-        DB::table($table)
-            ->whereNotNull($column)
+        $baseQuery
             ->select(['id', $column])
             ->orderBy('id')
             ->chunkById(200, function ($rows) use ($table, $column, $offsetMinutes) {
@@ -190,38 +315,95 @@ class ShiftDatetimesToAppTimezone extends Command
             });
     }
 
-    protected function recomputePureDateColumn(string $table, string $column, string $driver): void
+    /**
+     * Hitung baris DATE whitelist yang otomatis (date == tanggal UTC created_at) vs manual (dilewati).
+     *
+     * @return array{0: int, 1: int} [recomputedCount, skippedCount]
+     */
+    protected function countPureDateRows(string $table, string $column, string $driver, ?string $before): array
     {
+        $base = DB::table($table)
+            ->whereNotNull('created_at')
+            ->whereNotNull($column);
+
+        if ($before !== null) {
+            $base->where('created_at', '<', $before);
+        }
+
+        $total = (clone $base)->count();
+        if ($total === 0) {
+            return [0, 0];
+        }
+
         if ($driver === 'sqlite') {
-            DB::table($table)
-                ->whereNotNull('created_at')
-                ->whereNotNull($column)
+            $recomputed = (clone $base)
+                ->whereRaw("substr(\"{$column}\", 1, 10) = substr(\"created_at\", 1, 10)")
+                ->count();
+        } elseif (in_array($driver, ['mysql', 'mariadb'], true)) {
+            $recomputed = (clone $base)
+                ->whereRaw("`{$column}` = DATE(`created_at`)")
+                ->count();
+        } else {
+            $recomputed = 0;
+            (clone $base)->select(['id', $column, 'created_at'])->orderBy('id')->chunkById(200, function ($rows) use ($column, &$recomputed) {
+                foreach ($rows as $row) {
+                    if (substr((string) $row->{$column}, 0, 10) === substr((string) $row->created_at, 0, 10)) {
+                        $recomputed++;
+                    }
+                }
+            });
+        }
+
+        return [$recomputed, max(0, $total - $recomputed)];
+    }
+
+    /**
+     * Hitung ulang kolom DATE whitelist menjadi tanggal lokal dari (created_at UTC + offset)
+     * HANYA untuk baris yang nilai DATE lamanya == tanggal UTC dari created_at lama.
+     */
+    protected function recomputePureDateColumn(
+        string $table,
+        string $column,
+        string $driver,
+        int $offsetMinutes,
+        ?string $before
+    ): void {
+        $base = DB::table($table)
+            ->whereNotNull('created_at')
+            ->whereNotNull($column);
+
+        if ($before !== null) {
+            $base->where('created_at', '<', $before);
+        }
+
+        if ($driver === 'sqlite') {
+            $sign = $offsetMinutes >= 0 ? '+' : '';
+            $base
+                ->whereRaw("substr(\"{$column}\", 1, 10) = substr(\"created_at\", 1, 10)")
                 ->update([
-                    $column => DB::raw('substr("created_at", 1, 10)'),
+                    $column => DB::raw("substr(datetime(\"created_at\", '{$sign}{$offsetMinutes} minutes'), 1, 10)"),
                 ]);
             return;
         }
 
         if (in_array($driver, ['mysql', 'mariadb'], true)) {
-            DB::table($table)
-                ->whereNotNull('created_at')
-                ->whereNotNull($column)
+            $base
+                ->whereRaw("`{$column}` = DATE(`created_at`)")
                 ->update([
-                    $column => DB::raw('DATE(`created_at`)'),
+                    $column => DB::raw("DATE(DATE_ADD(`created_at`, INTERVAL {$offsetMinutes} MINUTE))"),
                 ]);
             return;
         }
 
-        DB::table($table)
-            ->whereNotNull('created_at')
-            ->whereNotNull($column)
-            ->select(['id', 'created_at'])
+        $base
+            ->select(['id', $column, 'created_at'])
             ->orderBy('id')
-            ->chunkById(200, function ($rows) use ($table, $column) {
+            ->chunkById(200, function ($rows) use ($table, $column, $offsetMinutes) {
                 foreach ($rows as $row) {
-                    DB::table($table)
-                        ->where('id', $row->id)
-                        ->update([$column => Carbon::parse($row->created_at)->toDateString()]);
+                    if (substr((string) $row->{$column}, 0, 10) === substr((string) $row->created_at, 0, 10)) {
+                        $shiftedDate = Carbon::parse($row->created_at)->addMinutes($offsetMinutes)->toDateString();
+                        DB::table($table)->where('id', $row->id)->update([$column => $shiftedDate]);
+                    }
                 }
             });
     }
