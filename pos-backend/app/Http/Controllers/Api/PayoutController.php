@@ -83,6 +83,37 @@ class PayoutController extends Controller
     }
 
     /**
+     * Query transaksi platform yang dikenakan biaya MDR & Platform Fee:
+     * - Transaksi aktif ('completed', 'paid'), PLUS
+     * - Transaksi 'refunded' / 'chargeback' yang sebelumnya benar-benar sempat settled
+     *   (memiliki jurnal penjualan asli atau snapshot biaya > 0), sesuai kebijakan bisnis bahwa
+     *   biaya MDR & fee transaksi yang sudah terpotong di Midtrans tetap ditanggung oleh toko (bukan developer),
+     *   sehingga Saldo Payout 100% sinkron dengan saldo Bank 1102 & Biaya 5102 di Buku Besar toko.
+     */
+    private function buildPlatformFeeSalesQuery(int $storeId)
+    {
+        return $this->applyGatewaySaleFilter(
+            Sale::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where(function ($q) {
+                    $q->whereNull('gateway_type')
+                      ->orWhere('gateway_type', 'platform_developer');
+                })
+                ->where(function ($q) {
+                    $q->whereIn('payment_status', ['completed', 'paid'])
+                      ->orWhere(function ($rq) {
+                          $rq->whereIn('payment_status', ['refunded', 'chargeback'])
+                             ->where(function ($settled) {
+                                 $settled->whereHas('journalEntries')
+                                     ->orWhere('mdr_fee_amount', '>', 0)
+                                     ->orWhere('platform_fee_amount', '>', 0);
+                             });
+                      });
+                })
+        );
+    }
+
+    /**
      * Ringkasan Saldo QRIS & Status Rekening Toko
      */
     public function getSummary(Request $request)
@@ -118,6 +149,7 @@ class PayoutController extends Controller
             ->whereHas('sale', function ($q) use ($store) {
                 $q->withoutGlobalScopes()
                     ->where('store_id', $store->id)
+                    ->whereIn('payment_status', ['completed', 'paid'])
                     ->where(function ($g) {
                         $g->whereNull('gateway_type')->orWhere('gateway_type', 'platform_developer');
                     });
@@ -126,7 +158,7 @@ class PayoutController extends Controller
             ->sum('total_refund_amount') + $platformGatewayRefunds;
 
         $platformNetGross = (float) max(0, $platformSalesGross - $platformReturns);
-        $feeTotals = $this->computePlatformFees($platformSalesQuery, $platformSettings);
+        $feeTotals = $this->computePlatformFees($this->buildPlatformFeeSalesQuery($store->id), $platformSettings);
         $mdrFeeTotal = $feeTotals['mdr_fee_total'];
         $platformFeeTotal = $feeTotals['platform_fee_total'];
         $platformNetEarned = (float) floor(max(0, $platformSalesGross - $mdrFeeTotal - $platformFeeTotal - $platformReturns));
@@ -145,6 +177,7 @@ class PayoutController extends Controller
             ->whereHas('sale', function ($q) use ($store) {
                 $q->withoutGlobalScopes()
                     ->where('store_id', $store->id)
+                    ->whereIn('payment_status', ['completed', 'paid'])
                     ->where('gateway_type', 'store_custom');
                 $this->applyGatewaySaleFilter($q);
             })
@@ -280,6 +313,7 @@ class PayoutController extends Controller
                 ->whereHas('sale', function ($q) use ($lockedStore) {
                     $q->withoutGlobalScopes()
                         ->where('store_id', $lockedStore->id)
+                        ->whereIn('payment_status', ['completed', 'paid'])
                         ->where(function ($g) {
                             $g->whereNull('gateway_type')->orWhere('gateway_type', 'platform_developer');
                         });
@@ -287,7 +321,7 @@ class PayoutController extends Controller
                 })
                 ->sum('total_refund_amount') + $platformGatewayRefunds;
 
-            $feeTotals = $this->computePlatformFees($platformSalesQuery, $platformSettings);
+            $feeTotals = $this->computePlatformFees($this->buildPlatformFeeSalesQuery($lockedStore->id), $platformSettings);
             $mdrTotal = $feeTotals['mdr_fee_total'];
             $feeTotal = $feeTotals['platform_fee_total'];
             $platformNetEarned = (float) floor(max(0, $platformSalesGross - $mdrTotal - $feeTotal - $platformReturns));
