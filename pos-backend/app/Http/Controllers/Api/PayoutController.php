@@ -371,6 +371,72 @@ class PayoutController extends Controller
     }
 
     /**
+     * [Developer Portal] Selesaikan Payout yang tertahan di status needs_reconciliation atau processing.
+     */
+    public function resolveReconciliation(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'resolution' => 'required|in:completed,failed',
+            'reference_note' => 'required|string|min:3|max:500',
+        ], [
+            'resolution.required' => 'Keputusan rekonsiliasi wajib dipilih.',
+            'resolution.in' => 'Keputusan rekonsiliasi harus completed atau failed.',
+            'reference_note.required' => 'Catatan / referensi rekonsiliasi wajib diisi.',
+        ]);
+
+        return DB::transaction(function () use ($id, $validated) {
+            $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($id);
+
+            if (!in_array($payout->status, ['needs_reconciliation', 'processing'], true)) {
+                return response()->json([
+                    'message' => 'Permintaan penarikan ini tidak berada pada status needs_reconciliation atau processing.',
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            $newStatus = $validated['resolution'] === 'completed' ? 'completed' : 'rejected';
+            $cleanNote = trim($validated['reference_note']);
+
+            $payout->update([
+                'status' => $newStatus,
+                'reference_note' => $cleanNote,
+                'processed_by' => Auth::id(),
+                'processed_at' => now(),
+            ]);
+
+            if ($newStatus === 'completed') {
+                $this->recordPayoutJournals($payout);
+            }
+
+            Log::info('Developer resolved payout reconciliation', [
+                'payout_id' => $payout->id,
+                'store_id' => $payout->store_id,
+                'resolution' => $validated['resolution'],
+                'new_status' => $newStatus,
+                'processed_by' => Auth::id(),
+            ]);
+
+            DB::afterCommit(function () use ($payout, $newStatus) {
+                StoreBroadcaster::dispatch(
+                    $payout->store_id,
+                    StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                    'payouts',
+                    $newStatus,
+                    $payout->id
+                );
+            });
+
+            $label = $newStatus === 'completed'
+                ? 'diselesaikan (completed) dan jurnal telah dibukukan'
+                : 'ditandai gagal (rejected) dan saldo toko telah dibebaskan';
+
+            return response()->json([
+                'message' => "Rekonsiliasi pencairan #{$payout->id} berhasil {$label}.",
+                'data' => $payout->fresh()->load(['store', 'user']),
+            ]);
+        });
+    }
+
+    /**
      * [Developer Portal] Eksekusi Transfer Otomatis Instan via Midtrans IRIS
      */
     public function disburseIrisPayout(Request $request, $id, MidtransIrisService $irisService)

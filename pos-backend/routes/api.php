@@ -63,11 +63,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/developer/payouts', [PayoutController::class, 'getDeveloperPayouts']);
         Route::post('/developer/payouts/{id}/process', [PayoutController::class, 'processDeveloperPayout']);
         Route::post('/developer/payouts/{id}/disburse-iris', [PayoutController::class, 'disburseIrisPayout']);
+        Route::post('/developer/payouts/{id}/resolve', [PayoutController::class, 'resolveReconciliation']);
     });
 
     // --- RUTE KHUSUS SUPERADMIN & DEVELOPER ---
     Route::middleware('role:Superadmin|Developer')->group(function () {
         Route::post('/chatbot', [ChatbotController::class, 'ask']);
+        Route::post('/sales/{sale}/resolve-reconciliation', [MidtransController::class, 'resolveSaleReconciliation']);
 
         // Manajemen Data Master
         Route::apiResource('users', UserController::class)->except(['update']);

@@ -66,6 +66,13 @@ const DeveloperPortal = () => {
   const [disbursePayoutTarget, setDisbursePayoutTarget] = useState(null);
   const [isDisbursing, setIsDisbursing] = useState(false);
 
+  // Reconciliation modal state
+  const [resolveModalOpen, setResolveModalOpen] = useState(false);
+  const [resolveTarget, setResolveTarget] = useState(null);
+  const [resolveDecision, setResolveDecision] = useState('completed');
+  const [resolveNote, setResolveNote] = useState('');
+  const [isResolvingPayout, setIsResolvingPayout] = useState(false);
+
   // Settings State
   const [settings, setSettings] = useState({
     app_name: 'POS Kasir Pintar',
@@ -222,6 +229,37 @@ const DeveloperPortal = () => {
     }
   };
 
+  const handleOpenResolveModal = (payout) => {
+    setResolveTarget(payout);
+    setResolveDecision('completed');
+    setResolveNote('');
+    setResolveModalOpen(true);
+  };
+
+  const handleResolveSubmit = async (e) => {
+    e.preventDefault();
+    if (!resolveTarget) return;
+    if (!resolveNote.trim() || resolveNote.trim().length < 3) {
+      toast.error('Catatan / nomor referensi rekonsiliasi wajib diisi (minimal 3 karakter).');
+      return;
+    }
+    setIsResolvingPayout(true);
+    try {
+      const res = await api.post(`/developer/payouts/${resolveTarget.id}/resolve`, {
+        resolution: resolveDecision,
+        reference_note: resolveNote.trim(),
+      });
+      toast.success(res.data?.message || 'Rekonsiliasi pencairan berhasil diselesaikan!');
+      setResolveModalOpen(false);
+      setResolveTarget(null);
+      fetchData(true);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Gagal menyelesaikan rekonsiliasi pencairan.');
+    } finally {
+      setIsResolvingPayout(false);
+    }
+  };
+
   const webhookUrl = `${window.location.origin.replace('5173', '8000')}/api/midtrans/callback`;
 
   const copyWebhook = () => {
@@ -253,6 +291,18 @@ const DeveloperPortal = () => {
             Ditolak
           </StatusBadge>
         );
+      case 'processing':
+        return (
+          <StatusBadge variant="info" icon={Clock}>
+            Sedang Diproses
+          </StatusBadge>
+        );
+      case 'needs_reconciliation':
+        return (
+          <StatusBadge variant="danger" icon={Clock}>
+            Perlu Rekonsiliasi
+          </StatusBadge>
+        );
       default:
         return (
           <StatusBadge variant="warning" icon={Clock}>
@@ -263,9 +313,16 @@ const DeveloperPortal = () => {
   };
 
   const pendingPayoutsCount = payouts.filter((p) => p.status === 'pending').length;
+  const reconciliationPayoutsCount = payouts.filter(
+    (p) => p.status === 'needs_reconciliation' || p.status === 'processing'
+  ).length;
 
   const filteredPayouts = payouts.filter((p) => {
-    if (payoutStatusFilter !== 'all' && p.status !== payoutStatusFilter) return false;
+    if (payoutStatusFilter === 'needs_reconciliation') {
+      if (p.status !== 'needs_reconciliation' && p.status !== 'processing') return false;
+    } else if (payoutStatusFilter !== 'all' && p.status !== payoutStatusFilter) {
+      return false;
+    }
     if (!payoutSearch) return true;
     const q = payoutSearch.toLowerCase();
     return (
@@ -286,6 +343,7 @@ const DeveloperPortal = () => {
   const payoutStatusTabs = [
     { id: 'all', label: 'Semua', count: payouts.length },
     { id: 'pending', label: 'Menunggu', count: pendingPayoutsCount },
+    { id: 'needs_reconciliation', label: 'Rekonsiliasi', count: reconciliationPayoutsCount },
     { id: 'completed', label: 'Ditransfer', count: payouts.filter((p) => p.status === 'completed').length },
     { id: 'rejected', label: 'Ditolak', count: payouts.filter((p) => p.status === 'rejected').length },
   ];
@@ -665,6 +723,18 @@ const DeveloperPortal = () => {
                             title="Tolak permintaan penarikan"
                           >
                             <span>Tolak</span>
+                          </button>
+                        </div>
+                      ) : p.status === 'needs_reconciliation' || p.status === 'processing' ? (
+                        <div className="dt-actions">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenResolveModal(p)}
+                            className="dt-action-btn primary"
+                            title="Selesaikan status rekonsiliasi pencairan"
+                          >
+                            <ShieldCheck size={13} />
+                            <span>Rekonsiliasi</span>
                           </button>
                         </div>
                       ) : (
@@ -1632,6 +1702,131 @@ const DeveloperPortal = () => {
                 <span>{isDisbursing ? 'Mentransfer...' : 'Eksekusi Transfer'}</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Resolusi Rekonsiliasi Payout (Developer Only) */}
+      {resolveModalOpen && resolveTarget && (
+        <div
+          className="modal-overlay"
+          onClick={() => !isResolvingPayout && setResolveModalOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(9, 9, 11, 0.55)',
+            zIndex: 1050,
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'center',
+            padding: '1rem',
+            paddingTop: 'clamp(2rem, 5vh, 4rem)',
+            overflowY: 'auto',
+          }}
+        >
+          <div
+            className="animate-slide-up"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: '14px',
+              boxShadow: 'var(--shadow-xl)',
+              padding: '1.5rem',
+              width: '100%',
+              maxWidth: '480px',
+              position: 'relative',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '1.15rem',
+                paddingBottom: '0.85rem',
+                borderBottom: '1px solid var(--border)',
+              }}
+            >
+              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                Selesaikan Rekonsiliasi Payout #{resolveTarget.id}
+              </h2>
+              <button
+                type="button"
+                onClick={() => !isResolvingPayout && setResolveModalOpen(false)}
+                className="btn-icon"
+                style={{ width: '30px', height: '30px' }}
+                aria-label="Tutup modal"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleResolveSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+              <div
+                style={{
+                  background: 'var(--bg-subtle)',
+                  padding: '0.9rem 1rem',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border)',
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-main)' }}>
+                  {resolveTarget.store?.name}
+                </div>
+                <div className="tabular-nums" style={{ fontSize: '0.88rem', color: 'var(--success)', fontWeight: 700, marginTop: '4px' }}>
+                  Nominal: Rp {parseFloat(resolveTarget.amount).toLocaleString('id-ID')}
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                  Status saat ini: <strong>{resolveTarget.status}</strong>
+                </div>
+              </div>
+
+              <div>
+                <label style={labelStyle}>Keputusan Rekonsiliasi *</label>
+                <CustomSelect
+                  value={resolveDecision}
+                  onChange={(e) => setResolveDecision(e.target.value)}
+                  options={[
+                    { value: 'completed', label: 'Terkonfirmasi Berhasil (Completed + Catat Jurnal)' },
+                    { value: 'failed', label: 'Gagal / Dibatalkan di IRIS (Rejected + Bebaskan Saldo)' },
+                  ]}
+                />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Catatan & No. Referensi Verifikasi *</label>
+                <textarea
+                  rows={3}
+                  value={resolveNote}
+                  onChange={(e) => setResolveNote(e.target.value)}
+                  className="premium-input"
+                  placeholder="Contoh: Terverifikasi di dashboard Midtrans IRIS Ref #IRIS-12345"
+                  required
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', marginTop: '0.25rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setResolveModalOpen(false)}
+                  className="btn-outline"
+                  style={{ flex: 1 }}
+                  disabled={isResolvingPayout}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className={resolveDecision === 'completed' ? 'btn-primary' : 'btn-danger'}
+                  style={{ flex: 1 }}
+                  disabled={isResolvingPayout}
+                >
+                  {isResolvingPayout ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                  <span>{isResolvingPayout ? 'Menyimpan...' : 'Simpan Keputusan'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

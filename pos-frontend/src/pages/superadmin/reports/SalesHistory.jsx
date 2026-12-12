@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, User, CreditCard, FileText } from 'lucide-react';
+import { Calendar, User, CreditCard, FileText, ShieldCheck, X, Check, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../../api';
 import DatePicker from 'react-datepicker';
@@ -30,6 +30,53 @@ const SalesHistory = () => {
     last_page: 1,
     total: 0
   });
+  const [reconSale, setReconSale] = useState(null);
+  const [reconAction, setReconAction] = useState('accept_payment');
+  const [reconNote, setReconNote] = useState('');
+  const [isResolvingRecon, setIsResolvingRecon] = useState(false);
+
+  const getPaymentStatusBadge = (status) => {
+    const s = String(status || '').toLowerCase();
+    const map = {
+      pending: { label: 'Menunggu Bayar', variant: 'warning' },
+      expired: { label: 'Kedaluwarsa', variant: 'danger' },
+      cancelled: { label: 'Dibatalkan', variant: 'danger' },
+      needs_reconciliation: { label: 'Perlu Rekonsiliasi', variant: 'danger' },
+      refunded: { label: 'Direfund', variant: 'danger' },
+      partial_refund: { label: 'Refund Parsial', variant: 'warning' },
+      chargeback: { label: 'Chargeback', variant: 'danger' },
+    };
+    return map[s] || { label: status, variant: 'neutral' };
+  };
+
+  const handleOpenReconModal = (sale) => {
+    setReconSale(sale);
+    setReconAction('accept_payment');
+    setReconNote('');
+  };
+
+  const handleResolveSaleRecon = async (e) => {
+    e.preventDefault();
+    if (!reconSale) return;
+    if (!reconNote.trim() || reconNote.trim().length < 3) {
+      toast.error('Catatan rekonsiliasi wajib diisi (minimal 3 karakter).');
+      return;
+    }
+    setIsResolvingRecon(true);
+    try {
+      const res = await api.post(`/sales/${reconSale.id}/resolve-reconciliation`, {
+        action: reconAction,
+        note: reconNote.trim(),
+      });
+      toast.success(res.data?.message || 'Rekonsiliasi transaksi berhasil diselesaikan.');
+      setReconSale(null);
+      fetchSales(pagination.current_page || 1, true, itemsPerPage);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Gagal menyelesaikan rekonsiliasi transaksi.');
+    } finally {
+      setIsResolvingRecon(false);
+    }
+  };
 
   const fetchUsers = async () => {
     try {
@@ -266,19 +313,24 @@ const SalesHistory = () => {
                         <StatusBadge variant="neutral" icon={CreditCard}>
                           {sale.payment_method?.name || 'Tunai'}
                         </StatusBadge>
-                        {sale.payment_status && !['paid', 'completed'].includes(String(sale.payment_status).toLowerCase()) && (
-                          <StatusBadge
-                            variant={String(sale.payment_status).toLowerCase() === 'pending' ? 'warning' : 'danger'}
-                            size="sm"
+                        {sale.payment_status && !['paid', 'completed'].includes(String(sale.payment_status).toLowerCase()) && (() => {
+                          const badge = getPaymentStatusBadge(sale.payment_status);
+                          return (
+                            <StatusBadge variant={badge.variant} size="sm">
+                              {badge.label}
+                            </StatusBadge>
+                          );
+                        })()}
+                        {String(sale.payment_status || '').toLowerCase() === 'needs_reconciliation' && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenReconModal(sale)}
+                            className="dt-action-btn primary"
+                            style={{ marginTop: '4px', padding: '3px 8px', fontSize: '11.5px' }}
                           >
-                            {String(sale.payment_status).toLowerCase() === 'pending'
-                              ? 'Menunggu Bayar'
-                              : String(sale.payment_status).toLowerCase() === 'expired'
-                              ? 'Kedaluwarsa'
-                              : String(sale.payment_status).toLowerCase() === 'cancelled'
-                              ? 'Dibatalkan'
-                              : sale.payment_status}
-                          </StatusBadge>
+                            <ShieldCheck size={12} />
+                            <span>Rekonsiliasi</span>
+                          </button>
                         )}
                       </div>
                     </td>
@@ -327,6 +379,95 @@ const SalesHistory = () => {
           />
         )}
       </div>
+
+      {/* Modal Rekonsiliasi Transaksi */}
+      {reconSale && (
+        <div
+          className="modal-overlay"
+          onClick={() => !isResolvingRecon && setReconSale(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(9, 9, 11, 0.55)',
+            zIndex: 1050,
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'center',
+            padding: '1rem',
+            paddingTop: 'clamp(2rem, 5vh, 4rem)',
+            overflowY: 'auto',
+          }}
+        >
+          <div
+            className="animate-slide-up"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: '14px',
+              boxShadow: 'var(--shadow-xl)',
+              padding: '1.5rem',
+              width: '100%',
+              maxWidth: '460px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid var(--border)' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>
+                Rekonsiliasi Transaksi INV-{String(reconSale.id).padStart(5, '0')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => !isResolvingRecon && setReconSale(null)}
+                className="btn-icon"
+                style={{ width: '30px', height: '30px' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleResolveSaleRecon} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ padding: '0.85rem 1rem', borderRadius: '10px', background: 'var(--bg-subtle)', border: '1px solid var(--border)', fontSize: '13px' }}>
+                <div>Total: <strong>{formatCurrency(reconSale.final_amount ?? reconSale.total_amount ?? 0)}</strong></div>
+                <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>Order ID: {reconSale.midtrans_order_id || '-'}</div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', marginBottom: '6px', fontSize: '12.5px', fontWeight: 600 }}>Tindakan *</label>
+                <CustomSelect
+                  value={reconAction}
+                  onChange={(e) => setReconAction(e.target.value)}
+                  options={[
+                    { value: 'accept_payment', label: 'Terima Pembayaran (Lunas + Potong Stok + Jurnal)' },
+                    { value: 'mark_refunded', label: 'Tandai Direfund (Refunded Tanpa Potong Stok)' },
+                  ]}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', marginBottom: '6px', fontSize: '12.5px', fontWeight: 600 }}>Catatan Rekonsiliasi *</label>
+                <textarea
+                  rows={3}
+                  value={reconNote}
+                  onChange={(e) => setReconNote(e.target.value)}
+                  className="premium-input"
+                  placeholder="Jelaskan hasil pengecekan Midtrans / tindak lanjut dengan pelanggan..."
+                  required
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button type="button" onClick={() => setReconSale(null)} className="btn-outline" style={{ flex: 1 }} disabled={isResolvingRecon}>
+                  Batal
+                </button>
+                <button type="submit" className={reconAction === 'accept_payment' ? 'btn-primary' : 'btn-danger'} style={{ flex: 1 }} disabled={isResolvingRecon}>
+                  {isResolvingRecon ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                  <span>{isResolvingRecon ? 'Menyimpan...' : 'Simpan'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

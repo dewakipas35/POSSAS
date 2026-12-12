@@ -958,4 +958,101 @@ class MidtransController extends Controller
             'message' => 'Transaksi QRIS berhasil dibatalkan.'
         ]);
     }
+
+    /**
+     * Selesaikan transaksi penjualan berstatus needs_reconciliation (mis. late settlement setelah cancel/expire).
+     */
+    public function resolveSaleReconciliation(Request $request, $saleId)
+    {
+        $validated = $request->validate([
+            'action' => 'required|in:accept_payment,mark_refunded',
+            'note' => 'required|string|min:3|max:500',
+        ], [
+            'action.required' => 'Tindakan rekonsiliasi wajib dipilih.',
+            'action.in' => 'Tindakan rekonsiliasi harus accept_payment atau mark_refunded.',
+            'note.required' => 'Catatan rekonsiliasi wajib diisi.',
+        ]);
+
+        $actor = $request->user();
+        $sale = Sale::withoutGlobalScopes()->findOrFail($saleId);
+
+        if (!$actor->hasRole('Developer') && (int) $sale->store_id !== (int) $actor->store_id) {
+            return response()->json(['message' => 'Transaksi tidak ditemukan.'], 404);
+        }
+
+        $cleanNote = trim($validated['note']);
+        $action = $validated['action'];
+
+        $result = DB::transaction(function () use ($sale, $action, $cleanNote, $actor) {
+            $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->findOrFail($sale->id);
+
+            if ($lockedSale->payment_status !== 'needs_reconciliation') {
+                return null;
+            }
+
+            if ($action === 'accept_payment') {
+                $lockedSale->payment_status = 'paid';
+                $lockedSale->save();
+
+                $this->deductStock($lockedSale);
+                $this->createAccountingJournals($lockedSale);
+
+                $events = [
+                    [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $lockedSale->id],
+                    [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $lockedSale->id],
+                    [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $lockedSale->id],
+                ];
+            } else {
+                $lockedSale->payment_status = 'refunded';
+                $lockedSale->save();
+
+                $events = [
+                    [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'refunded', $lockedSale->id],
+                    [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'refunded', $lockedSale->id],
+                ];
+            }
+
+            if (function_exists('activity')) {
+                activity('Sale')
+                    ->performedOn($lockedSale)
+                    ->causedBy($actor)
+                    ->withProperties([
+                        'reconciliation_action' => $action,
+                        'note' => $cleanNote,
+                        'new_payment_status' => $lockedSale->payment_status,
+                    ])
+                    ->log("Rekonsiliasi transaksi #{$lockedSale->id}: {$action} ({$cleanNote})");
+            }
+
+            Log::info('Sale reconciliation resolved', [
+                'sale_id' => $lockedSale->id,
+                'store_id' => $lockedSale->store_id,
+                'action' => $action,
+                'new_status' => $lockedSale->payment_status,
+                'resolved_by' => $actor->id,
+                'note' => $cleanNote,
+            ]);
+
+            DB::afterCommit(function () use ($lockedSale, $events) {
+                StoreBroadcaster::dispatchMany($lockedSale->store_id, $events);
+            });
+
+            return $lockedSale->fresh()->load(['details.product', 'paymentMethod']);
+        });
+
+        if (!$result) {
+            return response()->json([
+                'message' => 'Transaksi ini tidak berada dalam status perlu rekonsiliasi.',
+            ], 422);
+        }
+
+        $msg = $action === 'accept_payment'
+            ? 'Pembayaran diterima (paid), stok telah dipotong, dan jurnal telah dibukukan.'
+            : 'Transaksi ditandai telah direfund (refunded) tanpa pemotongan stok.';
+
+        return response()->json([
+            'message' => $msg,
+            'data' => $result,
+        ]);
+    }
 }
