@@ -229,10 +229,23 @@ class AuthController extends Controller
         }
 
         // 2b. Batas permintaan OTP per akun (maks 3 kali per 15 menit; respons tetap generik 200)
+        // Gunakan lock + atomic add/increment agar burst paralel tidak menembus batas 3 permintaan
         $resetKey = !empty($user->email) ? $user->email : "user:{$user->id}";
         $accountRateKey = "reset_otp_req_count_{$resetKey}";
-        $reqCount = (int) Cache::get($accountRateKey, 0);
-        if ($reqCount >= self::MAX_RESET_OTP_REQUESTS_PER_ACCOUNT) {
+        $rateExceeded = Cache::lock('otp_lock_reset_req_' . sha1($accountRateKey), 10)
+            ->betweenBlockedAttemptsSleepFor(25)
+            ->block(10, function () use ($accountRateKey) {
+                Cache::add($accountRateKey, 0, 900);
+                $reqCount = Cache::increment($accountRateKey);
+                if ($reqCount === false) {
+                    Cache::put($accountRateKey, 1, 900);
+                    $reqCount = 1;
+                }
+
+                return (int) $reqCount > self::MAX_RESET_OTP_REQUESTS_PER_ACCOUNT;
+            });
+
+        if ($rateExceeded) {
             return response()->json([
                 'message' => $genericMessage,
                 'reset_token' => $resetToken,
@@ -240,7 +253,6 @@ class AuthController extends Controller
                 'expires_in_seconds' => 900,
             ]);
         }
-        Cache::put($accountRateKey, $reqCount + 1, 900);
 
         // 3. Generate 6 Digit OTP (cryptographically secure)
         $otp = $otpService->generateOtp();
@@ -288,19 +300,21 @@ class AuthController extends Controller
     }
 
     /**
-     * Resolve key reset (email atau user:{id}) HANYA dari reset_token (tanpa fallback email langsung).
+     * Kunci lock cache untuk verifikasi & konsumsi OTP per reset_token.
      */
-    private function resolveResetEmail(Request $request): ?string
+    private function resetOtpLockKey(string $resetToken): string
     {
-        $resetToken = $request->input('reset_token');
-        if (is_string($resetToken) && $resetToken !== '') {
-            $mappedKey = Cache::get("reset_token_{$resetToken}");
-            if ($mappedKey) {
-                return (string) $mappedKey;
-            }
-        }
+        return 'otp_lock_reset_' . sha1($resetToken);
+    }
 
-        return null;
+    /**
+     * Nonaktifkan token & OTP reset saat batas percobaan tercapai, tetapi pertahankan counter
+     * percobaan (attemptsKey) sampai TTL habis agar tebakan paralel lanjutan tetap mendapat 429.
+     */
+    private function revokeResetTokenOnLockout(string $resetToken): void
+    {
+        Cache::forget("reset_token_{$resetToken}");
+        Cache::forget("reset_token_otp_{$resetToken}");
     }
 
     /**
@@ -323,22 +337,66 @@ class AuthController extends Controller
     }
 
     /**
-     * Verifikasi OTP reset password dengan hash_equals() dan batas maksimal 5 kali percobaan gagal
-     * yang terikat ketat pada reset_token (sehingga token A tidak bisa mengunci token B).
-     * Mengembalikan JsonResponse jika gagal, atau null jika valid.
+     * Verifikasi OTP reset password DI DALAM lock per reset_token dengan:
+     * 1. Cek lockout terlebih dahulu,
+     * 2. Naikkan counter percobaan secara atomik (Cache::add + Cache::increment) SEBELUM membandingkan OTP,
+     * 3. Bandingkan dengan hash_equals() HANYA jika percobaan <= MAX_RESET_OTP_ATTEMPTS,
+     * 4. Jika cocok, bersihkan counter (dan untuk resetPassword, seluruh update + invalidasi berjalan dalam lock yang sama).
+     *
+     * Mengembalikan array ['error' => JsonResponse|null, 'reset_key' => string|null].
      */
-    private function verifyOrFailResetOtp(string $resetKey, string $otpInput, string $resetToken)
-    {
+    private function verifyResetTokenAndOtpLocked(
+        string $resetToken,
+        string $otpInput,
+        string $invalidSessionMessage
+    ): array {
         $attemptsKey = "reset_token_attempts_{$resetToken}";
-        $attempts = (int) Cache::get($attemptsKey, 0);
 
-        if ($attempts >= self::MAX_RESET_OTP_ATTEMPTS) {
-            $this->invalidateResetOtp($resetKey, $resetToken, false);
-            return response()->json([
-                'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.'
-            ], Response::HTTP_TOO_MANY_REQUESTS);
+        // 1. Jika token ini sudah mencapai batas percobaan salah sebelumnya, langsung tolak 429
+        if ((int) Cache::get($attemptsKey, 0) >= self::MAX_RESET_OTP_ATTEMPTS) {
+            $this->revokeResetTokenOnLockout($resetToken);
+
+            return [
+                'error' => response()->json([
+                    'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.'
+                ], Response::HTTP_TOO_MANY_REQUESTS),
+                'reset_key' => null,
+            ];
         }
 
+        // 2. Pastikan reset_token masih aktif (belum terpakai / belum kedaluwarsa)
+        $mappedKey = Cache::get("reset_token_{$resetToken}");
+        if (!$mappedKey) {
+            return [
+                'error' => response()->json([
+                    'message' => $invalidSessionMessage
+                ], Response::HTTP_UNPROCESSABLE_ENTITY),
+                'reset_key' => null,
+            ];
+        }
+        $resetKey = (string) $mappedKey;
+
+        // 3. Naikkan counter secara atomik SEBELUM perbandingan OTP
+        Cache::add($attemptsKey, 0, 900);
+        $attempts = Cache::increment($attemptsKey);
+        if ($attempts === false) {
+            Cache::put($attemptsKey, 1, 900);
+            $attempts = 1;
+        }
+        $attempts = (int) $attempts;
+
+        if ($attempts > self::MAX_RESET_OTP_ATTEMPTS) {
+            $this->revokeResetTokenOnLockout($resetToken);
+
+            return [
+                'error' => response()->json([
+                    'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.'
+                ], Response::HTTP_TOO_MANY_REQUESTS),
+                'reset_key' => null,
+            ];
+        }
+
+        // 4. Bandingkan OTP dengan hash_equals hanya saat $attempts <= MAX_RESET_OTP_ATTEMPTS
         $tokenOtp = Cache::get("reset_token_otp_{$resetToken}");
         $cachedOtp = ($tokenOtp !== null && $tokenOtp !== '')
             ? $tokenOtp
@@ -362,22 +420,32 @@ class AuthController extends Controller
         }
 
         if (!$isValid) {
-            $attempts++;
-            Cache::put($attemptsKey, $attempts, 900);
-
             if ($attempts >= self::MAX_RESET_OTP_ATTEMPTS) {
-                $this->invalidateResetOtp($resetKey, $resetToken, false);
-                return response()->json([
-                    'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.'
-                ], Response::HTTP_TOO_MANY_REQUESTS);
+                $this->revokeResetTokenOnLockout($resetToken);
+
+                return [
+                    'error' => response()->json([
+                        'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.'
+                    ], Response::HTTP_TOO_MANY_REQUESTS),
+                    'reset_key' => null,
+                ];
             }
 
-            return response()->json([
-                'message' => 'Kode OTP salah atau telah kadaluarsa.'
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return [
+                'error' => response()->json([
+                    'message' => 'Kode OTP salah atau telah kadaluarsa.'
+                ], Response::HTTP_UNPROCESSABLE_ENTITY),
+                'reset_key' => null,
+            ];
         }
 
-        return null;
+        // OTP benar: bersihkan counter percobaan gagal
+        Cache::forget($attemptsKey);
+
+        return [
+            'error' => null,
+            'reset_key' => $resetKey,
+        ];
     }
 
     /**
@@ -390,27 +458,31 @@ class AuthController extends Controller
             'otp' => 'required|string|size:6',
         ]);
 
-        $resetKey = $this->resolveResetEmail($request);
-        if (!$resetKey) {
-            return response()->json([
-                'message' => 'Sesi reset password tidak valid atau telah kedaluwarsa.'
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
+        $resetToken = $validated['reset_token'];
         $otpInput = trim($validated['otp']);
-        $errorResponse = $this->verifyOrFailResetOtp($resetKey, $otpInput, $validated['reset_token']);
-        if ($errorResponse) {
-            return $errorResponse;
-        }
 
-        return response()->json([
-            'message' => 'Kode OTP berhasil diverifikasi!',
-            'valid' => true
-        ]);
+        return Cache::lock($this->resetOtpLockKey($resetToken), 10)
+            ->betweenBlockedAttemptsSleepFor(25)
+            ->block(10, function () use ($resetToken, $otpInput) {
+                $check = $this->verifyResetTokenAndOtpLocked(
+                    $resetToken,
+                    $otpInput,
+                    'Sesi reset password tidak valid atau telah kedaluwarsa.'
+                );
+
+                if ($check['error']) {
+                    return $check['error'];
+                }
+
+                return response()->json([
+                    'message' => 'Kode OTP berhasil diverifikasi!',
+                    'valid' => true
+                ]);
+            });
     }
 
     /**
-     * Reset Password dengan OTP
+     * Reset Password dengan OTP (sekali pakai secara atomik dalam satu lock per reset_token)
      */
     public function resetPassword(Request $request)
     {
@@ -420,46 +492,52 @@ class AuthController extends Controller
             'password' => 'required|string|confirmed',
         ]);
 
-        $resetKey = $this->resolveResetEmail($request);
-        if (!$resetKey) {
-            return response()->json([
-                'message' => 'Sesi reset password tidak valid atau telah kedaluwarsa. Mohon minta OTP baru.'
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
+        $resetToken = $validated['reset_token'];
         $otpInput = trim($validated['otp']);
-        $errorResponse = $this->verifyOrFailResetOtp($resetKey, $otpInput, $validated['reset_token']);
-        if ($errorResponse) {
-            return $errorResponse;
-        }
 
-        // Tentukan user terlebih dahulu lalu terapkan kebijakan panjang password sesuai rolenya
-        $user = str_starts_with($resetKey, 'user:')
-            ? User::withoutGlobalScopes()->find((int) substr($resetKey, 5))
-            : User::withoutGlobalScopes()->where('email', $resetKey)->first();
-        if (!$user) {
-            return response()->json(['message' => 'Akun tidak ditemukan.'], Response::HTTP_NOT_FOUND);
-        }
+        return Cache::lock($this->resetOtpLockKey($resetToken), 10)
+            ->betweenBlockedAttemptsSleepFor(25)
+            ->block(10, function () use ($request, $validated, $resetToken, $otpInput) {
+                $check = $this->verifyResetTokenAndOtpLocked(
+                    $resetToken,
+                    $otpInput,
+                    'Sesi reset password tidak valid atau telah kedaluwarsa. Mohon minta OTP baru.'
+                );
 
-        $minPasswordLength = PasswordPolicy::minLengthForUser($user);
-        $request->validate([
-            'password' => ['required', 'string', "min:{$minPasswordLength}", 'confirmed'],
-        ], [
-            'password.min' => "Kata sandi minimal {$minPasswordLength} karakter untuk peran akun Anda.",
-        ]);
+                if ($check['error']) {
+                    return $check['error'];
+                }
 
-        $user->password = Hash::make($validated['password']);
-        $user->save();
+                $resetKey = (string) $check['reset_key'];
 
-        // Cabut seluruh token Sanctum aktif setelah reset password
-        $user->tokens()->delete();
+                // Tentukan user terlebih dahulu lalu terapkan kebijakan panjang password sesuai rolenya
+                $user = str_starts_with($resetKey, 'user:')
+                    ? User::withoutGlobalScopes()->find((int) substr($resetKey, 5))
+                    : User::withoutGlobalScopes()->where('email', $resetKey)->first();
+                if (!$user) {
+                    return response()->json(['message' => 'Akun tidak ditemukan.'], Response::HTTP_NOT_FOUND);
+                }
 
-        // Hapus token reset & counter percobaan yang sudah digunakan
-        $this->invalidateResetOtp($resetKey, $validated['reset_token'], true);
+                $minPasswordLength = PasswordPolicy::minLengthForUser($user);
+                $request->validate([
+                    'password' => ['required', 'string', "min:{$minPasswordLength}", 'confirmed'],
+                ], [
+                    'password.min' => "Kata sandi minimal {$minPasswordLength} karakter untuk peran akun Anda.",
+                ]);
 
-        return response()->json([
-            'message' => 'Password berhasil diperbarui! Silakan login menggunakan password baru Anda.'
-        ]);
+                $user->password = Hash::make($validated['password']);
+                $user->save();
+
+                // Cabut seluruh token Sanctum aktif setelah reset password
+                $user->tokens()->delete();
+
+                // Hapus token reset & counter percobaan secara atomik di dalam lock yang sama
+                $this->invalidateResetOtp($resetKey, $resetToken, true);
+
+                return response()->json([
+                    'message' => 'Password berhasil diperbarui! Silakan login menggunakan password baru Anda.'
+                ]);
+            });
     }
 
     private function issueAuthToken(User $user): array

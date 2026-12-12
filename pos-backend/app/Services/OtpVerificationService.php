@@ -256,6 +256,25 @@ class OtpVerificationService
     }
 
     /**
+     * Kunci lock cache untuk verifikasi & konsumsi OTP registrasi per registration_key.
+     */
+    public function registrationLockKey(string $regKey): string
+    {
+        return 'otp_lock_reg_' . sha1($regKey);
+    }
+
+    /**
+     * Jalankan callback verifikasi + pembuatan toko dalam satu lock per registration_key
+     * agar OTP registrasi benar-benar sekali pakai dan bebas race condition.
+     */
+    public function withRegistrationLock(string $regKey, callable $callback, int $seconds = 15): mixed
+    {
+        return Cache::lock($this->registrationLockKey($regKey), $seconds)
+            ->betweenBlockedAttemptsSleepFor(25)
+            ->block($seconds, $callback);
+    }
+
+    /**
      * Cek apakah percobaan OTP untuk registration key ini sudah mencapai batas maksimum
      */
     public function hasExceededOtpAttempts(string $regKey): bool
@@ -264,14 +283,22 @@ class OtpVerificationService
     }
 
     /**
-     * Verifikasi kode OTP dan kembalikan data registrasi
+     * Verifikasi kode OTP registrasi dengan lock per registration_key.
      */
     public function verifyRegistrationOtp(string $regKey, string $otp): ?array
     {
-        $attemptsKey = "reg_otp_attempts_{$regKey}";
-        $attempts = (int) Cache::get($attemptsKey, 0);
+        return $this->withRegistrationLock($regKey, fn () => $this->verifyRegistrationOtpInLock($regKey, $otp), 10);
+    }
 
-        if ($attempts >= self::MAX_OTP_ATTEMPTS) {
+    /**
+     * Verifikasi kode OTP registrasi (dipanggil saat pemanggil SUDAH memegang registrationLock).
+     * Counter dinaikkan secara atomik (Cache::add + Cache::increment) SEBELUM perbandingan hash_equals().
+     */
+    public function verifyRegistrationOtpInLock(string $regKey, string $otp): ?array
+    {
+        $attemptsKey = "reg_otp_attempts_{$regKey}";
+
+        if ((int) Cache::get($attemptsKey, 0) >= self::MAX_OTP_ATTEMPTS) {
             Cache::forget("reg_otp_{$regKey}");
             return null;
         }
@@ -283,14 +310,28 @@ class OtpVerificationService
             return null;
         }
 
+        // Naikkan counter secara atomik SEBELUM membandingkan OTP
+        Cache::add($attemptsKey, 0, 900);
+        $attempts = Cache::increment($attemptsKey);
+        if ($attempts === false) {
+            Cache::put($attemptsKey, 1, 900);
+            $attempts = 1;
+        }
+        $attempts = (int) $attempts;
+
+        if ($attempts > self::MAX_OTP_ATTEMPTS) {
+            Cache::forget("reg_otp_{$regKey}");
+            return null;
+        }
+
         if (!hash_equals(trim((string) $cachedOtp), trim($otp))) {
-            $attempts++;
-            Cache::put($attemptsKey, $attempts, 900);
             if ($attempts >= self::MAX_OTP_ATTEMPTS) {
                 Cache::forget("reg_otp_{$regKey}");
             }
             return null;
         }
+
+        Cache::forget($attemptsKey);
 
         return $pendingData;
     }

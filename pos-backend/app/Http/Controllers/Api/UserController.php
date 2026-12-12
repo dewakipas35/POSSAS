@@ -316,6 +316,61 @@ class UserController extends Controller
         $otpCacheKey = "update_contact_otp_{$currentUser->id}";
         $otpAttemptsKey = "update_contact_otp_attempts_{$currentUser->id}";
 
+        $persistUserUpdate = function () use ($user, $validated, $currentUser) {
+            DB::transaction(function () use ($user, $validated, $currentUser) {
+                $updateData = ['name' => $validated['name']];
+                if (array_key_exists('username', $validated)) {
+                    $trimmedUsername = trim((string) ($validated['username'] ?? ''));
+                    $updateData['username'] = $trimmedUsername !== '' ? $trimmedUsername : null;
+                }
+                if (array_key_exists('email', $validated)) {
+                    $trimmedEmail = trim((string) ($validated['email'] ?? ''));
+                    $updateData['email'] = $trimmedEmail !== '' ? $trimmedEmail : null;
+                }
+                if (array_key_exists('phone', $validated)) {
+                    $trimmedPhone = trim((string) ($validated['phone'] ?? ''));
+                    $updateData['phone'] = $trimmedPhone !== '' ? $trimmedPhone : null;
+                }
+                if (!empty($validated['password'])) {
+                    $updateData['password'] = Hash::make($validated['password']);
+                }
+
+                if ($currentUser->hasRole('Developer')) {
+                    $effectiveRoles = !empty($validated['roles'])
+                        ? $validated['roles']
+                        : $user->getRoleNames()->all();
+                    $isTargetDeveloper = collect($effectiveRoles)
+                        ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+
+                    if ($isTargetDeveloper) {
+                        $updateData['store_id'] = null;
+                    } elseif (array_key_exists('store_id', $validated)) {
+                        $updateData['store_id'] = $validated['store_id'];
+                    }
+                } else {
+                    $updateData['store_id'] = $currentUser->store_id;
+                }
+
+                $user->update($updateData);
+
+                if (!empty($validated['roles'])) {
+                    $user->syncRoles($validated['roles']);
+                }
+
+                // Cabut token Sanctum lama setiap kali password diubah
+                if (!empty($validated['password'])) {
+                    if ($user->id === $currentUser->id) {
+                        $currentTokenId = optional($currentUser->currentAccessToken())->id;
+                        $user->tokens()
+                            ->when($currentTokenId, fn ($q) => $q->where('id', '!=', $currentTokenId))
+                            ->delete();
+                    } else {
+                        $user->tokens()->delete();
+                    }
+                }
+            });
+        };
+
         if ($requiresOtp) {
             $otpInput = trim((string) ($request->input('otp') ?? ''));
 
@@ -327,95 +382,77 @@ class UserController extends Controller
                 ], Response::HTTP_UNPROCESSABLE_ENTITY);
             }
 
-            $attempts = (int) Cache::get($otpAttemptsKey, 0);
-            if ($attempts >= self::MAX_CONTACT_OTP_ATTEMPTS) {
-                Cache::forget($otpCacheKey);
-                Cache::forget($otpAttemptsKey);
-                return response()->json([
-                    'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.',
-                    'requires_otp' => true,
-                ], Response::HTTP_TOO_MANY_REQUESTS);
-            }
+            $otpErrorResponse = Cache::lock("otp_lock_contact_{$currentUser->id}", 10)
+                ->betweenBlockedAttemptsSleepFor(25)
+                ->block(10, function () use ($otpCacheKey, $otpAttemptsKey, $otpInput, $persistUserUpdate) {
+                    // 1. Jika sudah terkunci oleh 5 percobaan gagal sebelumnya, langsung tolak 429
+                    if ((int) Cache::get($otpAttemptsKey, 0) >= self::MAX_CONTACT_OTP_ATTEMPTS) {
+                        Cache::forget($otpCacheKey);
 
-            $cachedOtp = Cache::get($otpCacheKey);
-            if (!$cachedOtp || !hash_equals((string) $cachedOtp, $otpInput)) {
-                $attempts++;
-                if ($attempts >= self::MAX_CONTACT_OTP_ATTEMPTS) {
+                        return response()->json([
+                            'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.',
+                            'requires_otp' => true,
+                        ], Response::HTTP_TOO_MANY_REQUESTS);
+                    }
+
+                    $cachedOtp = Cache::get($otpCacheKey);
+                    if (!$cachedOtp) {
+                        return response()->json([
+                            'message' => 'Kode OTP verifikasi salah atau telah kedaluwarsa.',
+                            'requires_otp' => true,
+                        ], Response::HTTP_UNPROCESSABLE_ENTITY);
+                    }
+
+                    // 2. Naikkan counter percobaan secara atomik SEBELUM membandingkan OTP
+                    Cache::add($otpAttemptsKey, 0, 600);
+                    $attempts = Cache::increment($otpAttemptsKey);
+                    if ($attempts === false) {
+                        Cache::put($otpAttemptsKey, 1, 600);
+                        $attempts = 1;
+                    }
+                    $attempts = (int) $attempts;
+
+                    if ($attempts > self::MAX_CONTACT_OTP_ATTEMPTS) {
+                        Cache::forget($otpCacheKey);
+
+                        return response()->json([
+                            'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.',
+                            'requires_otp' => true,
+                        ], Response::HTTP_TOO_MANY_REQUESTS);
+                    }
+
+                    // 3. Bandingkan OTP hanya saat $attempts <= MAX_CONTACT_OTP_ATTEMPTS
+                    if (!hash_equals((string) $cachedOtp, $otpInput)) {
+                        if ($attempts >= self::MAX_CONTACT_OTP_ATTEMPTS) {
+                            // Hapus OTP tetapi pertahankan counter percobaan hingga TTL habis agar tebakan paralel lanjutan tetap 429
+                            Cache::forget($otpCacheKey);
+
+                            return response()->json([
+                                'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.',
+                                'requires_otp' => true,
+                            ], Response::HTTP_TOO_MANY_REQUESTS);
+                        }
+
+                        return response()->json([
+                            'message' => 'Kode OTP verifikasi salah atau telah kedaluwarsa.',
+                            'requires_otp' => true,
+                        ], Response::HTTP_UNPROCESSABLE_ENTITY);
+                    }
+
+                    // 4. OTP valid: jalankan transaksi update dan hanguskan OTP secara atomik dalam lock yang sama
+                    $persistUserUpdate();
                     Cache::forget($otpCacheKey);
                     Cache::forget($otpAttemptsKey);
-                    return response()->json([
-                        'message' => 'Terlalu banyak percobaan OTP yang salah. Kode OTP telah dinonaktifkan, silakan minta kode baru.',
-                        'requires_otp' => true,
-                    ], Response::HTTP_TOO_MANY_REQUESTS);
-                }
 
-                Cache::put($otpAttemptsKey, $attempts, 600);
+                    return null;
+                });
 
-                return response()->json([
-                    'message' => 'Kode OTP verifikasi salah atau telah kedaluwarsa.',
-                    'requires_otp' => true,
-                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            if ($otpErrorResponse) {
+                return $otpErrorResponse;
             }
-        }
-
-        // 4. Jalankan seluruh perubahan profil, password, store_id, role, dan pencabutan token secara atomik
-        DB::transaction(function () use ($user, $validated, $currentUser) {
-            $updateData = ['name' => $validated['name']];
-            if (array_key_exists('username', $validated)) {
-                $trimmedUsername = trim((string) ($validated['username'] ?? ''));
-                $updateData['username'] = $trimmedUsername !== '' ? $trimmedUsername : null;
-            }
-            if (array_key_exists('email', $validated)) {
-                $trimmedEmail = trim((string) ($validated['email'] ?? ''));
-                $updateData['email'] = $trimmedEmail !== '' ? $trimmedEmail : null;
-            }
-            if (array_key_exists('phone', $validated)) {
-                $trimmedPhone = trim((string) ($validated['phone'] ?? ''));
-                $updateData['phone'] = $trimmedPhone !== '' ? $trimmedPhone : null;
-            }
-            if (!empty($validated['password'])) {
-                $updateData['password'] = Hash::make($validated['password']);
-            }
-
-            if ($currentUser->hasRole('Developer')) {
-                $effectiveRoles = !empty($validated['roles'])
-                    ? $validated['roles']
-                    : $user->getRoleNames()->all();
-                $isTargetDeveloper = collect($effectiveRoles)
-                    ->contains(fn ($role) => strtolower((string) $role) === 'developer');
-
-                if ($isTargetDeveloper) {
-                    $updateData['store_id'] = null;
-                } elseif (array_key_exists('store_id', $validated)) {
-                    $updateData['store_id'] = $validated['store_id'];
-                }
-            } else {
-                $updateData['store_id'] = $currentUser->store_id;
-            }
-
-            $user->update($updateData);
-
-            if (!empty($validated['roles'])) {
-                $user->syncRoles($validated['roles']);
-            }
-
-            // Cabut token Sanctum lama setiap kali password diubah
-            if (!empty($validated['password'])) {
-                if ($user->id === $currentUser->id) {
-                    $currentTokenId = optional($currentUser->currentAccessToken())->id;
-                    $user->tokens()
-                        ->when($currentTokenId, fn ($q) => $q->where('id', '!=', $currentTokenId))
-                        ->delete();
-                } else {
-                    $user->tokens()->delete();
-                }
-            }
-        });
-
-        // Hapus OTP dan counter percobaan hanya setelah seluruh transaksi berhasil commit
-        if ($requiresOtp) {
-            Cache::forget($otpCacheKey);
-            Cache::forget($otpAttemptsKey);
+        } else {
+            // 4. Jalankan seluruh perubahan profil, password, store_id, role, dan pencabutan token secara atomik
+            $persistUserUpdate();
         }
 
         StoreBroadcaster::dispatch(

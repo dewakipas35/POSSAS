@@ -838,10 +838,6 @@ class MySqlConcurrencyTest extends TestCase
     #[Test]
     public function s9_parallel_ten_reset_otp_guesses_enforce_strict_5_attempt_limit_without_race(): void
     {
-        // CATATAN AUDIT:
-        // Jika test ini gagal pada MySQL dengan lebih dari 5 respons 422 (atau OTP masih bisa dipakai sesudah 10 tebakan salah),
-        // itu menandakan race condition nyata pada counter percobaan OTP (read-modify-write Cache::get + Cache::put non-atomik
-        // di AuthController::verifyOrFailResetOtp()). Sesuai aturan audit, jangan ubah kode produksi diam-diam.
         for ($round = 1; $round <= self::ROUNDS; $round++) {
             $ctx = $this->resetState();
 
@@ -875,17 +871,21 @@ class MySqlConcurrencyTest extends TestCase
             $count422 = count(array_filter($statuses, fn ($s) => $s === 422));
             $count429 = count(array_filter($statuses, fn ($s) => $s === 429));
 
-            // Maksimal 4 respons 422 (percobaan 1..4) dan percobaan ke-5 mengembalikan 429 + menghanguskan OTP.
-            // Jadi jumlah respons 422 TIDAK BOLEH melebihi 4 (maksimal 5 tebakan dievaluasi sebelum hangus).
+            // Percobaan 1..4 mengembalikan 422, percobaan ke-5..10 mengembalikan 429 + menghanguskan OTP.
+            $this->assertSame(
+                10,
+                $count422 + $count429,
+                "S9 putaran #{$round}: ada respons tak terduga (statuses=" . json_encode($statuses) . ', results=' . json_encode($results) . ')'
+            );
             $this->assertLessThanOrEqual(
                 4,
                 $count422,
                 "S9 putaran #{$round}: RACE CONDITION! {$count422} tebakan mendapat 422 (429={$count429}, statuses=" . json_encode($statuses) . ')'
             );
             $this->assertGreaterThanOrEqual(
-                1,
+                6,
                 $count429,
-                "S9 putaran #{$round}: batas 5 percobaan tidak pernah memicu 429 (statuses=" . json_encode($statuses) . ')'
+                "S9 putaran #{$round}: jumlah 429 kurang dari 6 (422={$count422}, 429={$count429}, statuses=" . json_encode($statuses) . ')'
             );
 
             // Setelah 10 tebakan salah, OTP asli wajib sudah hangus!
@@ -904,11 +904,314 @@ class MySqlConcurrencyTest extends TestCase
                 ],
             ], 0.3);
 
-            $this->assertNotSame(
-                200,
+            $this->assertSame(
+                429,
                 $afterCheck[0]['status'],
-                "S9 putaran #{$round}: OTP asli masih diterima (200) padahal sudah 10 tebakan salah! (attempts=" .
-                var_export(Cache::get("reset_token_attempts_{$resetToken}"), true) . ')'
+                "S9 putaran #{$round}: OTP asli seharusnya ditolak 429 setelah lockout! (result=" . json_encode($afterCheck[0]) . ')'
+            );
+        }
+    }
+
+    #[Test]
+    public function s10_parallel_ten_contact_change_otp_guesses_enforce_strict_5_attempt_limit(): void
+    {
+        for ($round = 1; $round <= self::ROUNDS; $round++) {
+            $ctx = $this->resetState();
+
+            /** @var User $superadmin */
+            $superadmin = $ctx['superadmin'];
+            $originalEmail = $superadmin->email;
+            $token = $superadmin->createToken('s10_superadmin')->plainTextToken;
+            $validOtp = '778899';
+
+            Cache::put("update_contact_otp_{$superadmin->id}", $validOtp, 600);
+            Cache::forget("update_contact_otp_attempts_{$superadmin->id}");
+
+            $tasks = [];
+            for ($i = 1; $i <= 10; $i++) {
+                $tasks[] = [
+                    'action' => "s10_contact_otp_guess_{$i}",
+                    'payload' => [
+                        'method' => 'PUT',
+                        'uri' => "/api/v1/users/{$superadmin->id}",
+                        'bearer_token' => $token,
+                        'ip' => "10.0.10.{$i}",
+                        'body' => [
+                            'name' => $superadmin->name,
+                            'username' => $superadmin->username,
+                            'email' => "changed.r{$round}.{$i}@example.com",
+                            'roles' => ['Superadmin'],
+                            'otp' => '000000',
+                        ],
+                    ],
+                ];
+            }
+
+            $results = ParallelRunner::run($tasks, 2.5);
+            $statuses = array_column($results, 'status');
+            $count422 = count(array_filter($statuses, fn ($s) => $s === 422));
+            $count429 = count(array_filter($statuses, fn ($s) => $s === 429));
+
+            $this->assertSame(
+                10,
+                $count422 + $count429,
+                "S10 putaran #{$round}: ada respons tak terduga (statuses=" . json_encode($statuses) . ', results=' . json_encode($results) . ')'
+            );
+            $this->assertLessThanOrEqual(
+                4,
+                $count422,
+                "S10 putaran #{$round}: RACE CONDITION! {$count422} tebakan mendapat 422 (429={$count429}, statuses=" . json_encode($statuses) . ')'
+            );
+            $this->assertGreaterThanOrEqual(
+                6,
+                $count429,
+                "S10 putaran #{$round}: jumlah 429 kurang dari 6 (422={$count422}, 429={$count429}, statuses=" . json_encode($statuses) . ')'
+            );
+
+            // Pastikan seluruh 429 berasal dari lockout OTP UserController (bukan route throttle:10,1)
+            foreach ($results as $res) {
+                if ($res['status'] === 429) {
+                    $this->assertTrue(
+                        is_array($res['body']) && ($res['body']['requires_otp'] ?? false) === true,
+                        "S10 putaran #{$round}: respons 429 bukan berasal dari OTP lockout (result=" . json_encode($res) . ')'
+                    );
+                }
+            }
+
+            // OTP wajib sudah dihapus dan email Superadmin tidak berubah
+            $this->assertNull(
+                Cache::get("update_contact_otp_{$superadmin->id}"),
+                "S10 putaran #{$round}: cache OTP ubah kontak belum hangus setelah 10 tebakan salah"
+            );
+            $this->assertSame(
+                $originalEmail,
+                $superadmin->fresh()->email,
+                "S10 putaran #{$round}: email Superadmin berubah secara tidak sah"
+            );
+        }
+    }
+
+    #[Test]
+    public function s11_parallel_two_reset_password_requests_with_valid_otp_allow_only_one(): void
+    {
+        for ($round = 1; $round <= self::ROUNDS; $round++) {
+            $ctx = $this->resetState();
+
+            /** @var User $superadmin */
+            $superadmin = $ctx['superadmin'];
+            $superadmin->createToken('old_session_token');
+
+            $resetToken = "CONC_RESET_ONCE_R{$round}_" . bin2hex(random_bytes(8));
+            $validOtp = '314159';
+
+            Cache::put("reset_token_{$resetToken}", $superadmin->email, 900);
+            Cache::put("reset_token_otp_{$resetToken}", $validOtp, 900);
+            Cache::put("reset_otp_{$superadmin->email}", $validOtp, 900);
+            Cache::forget("reset_token_attempts_{$resetToken}");
+
+            $passA = "NewPassAlphaR{$round}!";
+            $passB = "NewPassBetaR{$round}!";
+
+            $results = ParallelRunner::run([
+                [
+                    'action' => 's11_reset_1',
+                    'payload' => [
+                        'method' => 'POST',
+                        'uri' => '/api/v1/auth/reset-password',
+                        'ip' => '10.0.11.1',
+                        'body' => [
+                            'reset_token' => $resetToken,
+                            'otp' => $validOtp,
+                            'password' => $passA,
+                            'password_confirmation' => $passA,
+                        ],
+                    ],
+                ],
+                [
+                    'action' => 's11_reset_2',
+                    'payload' => [
+                        'method' => 'POST',
+                        'uri' => '/api/v1/auth/reset-password',
+                        'ip' => '10.0.11.2',
+                        'body' => [
+                            'reset_token' => $resetToken,
+                            'otp' => $validOtp,
+                            'password' => $passB,
+                            'password_confirmation' => $passB,
+                        ],
+                    ],
+                ],
+            ], 1.5);
+
+            $statuses = array_column($results, 'status');
+            sort($statuses);
+
+            $this->assertSame(
+                [200, 422],
+                $statuses,
+                "S11 putaran #{$round}: OTP reset tidak sekali pakai! statuses=" . json_encode($statuses) . ', results=' . json_encode($results)
+            );
+
+            $freshUser = $superadmin->fresh();
+            $matchesA = Hash::check($passA, $freshUser->password);
+            $matchesB = Hash::check($passB, $freshUser->password);
+            $this->assertTrue(
+                $matchesA xor $matchesB,
+                "S11 putaran #{$round}: password akhir harus cocok tepat satu dari dua request pemenang"
+            );
+            $this->assertSame(0, $freshUser->tokens()->count(), "S11 putaran #{$round}: token Sanctum lama tidak tercabut");
+            $this->assertNull(Cache::get("reset_token_{$resetToken}"), "S11 putaran #{$round}: reset_token tidak hangus");
+        }
+    }
+
+    #[Test]
+    public function s12_parallel_registration_otp_wrong_guesses_and_parallel_valid_verifications(): void
+    {
+        for ($round = 1; $round <= self::ROUNDS; $round++) {
+            $this->resetState();
+            $storesBefore = Store::withoutGlobalScopes()->count();
+
+            // --- Bagian A: 10 tebakan salah paralel pada OTP registrasi ---
+            $regKeyWrong = "CONC_REG_WRONG_R{$round}_" . bin2hex(random_bytes(8));
+            $validOtpWrong = '246810';
+            $pendingWrong = [
+                'store_name' => "Toko Salah R{$round}",
+                'store_address' => 'Jl. Konkurensi No. 1',
+                'owner_name' => "Owner Salah R{$round}",
+                'email' => "owner.salah.r{$round}@example.com",
+                'password' => 'OwnerStrong99!',
+                'phone' => sprintf('08123456%04d', 1000 + $round),
+                'verification_method' => 'email',
+            ];
+
+            Cache::put("reg_pending_{$regKeyWrong}", $pendingWrong, 900);
+            Cache::put("reg_otp_{$regKeyWrong}", $validOtpWrong, 900);
+            Cache::put("reg_method_{$regKeyWrong}", 'email', 900);
+            Cache::forget("reg_otp_attempts_{$regKeyWrong}");
+
+            $wrongTasks = [];
+            for ($i = 1; $i <= 10; $i++) {
+                $wrongTasks[] = [
+                    'action' => "s12a_reg_wrong_{$i}",
+                    'payload' => [
+                        'method' => 'POST',
+                        'uri' => '/api/v1/register-store/verify-otp',
+                        // IP unik agar tidak tertutup route throttle:5,1 dan benar-benar menguji counter OtpVerificationService
+                        'ip' => "10.0.12.{$i}",
+                        'body' => [
+                            'registration_key' => $regKeyWrong,
+                            'otp' => '000000',
+                        ],
+                    ],
+                ];
+            }
+
+            $wrongResults = ParallelRunner::run($wrongTasks, 2.5);
+            $wrongStatuses = array_column($wrongResults, 'status');
+            $count422 = count(array_filter($wrongStatuses, fn ($s) => $s === 422));
+            $count429 = count(array_filter($wrongStatuses, fn ($s) => $s === 429));
+
+            $this->assertSame(
+                10,
+                $count422 + $count429,
+                "S12a putaran #{$round}: ada respons tak terduga (statuses=" . json_encode($wrongStatuses) . ', results=' . json_encode($wrongResults) . ')'
+            );
+            $this->assertLessThanOrEqual(
+                4,
+                $count422,
+                "S12a putaran #{$round}: RACE CONDITION! {$count422} tebakan mendapat 422 (429={$count429}, statuses=" . json_encode($wrongStatuses) . ')'
+            );
+            $this->assertGreaterThanOrEqual(
+                6,
+                $count429,
+                "S12a putaran #{$round}: jumlah 429 kurang dari 6 (422={$count422}, 429={$count429}, statuses=" . json_encode($wrongStatuses) . ')'
+            );
+
+            // OTP registrasi asli wajib ditolak 429 setelah 10 tebakan salah
+            $afterWrong = ParallelRunner::run([
+                [
+                    'action' => 's12a_valid_after_lockout',
+                    'payload' => [
+                        'method' => 'POST',
+                        'uri' => '/api/v1/register-store/verify-otp',
+                        'ip' => '10.0.12.99',
+                        'body' => [
+                            'registration_key' => $regKeyWrong,
+                            'otp' => $validOtpWrong,
+                        ],
+                    ],
+                ],
+            ], 0.3);
+
+            $this->assertSame(
+                429,
+                $afterWrong[0]['status'],
+                "S12a putaran #{$round}: OTP registrasi asli seharusnya ditolak 429 setelah lockout! (result=" . json_encode($afterWrong[0]) . ')'
+            );
+            $this->assertSame($storesBefore, Store::withoutGlobalScopes()->count(), "S12a putaran #{$round}: tidak boleh ada toko dibuat");
+
+            // --- Bagian B: 2 verifikasi registrasi BENAR paralel -> tepat 1 toko dibuat ---
+            $regKeyValid = "CONC_REG_VALID_R{$round}_" . bin2hex(random_bytes(8));
+            $validOtpOk = '135791';
+            $pendingValid = [
+                'store_name' => "Toko Paralel R{$round}",
+                'store_address' => 'Jl. Konkurensi No. 2',
+                'owner_name' => "Owner Paralel R{$round}",
+                'email' => "owner.paralel.r{$round}@example.com",
+                'password' => 'OwnerStrong99!',
+                'phone' => sprintf('08129876%04d', 2000 + $round),
+                'verification_method' => 'email',
+            ];
+
+            Cache::put("reg_pending_{$regKeyValid}", $pendingValid, 900);
+            Cache::put("reg_otp_{$regKeyValid}", $validOtpOk, 900);
+            Cache::put("reg_method_{$regKeyValid}", 'email', 900);
+            Cache::forget("reg_otp_attempts_{$regKeyValid}");
+
+            $validResults = ParallelRunner::run([
+                [
+                    'action' => 's12b_reg_valid_1',
+                    'payload' => [
+                        'method' => 'POST',
+                        'uri' => '/api/v1/register-store/verify-otp',
+                        'ip' => '10.0.12.101',
+                        'body' => [
+                            'registration_key' => $regKeyValid,
+                            'otp' => $validOtpOk,
+                        ],
+                    ],
+                ],
+                [
+                    'action' => 's12b_reg_valid_2',
+                    'payload' => [
+                        'method' => 'POST',
+                        'uri' => '/api/v1/register-store/verify-otp',
+                        'ip' => '10.0.12.102',
+                        'body' => [
+                            'registration_key' => $regKeyValid,
+                            'otp' => $validOtpOk,
+                        ],
+                    ],
+                ],
+            ], 1.5);
+
+            $validStatuses = array_column($validResults, 'status');
+            sort($validStatuses);
+
+            $this->assertSame(
+                [201, 422],
+                $validStatuses,
+                "S12b putaran #{$round}: 2 verifikasi registrasi paralel valid harus menghasilkan [201, 422]! results=" . json_encode($validResults)
+            );
+            $this->assertSame(
+                $storesBefore + 1,
+                Store::withoutGlobalScopes()->count(),
+                "S12b putaran #{$round}: jumlah toko harus bertambah tepat 1"
+            );
+            $this->assertSame(
+                1,
+                User::withoutGlobalScopes()->where('email', $pendingValid['email'])->count(),
+                "S12b putaran #{$round}: jumlah user pemilik harus tepat 1"
             );
         }
     }

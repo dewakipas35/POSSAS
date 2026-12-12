@@ -131,6 +131,7 @@ class ConcurrentActionHandler
                     'message' => $decoded['message'] ?? null,
                     'status' => $decoded['status'] ?? ($decoded['data']['status'] ?? ($decoded['data']['payment_status'] ?? null)),
                     'id' => $decoded['data']['id'] ?? null,
+                    'requires_otp' => $decoded['requires_otp'] ?? null,
                     'errors' => $decoded['errors'] ?? null,
                 ]
                 : mb_substr($rawContent, 0, 200);

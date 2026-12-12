@@ -27,7 +27,7 @@ Default konfigurasi sudah tersedia di `phpunit.mysql.xml`:
 - `DB_DATABASE=possas_concurrency_test` (wajib berakhiran `_test`)
 - `DB_USERNAME=root`
 - `DB_PASSWORD=`
-- `CACHE_STORE=database` (wajib shared store agar proses paralel berbagi cache pada skenario S9)
+- `CACHE_STORE=database` (wajib shared store agar proses paralel berbagi cache & lock pada skenario S9–S12)
 
 Jika kredensial MySQL Anda berbeda, override lewat environment variable sebelum menjalankan test:
 
@@ -41,17 +41,17 @@ $env:DB_PASSWORD=""
 
 ## 3. Cara Menjalankan
 
-### Suite Konkurensi Penuh (S1–S9, masing-masing 5 putaran)
+### Suite Konkurensi Penuh (S1–S12, masing-masing 5 putaran)
 
 ```powershell
 cd pos-backend
-.\php82\php.exe artisan test -c phpunit.mysql.xml --testsuite=Concurrency
+.\php82\php.exe -d max_execution_time=0 vendor/bin/phpunit -c phpunit.mysql.xml --testsuite=Concurrency --testdox
 ```
 
-Atau filter satu skenario tertentu (misalnya S1):
+Atau filter satu skenario tertentu (misalnya S9–S12):
 
 ```powershell
-.\php82\php.exe artisan test -c phpunit.mysql.xml --group=mysql-concurrency --filter=s1_last_stock
+.\php82\php.exe -d max_execution_time=0 vendor/bin/phpunit -c phpunit.mysql.xml --testsuite=Concurrency --filter="s9_|s10_|s11_|s12_" --testdox
 ```
 
 ### Suite Biasa (SQLite `:memory:`, Tidak Berubah & Cepat)
@@ -65,8 +65,8 @@ Suite biasa memakai `phpunit.xml` standar (`Unit` + `Feature` di SQLite `:memory
 
 ## 4. Perkiraan Durasi
 
-- Total 9 skenario × 5 putaran (45 gelombang proses paralel, termasuk 10 proses bersamaan di S9): **± 2 – 3,5 menit** di Windows/Laragon.
-- Per skenario (5 putaran): **± 10 – 25 detik**.
+- Total 12 skenario × 5 putaran (60 gelombang proses paralel, termasuk 10 proses bersamaan di S9, S10, S12a): **± 5 – 6 menit** di Windows/Laragon (gunakan `-d max_execution_time=0` agar tidak terhenti batas 300 detik PHP CLI).
+- Per skenario (5 putaran): **± 10 – 45 detik**.
 
 ## 5. Cara Membersihkan Setelah Selesai
 

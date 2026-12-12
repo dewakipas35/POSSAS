@@ -204,141 +204,147 @@ class StoreRegistrationController extends Controller
             'otp.size' => 'Kode OTP harus berupa 6 digit angka.',
         ]);
 
-        $pendingData = $otpService->verifyRegistrationOtp($validated['registration_key'], $validated['otp']);
+        $regKey = $validated['registration_key'];
 
-        if (!$pendingData) {
-            if ($otpService->hasExceededOtpAttempts($validated['registration_key'])) {
+        // Bungkus verifikasi OTP + pembuatan toko/user + clearPendingRegistration dalam satu lock
+        // agar OTP registrasi benar-benar sekali pakai dan 2 request paralel valid tidak bertabrakan/membuat 2 toko
+        return $otpService->withRegistrationLock($regKey, function () use ($validated, $regKey, $otpService, $initializer) {
+            $pendingData = $otpService->verifyRegistrationOtpInLock($regKey, $validated['otp']);
+
+            if (!$pendingData) {
+                if ($otpService->hasExceededOtpAttempts($regKey)) {
+                    return response()->json([
+                        'message' => 'Terlalu banyak percobaan kode OTP yang salah. Kode telah dinonaktifkan, silakan kirim ulang kode OTP.',
+                        'errors' => [
+                            'otp' => ['Terlalu banyak percobaan kode OTP yang salah. Silakan kirim ulang kode OTP.'],
+                        ],
+                    ], 429);
+                }
+
                 return response()->json([
-                    'message' => 'Terlalu banyak percobaan kode OTP yang salah. Kode telah dinonaktifkan, silakan kirim ulang kode OTP.',
+                    'message' => 'Kode verifikasi yang Anda masukkan salah atau sudah kadaluarsa.',
                     'errors' => [
-                        'otp' => ['Terlalu banyak percobaan kode OTP yang salah. Silakan kirim ulang kode OTP.'],
+                        'otp' => ['Kode verifikasi yang Anda masukkan salah atau sudah kadaluarsa.'],
                     ],
-                ], 429);
+                ], 422);
             }
+
+            // Jalankan pembuatan data toko & akun dalam DB Transaction
+            $result = DB::transaction(function () use ($pendingData, $initializer, $otpService, $regKey) {
+                // 0. Re-cek keunikan email & phone di dalam DB transaction (lockForUpdate) untuk cegah race condition
+                $emailExists = User::withoutGlobalScopes()
+                    ->where('email', $pendingData['email'])
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($emailExists) {
+                    throw ValidationException::withMessages([
+                        'email' => ['Email ini sudah terdaftar. Silakan gunakan email lain atau login.'],
+                    ]);
+                }
+
+                $rawPhone = (string) $pendingData['phone'];
+                $cleanedPhone = preg_replace('/[^0-9]/', '', $rawPhone);
+                $formattedPhone = $otpService->formatPhoneNumber($rawPhone);
+                $localPhone = str_starts_with($formattedPhone, '62') ? ('0' . substr($formattedPhone, 2)) : $formattedPhone;
+
+                $phoneExists = User::withoutGlobalScopes()
+                    ->where(function ($q) use ($rawPhone, $cleanedPhone, $formattedPhone, $localPhone) {
+                        $q->where('phone', $rawPhone)
+                          ->orWhere('phone', $cleanedPhone)
+                          ->orWhere('phone', $formattedPhone)
+                          ->orWhere('phone', $localPhone);
+                    })
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($phoneExists) {
+                    throw ValidationException::withMessages([
+                        'phone' => ['Nomor WhatsApp / HP ini sudah terdaftar. Silakan gunakan nomor lain atau login.'],
+                    ]);
+                }
+
+                // 1. Buat Record Toko Baru dengan Kode Toko Unik
+                $prefix = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $pendingData['store_name']), 0, 5)) ?: 'STORE';
+                $code = $prefix . random_int(10, 99);
+                while (Store::where('code', $code)->exists()) {
+                    $code = $prefix . random_int(100, 999);
+                }
+
+                $store = Store::create([
+                    'name' => $pendingData['store_name'],
+                    'code' => $code,
+                    'slug' => Str::slug($pendingData['store_name']) . '-' . time(),
+                    'address' => $pendingData['store_address'] ?? null,
+                    'phone' => $pendingData['phone'],
+                    'payout_bank_name' => $pendingData['payout_bank_name'] ?? null,
+                    'payout_account_number' => $pendingData['payout_account_number'] ?? null,
+                    'payout_account_holder' => $pendingData['payout_account_holder'] ?? null,
+                    'tax_rate_percent' => 11.00,
+                    'status' => 'active',
+                ]);
+
+                // 2. Inisialisasi Akuntansi & Metode Pembayaran Toko Bawaan
+                $initializer->initializeStore($store);
+
+                // 3. Buat Akun Pemilik (Superadmin Toko) yang Sudah Terverifikasi
+                $owner = User::create([
+                    'store_id' => $store->id,
+                    'name' => $pendingData['owner_name'],
+                    'username' => 'admin',
+                    'email' => $pendingData['email'],
+                    'phone' => $pendingData['phone'],
+                    'password' => Hash::make($pendingData['password']),
+                    'email_verified_at' => now(),
+                ]);
+
+                $owner->assignRole('Superadmin');
+
+                // 4. Buat Akun Kasir Default dengan password acak kuat (pemilik dapat menyetel PIN/password di menu Pengguna)
+                $cashier = User::create([
+                    'store_id' => $store->id,
+                    'name' => 'Kasir 1',
+                    'username' => 'kasir',
+                    'email' => 'kasir_' . strtolower($code) . '@pos.local',
+                    'phone' => null,
+                    'password' => Hash::make(Str::password(16)),
+                    'email_verified_at' => now(),
+                ]);
+
+                $cashier->assignRole('Kasir');
+
+                // 5. Generate Token Login Otomatis Pemilik
+                $token = $owner->createToken('auth_token')->plainTextToken;
+
+                // Bersihkan data sementara dari cache secara atomik di dalam lock yang sama
+                $otpService->clearPendingRegistration($regKey);
+
+                return [
+                    'token' => $token,
+                    'user' => [
+                        'id' => $owner->id,
+                        'store_id' => $store->id,
+                        'name' => $owner->name,
+                        'email' => $owner->email,
+                        'roles' => ['Superadmin'],
+                    ],
+                    'store' => [
+                        'id' => $store->id,
+                        'name' => $store->name,
+                        'code' => $store->code,
+                        'address' => $store->address,
+                    ],
+                ];
+            });
 
             return response()->json([
-                'message' => 'Kode verifikasi yang Anda masukkan salah atau sudah kadaluarsa.',
-                'errors' => [
-                    'otp' => ['Kode verifikasi yang Anda masukkan salah atau sudah kadaluarsa.'],
-                ],
-            ], 422);
-        }
-
-        // Jalankan pembuatan data toko & akun dalam DB Transaction
-        $result = DB::transaction(function () use ($pendingData, $initializer, $otpService, $validated) {
-            // 0. Re-cek keunikan email & phone di dalam DB transaction (lockForUpdate) untuk cegah race condition
-            $emailExists = User::withoutGlobalScopes()
-                ->where('email', $pendingData['email'])
-                ->lockForUpdate()
-                ->exists();
-
-            if ($emailExists) {
-                throw ValidationException::withMessages([
-                    'email' => ['Email ini sudah terdaftar. Silakan gunakan email lain atau login.'],
-                ]);
-            }
-
-            $rawPhone = (string) $pendingData['phone'];
-            $cleanedPhone = preg_replace('/[^0-9]/', '', $rawPhone);
-            $formattedPhone = $otpService->formatPhoneNumber($rawPhone);
-            $localPhone = str_starts_with($formattedPhone, '62') ? ('0' . substr($formattedPhone, 2)) : $formattedPhone;
-
-            $phoneExists = User::withoutGlobalScopes()
-                ->where(function ($q) use ($rawPhone, $cleanedPhone, $formattedPhone, $localPhone) {
-                    $q->where('phone', $rawPhone)
-                      ->orWhere('phone', $cleanedPhone)
-                      ->orWhere('phone', $formattedPhone)
-                      ->orWhere('phone', $localPhone);
-                })
-                ->lockForUpdate()
-                ->exists();
-
-            if ($phoneExists) {
-                throw ValidationException::withMessages([
-                    'phone' => ['Nomor WhatsApp / HP ini sudah terdaftar. Silakan gunakan nomor lain atau login.'],
-                ]);
-            }
-
-            // 1. Buat Record Toko Baru dengan Kode Toko Unik
-            $prefix = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $pendingData['store_name']), 0, 5)) ?: 'STORE';
-            $code = $prefix . random_int(10, 99);
-            while (Store::where('code', $code)->exists()) {
-                $code = $prefix . random_int(100, 999);
-            }
-
-            $store = Store::create([
-                'name' => $pendingData['store_name'],
-                'code' => $code,
-                'slug' => Str::slug($pendingData['store_name']) . '-' . time(),
-                'address' => $pendingData['store_address'] ?? null,
-                'phone' => $pendingData['phone'],
-                'payout_bank_name' => $pendingData['payout_bank_name'] ?? null,
-                'payout_account_number' => $pendingData['payout_account_number'] ?? null,
-                'payout_account_holder' => $pendingData['payout_account_holder'] ?? null,
-                'tax_rate_percent' => 11.00,
-                'status' => 'active',
-            ]);
-
-            // 2. Inisialisasi Akuntansi & Metode Pembayaran Toko Bawaan
-            $initializer->initializeStore($store);
-
-            // 3. Buat Akun Pemilik (Superadmin Toko) yang Sudah Terverifikasi
-            $owner = User::create([
-                'store_id' => $store->id,
-                'name' => $pendingData['owner_name'],
-                'username' => 'admin',
-                'email' => $pendingData['email'],
-                'phone' => $pendingData['phone'],
-                'password' => Hash::make($pendingData['password']),
-                'email_verified_at' => now(),
-            ]);
-
-            $owner->assignRole('Superadmin');
-
-            // 4. Buat Akun Kasir Default dengan password acak kuat (pemilik dapat menyetel PIN/password di menu Pengguna)
-            $cashier = User::create([
-                'store_id' => $store->id,
-                'name' => 'Kasir 1',
-                'username' => 'kasir',
-                'email' => 'kasir_' . strtolower($code) . '@pos.local',
-                'phone' => null,
-                'password' => Hash::make(Str::password(16)),
-                'email_verified_at' => now(),
-            ]);
-
-            $cashier->assignRole('Kasir');
-
-            // 5. Generate Token Login Otomatis Pemilik
-            $token = $owner->createToken('auth_token')->plainTextToken;
-
-            // Bersihkan data sementara dari cache
-            $otpService->clearPendingRegistration($validated['registration_key']);
-
-            return [
-                'token' => $token,
-                'user' => [
-                    'id' => $owner->id,
-                    'store_id' => $store->id,
-                    'name' => $owner->name,
-                    'email' => $owner->email,
-                    'roles' => ['Superadmin'],
-                ],
-                'store' => [
-                    'id' => $store->id,
-                    'name' => $store->name,
-                    'code' => $store->code,
-                    'address' => $store->address,
-                ],
-            ];
-        });
-
-        return response()->json([
-            'message' => 'Verifikasi berhasil! Pendaftaran toko Anda telah aktif.',
-            'access_token' => $result['token'],
-            'token_type' => 'Bearer',
-            'user' => $result['user'],
-            'store' => $result['store'],
-        ], 201);
+                'message' => 'Verifikasi berhasil! Pendaftaran toko Anda telah aktif.',
+                'access_token' => $result['token'],
+                'token_type' => 'Bearer',
+                'user' => $result['user'],
+                'store' => $result['store'],
+            ], 201);
+        }, 15);
     }
 
     /**
