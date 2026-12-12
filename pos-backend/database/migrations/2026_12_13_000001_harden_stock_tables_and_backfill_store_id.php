@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\Material;
+use App\Models\Product;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -11,7 +13,7 @@ return new class extends Migration
     {
         if (Schema::hasTable('stock_movements')) {
             if (Schema::hasColumn('stock_movements', 'store_id')) {
-                DB::statement("
+                DB::update("
                     UPDATE stock_movements
                     SET store_id = (
                         SELECT products.store_id
@@ -19,10 +21,10 @@ return new class extends Migration
                         WHERE products.id = stock_movements.stockable_id
                     )
                     WHERE stock_movements.store_id IS NULL
-                      AND stock_movements.stockable_type = 'App\\\\Models\\\\Product'
-                ");
+                      AND stock_movements.stockable_type = ?
+                ", [Product::class]);
 
-                DB::statement("
+                DB::update("
                     UPDATE stock_movements
                     SET store_id = (
                         SELECT materials.store_id
@@ -30,8 +32,8 @@ return new class extends Migration
                         WHERE materials.id = stock_movements.stockable_id
                     )
                     WHERE stock_movements.store_id IS NULL
-                      AND stock_movements.stockable_type = 'App\\\\Models\\\\Material'
-                ");
+                      AND stock_movements.stockable_type = ?
+                ", [Material::class]);
             }
 
             if (Schema::hasColumn('stock_movements', 'quantity')) {

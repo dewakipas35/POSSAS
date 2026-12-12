@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Account;
 use App\Models\Setting;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
@@ -44,8 +43,7 @@ class ShiftDatetimesToAppTimezone extends Command
                             {--before= : Cutover UTC (format "Y-m-d H:i:s"). WAJIB untuk --confirm agar data baru pasca-WIB tidak bergeser dua kali}
                             {--dry-run : Simulasikan pergeseran waktu tanpa menulis perubahan ke database}
                             {--confirm : Konfirmasi eksekusi permanen setelah backup database dan maintenance mode}
-                            {--allow-live : Izinkan eksekusi di luar maintenance mode (HANYA untuk pengujian/staging terkontrol)}
-                            {--force-mysql-tz : Lewati proteksi session timezone MySQL (HANYA bila Anda yakin kolom TIMESTAMP tidak akan bergeser ganda)}';
+                            {--allow-live : Izinkan eksekusi di luar maintenance mode (HANYA untuk pengujian/staging terkontrol)}';
 
     protected $description = 'Geser data kolom datetime/timestamp lama dari UTC ke APP_TIMEZONE secara aman dengan cutover --before, pengecualian kolom lokal, dan marker sekali-jalan.';
 
@@ -68,7 +66,6 @@ class ShiftDatetimesToAppTimezone extends Command
         $dryRun = (bool) $this->option('dry-run');
         $confirm = (bool) $this->option('confirm');
         $allowLive = (bool) $this->option('allow-live');
-        $forceMysqlTz = (bool) $this->option('force-mysql-tz');
         $beforeRaw = $this->option('before');
         $before = is_string($beforeRaw) ? trim($beforeRaw) : null;
         if ($before === '') {
@@ -139,19 +136,15 @@ class ShiftDatetimesToAppTimezone extends Command
 
         $driver = DB::getDriverName();
 
-        // Proteksi MySQL/MariaDB TIMESTAMP double-shift (+14 jam):
-        // Kolom bertipe TIMESTAMP disimpan sebagai epoch UTC dan dikonversi otomatis oleh session time_zone MySQL.
-        // Bila session MySQL tidak di +00:00 (mis. sudah +07:00), DATE_ADD(+7h) akan menggeser TIMESTAMP menjadi +14 jam!
-        if (in_array($driver, ['mysql', 'mariadb'], true) && !$forceMysqlTz) {
+        // Peringatan informasional untuk MySQL/MariaDB non-UTC session time_zone:
+        // Selama MySQL session time_zone tetap konsisten (mis. selalu '+00:00' atau selalu '+07:00'),
+        // DATE_ADD(+offset) menggeser kolom TIMESTAMP maupun DATETIME tepat +offset menit.
+        // Peringatan ini hanya mengingatkan agar MySQL server/session time_zone tidak ikut diubah bersamaan.
+        if (in_array($driver, ['mysql', 'mariadb'], true)) {
             $tzDiffRow = DB::selectOne("SELECT TIMEDIFF(NOW(), UTC_TIMESTAMP()) AS tz_diff");
             $tzDiff = trim((string) ($tzDiffRow->tz_diff ?? '00:00:00'));
             if ($tzDiff !== '00:00:00' && $tzDiff !== '-00:00:00') {
-                $msg = "MySQL/MariaDB session timezone bukan UTC (TIMEDIFF = {$tzDiff}). Menggeser kolom TIMESTAMP saat session non-UTC berisiko menyebabkan pergeseran ganda (+14 jam). Set DB_TIMEZONE='+00:00' saat menjalankan migrasi ini, atau gunakan --force-mysql-tz hanya bila Anda yakin.";
-                if (!$dryRun) {
-                    $this->error("DITOLAK: {$msg}");
-                    return self::FAILURE;
-                }
-                $this->warn("PERINGATAN DRY-RUN: {$msg}");
+                $this->warn("PERINGATAN: MySQL/MariaDB session time_zone saat ini bukan UTC (TIMEDIFF = {$tzDiff}). Pergeseran akan menambah +{$offsetMinutes} menit pada kolom DATETIME dan TIMESTAMP relatif terhadap session time_zone saat ini; pastikan time_zone server MySQL tidak diubah bersamaan dengan pergantian APP_TIMEZONE.");
             }
         }
 
@@ -413,12 +406,13 @@ class ShiftDatetimesToAppTimezone extends Command
         }
 
         $eligible = clone $base;
-        if ($table === 'journal_entries') {
-            // Entri manual yang journalable_type-nya Account::class (mis. setoran pajak manual TaxPaymentController)
+        if ($table === 'journal_entries' && Schema::hasColumn('journal_entries', 'is_manual_date')) {
+            // Entri ber-tanggal manual (is_manual_date = true, mis. setoran pajak TaxPaymentController)
             // memiliki tanggal yang dipilih langsung oleh pengguna dan tidak boleh dihitung ulang.
+            // Entri otomatis lain yang kebetulan memakai Account::class (mis. ProfitAllocation) tetap dihitung ulang.
             $eligible->where(function ($q) {
-                $q->whereNull('journalable_type')
-                    ->orWhere('journalable_type', '!=', Account::class);
+                $q->whereNull('is_manual_date')
+                    ->orWhere('is_manual_date', false);
             });
         }
 
@@ -463,10 +457,10 @@ class ShiftDatetimesToAppTimezone extends Command
             $base->where('created_at', '<', $before);
         }
 
-        if ($table === 'journal_entries') {
+        if ($table === 'journal_entries' && Schema::hasColumn('journal_entries', 'is_manual_date')) {
             $base->where(function ($q) {
-                $q->whereNull('journalable_type')
-                    ->orWhere('journalable_type', '!=', Account::class);
+                $q->whereNull('is_manual_date')
+                    ->orWhere('is_manual_date', false);
             });
         }
 

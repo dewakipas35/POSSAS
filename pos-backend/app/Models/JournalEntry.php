@@ -13,6 +13,10 @@ class JournalEntry extends Model
     use HasFactory;
     protected $guarded = [];
 
+    protected $casts = [
+        'is_manual_date' => 'boolean',
+    ];
+
     // TAMBAHKAN METHOD INI
     public function account()
     {

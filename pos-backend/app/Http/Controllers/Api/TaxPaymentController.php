@@ -203,7 +203,8 @@ class TaxPaymentController extends Controller
                 ]);
             }
 
-            if (!empty($validated['date'])) {
+            $isManualDate = !empty($validated['date']);
+            if ($isManualDate) {
                 $parsedDate = Carbon::parse($validated['date']);
                 $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string) $validated['date']))
                     ? $parsedDate->setTimeFrom(now())
@@ -221,6 +222,7 @@ class TaxPaymentController extends Controller
                 'store_id' => $taxAccount->store_id,
                 'account_id' => $taxAccount->id,
                 'date' => $date,
+                'is_manual_date' => $isManualDate,
                 'debit' => $validated['amount'],
                 'credit' => 0,
                 'description' => $desc,
@@ -233,6 +235,7 @@ class TaxPaymentController extends Controller
                 'store_id' => $taxAccount->store_id,
                 'account_id' => $cashAccount->id,
                 'date' => $date,
+                'is_manual_date' => $isManualDate,
                 'debit' => 0,
                 'credit' => $validated['amount'],
                 'description' => $desc,

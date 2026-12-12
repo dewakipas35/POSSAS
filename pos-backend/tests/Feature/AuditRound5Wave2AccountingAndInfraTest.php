@@ -399,10 +399,11 @@ class AuditRound5Wave2AccountingAndInfraTest extends TestCase
             'midtrans_order_id' => 'POS-RECON-REFUNDED-1',
         ]);
 
-        $this->postJson("/api/v1/sales/{$refundedReconSale->id}/resolve-reconciliation", [
+        $reconRejectRes = $this->postJson("/api/v1/sales/{$refundedReconSale->id}/resolve-reconciliation", [
             'action' => 'accept_payment',
-            'notes' => 'Coba terima yang sudah di-refund',
+            'note' => 'Coba terima yang sudah di-refund',
         ])->assertStatus(422);
+        $this->assertStringContainsString('mark_refunded', (string) $reconRejectRes->json('message'));
 
         // --- B. Paid QRIS sale dengan diskon + PPN menerima Full Refund -> 5103 ikut dibalik, net 4101/2102/5103 == 0, & TaxPaymentController tidak menganggapnya setor pajak ---
         $discountedSale = Sale::withoutGlobalScopes()->create([

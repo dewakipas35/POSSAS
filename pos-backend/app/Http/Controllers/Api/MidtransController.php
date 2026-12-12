@@ -1381,9 +1381,11 @@ class MidtransController extends Controller
 
             if ($action === 'accept_payment') {
                 $alreadyGatewayRefunded = (float) ($lockedSale->gateway_refunded_amount ?? 0);
-                $saleFinalAmount = (float) $lockedSale->final_amount;
-                if ($saleFinalAmount > 0 && $alreadyGatewayRefunded >= ($saleFinalAmount - 0.01)) {
-                    abort(422, 'Transaksi ini sudah menerima refund penuh di Midtrans sehingga tidak dapat diterima sebagai lunas (accept_payment). Gunakan tindakan mark_refunded.');
+                if ($alreadyGatewayRefunded > 0) {
+                    abort(
+                        422,
+                        'Transaksi ini sudah memiliki riwayat refund di Midtrans (Rp ' . number_format($alreadyGatewayRefunded, 0, ',', '.') . ') sehingga tidak dapat diterima sebagai lunas (accept_payment). Gunakan tindakan mark_refunded.'
+                    );
                 }
 
                 $lockedSale->payment_status = 'paid';
@@ -1391,10 +1393,6 @@ class MidtransController extends Controller
 
                 $this->deductStock($lockedSale);
                 $this->createAccountingJournals($lockedSale);
-
-                if ($alreadyGatewayRefunded > 0.009) {
-                    $this->postGatewayRefundMoneyJournals($lockedSale, $alreadyGatewayRefunded, 'Refund Parsial Midtrans (Rekonsiliasi)');
-                }
 
                 $events = [
                     [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $lockedSale->id],
