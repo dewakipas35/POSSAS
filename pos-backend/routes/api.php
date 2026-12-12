@@ -35,12 +35,12 @@ use App\Http\Controllers\Api\PurchaseReturnController;
 // Rute Publik
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 // Legacy direct registration dinonaktifkan (410 Gone) agar tidak melewati verifikasi OTP & rate limiting
-Route::post('/register-store', [StoreRegistrationController::class, 'register'])->middleware('throttle:5,1');
-Route::post('/register-store/check-availability', [StoreRegistrationController::class, 'checkAvailability'])->middleware('throttle:15,1');
-Route::post('/register-store/request-otp', [StoreRegistrationController::class, 'requestOtp'])->middleware('throttle:5,1');
-Route::post('/register-store/resend-otp', [StoreRegistrationController::class, 'resendOtp'])->middleware('throttle:5,1');
-Route::post('/register-store/verify-otp', [StoreRegistrationController::class, 'verifyAndRegister'])->middleware('throttle:5,1');
-Route::post('/auth/forgot-password', [AuthController::class, 'sendResetOtp'])->middleware('throttle:10,1');
+Route::post('/register-store', [StoreRegistrationController::class, 'register'])->middleware('throttle:register-store-legacy');
+Route::post('/register-store/check-availability', [StoreRegistrationController::class, 'checkAvailability'])->middleware('throttle:register-store-check');
+Route::post('/register-store/request-otp', [StoreRegistrationController::class, 'requestOtp'])->middleware('throttle:register-store-request-otp');
+Route::post('/register-store/resend-otp', [StoreRegistrationController::class, 'resendOtp'])->middleware('throttle:register-store-resend-otp');
+Route::post('/register-store/verify-otp', [StoreRegistrationController::class, 'verifyAndRegister'])->middleware('throttle:register-store-verify-otp');
+Route::post('/auth/forgot-password', [AuthController::class, 'sendResetOtp'])->middleware('throttle:forgot-password');
 Route::post('/auth/verify-reset-otp', [AuthController::class, 'verifyResetOtp'])->middleware('throttle:otp-verify');
 Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:otp-verify');
 Route::get('/settings', [SettingController::class, 'index']);
@@ -50,7 +50,7 @@ Route::post('/midtrans/callback', [MidtransController::class, 'handleCallback'])
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/profile', [AuthController::class, 'profile']);
-    Route::post('/users/request-contact-otp', [UserController::class, 'requestContactOtp'])->middleware('throttle:5,1');
+    Route::post('/users/request-contact-otp', [UserController::class, 'requestContactOtp'])->middleware('throttle:request-contact-otp');
 
     // --- RUTE KHUSUS DEVELOPER (PLATFORM OWNER) ---
     Route::middleware('role:Developer')->group(function () {
@@ -69,13 +69,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // --- RUTE KHUSUS SUPERADMIN & DEVELOPER ---
     Route::middleware('role:Superadmin|Developer')->group(function () {
-        Route::post('/chatbot', [ChatbotController::class, 'ask'])->middleware('throttle:20,1');
+        Route::post('/chatbot', [ChatbotController::class, 'ask'])->middleware('throttle:chatbot');
         Route::post('/sales/{sale}/resolve-reconciliation', [MidtransController::class, 'resolveSaleReconciliation']);
 
         // Manajemen Data Master
         Route::apiResource('users', UserController::class)->except(['update']);
         Route::match(['put', 'patch'], 'users/{user}', [UserController::class, 'update'])
-            ->middleware('throttle:10,1')
+            ->middleware('throttle:users-update')
             ->name('users.update');
         Route::apiResource('categories', CategoryController::class)->withTrashed(['show']);
         Route::apiResource('suppliers', SupplierController::class);
@@ -100,7 +100,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/payouts/direct-custom', [PayoutController::class, 'directCustomPayout']);
         Route::post('/settings', [SettingController::class, 'update']);
         Route::post('/settings/reset-store', [SettingController::class, 'resetStoreData'])
-            ->middleware('throttle:3,5');
+            ->middleware('throttle:reset-store');
 
         // Pembelian & Produksi
         Route::apiResource('product-plannings', ProductPlanningController::class)->except(['update']);
