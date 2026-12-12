@@ -117,6 +117,16 @@ class SaleReturnController extends Controller
             
             $totalNetReturnAmount = $totalGrossReturnAmount - $totalProratedDiscount;
 
+            // Cegah total retur POS + refund gateway melebihi final_amount transaksi
+            $existingManualReturns = (float) $lockedSale->returns()
+                ->where('id', '!=', $return->id)
+                ->sum('total_refund_amount');
+            $gatewayRefunded = (float) ($lockedSale->gateway_refunded_amount ?? 0);
+            $maxRefundable = max(0.0, (float) $lockedSale->final_amount - $existingManualReturns - $gatewayRefunded);
+            if ($totalNetReturnAmount > ($maxRefundable + 0.01)) {
+                abort(422, 'Total refund retur melebihi sisa nominal transaksi yang dapat dikembalikan (sudah memperhitungkan refund gateway).');
+            }
+
             // Setelah loop selesai, update total_refund_amount pada record utama
             $return->total_refund_amount = $totalNetReturnAmount;
             $return->save();

@@ -78,7 +78,7 @@ class PayoutController extends Controller
         $payoutAdminFee = $platformSettings['platform_payout_fee'];
 
         // 1. Hitung Penjualan QRIS via PLATFORM DEVELOPER GATEWAY (wajib via gateway + midtrans_transaction_id)
-        $platformSalesGross = $this->applyGatewaySaleFilter(
+        $platformSalesQuery = $this->applyGatewaySaleFilter(
             Sale::withoutGlobalScopes()
                 ->where('store_id', $store->id)
                 ->whereIn('payment_status', ['completed', 'paid'])
@@ -86,9 +86,11 @@ class PayoutController extends Controller
                     $q->whereNull('gateway_type')
                       ->orWhere('gateway_type', 'platform_developer');
                 })
-        )->sum('final_amount');
+        );
+        $platformSalesGross = (float) (clone $platformSalesQuery)->sum('final_amount');
+        $platformGatewayRefunds = (float) (clone $platformSalesQuery)->sum('gateway_refunded_amount');
 
-        $platformReturns = \App\Models\SaleReturn::withoutGlobalScopes()
+        $platformReturns = (float) \App\Models\SaleReturn::withoutGlobalScopes()
             ->whereHas('sale', function ($q) use ($store) {
                 $q->withoutGlobalScopes()
                     ->where('store_id', $store->id)
@@ -97,7 +99,7 @@ class PayoutController extends Controller
                     });
                 $this->applyGatewaySaleFilter($q);
             })
-            ->sum('total_refund_amount');
+            ->sum('total_refund_amount') + $platformGatewayRefunds;
 
         $platformNetGross = (float) max(0, $platformSalesGross - $platformReturns);
         $mdrFeeTotal = round(($platformNetGross * $mdrFeePercent) / 100);
@@ -105,21 +107,23 @@ class PayoutController extends Controller
         $platformNetEarned = (float) floor(max(0, $platformNetGross - $mdrFeeTotal - $platformFeeTotal));
 
         // 2. Hitung Penjualan QRIS via MIDTRANS MANDIRI TOKO (Store Custom Key)
-        $storeCustomSalesGross = $this->applyGatewaySaleFilter(
+        $storeCustomSalesQuery = $this->applyGatewaySaleFilter(
             Sale::withoutGlobalScopes()
                 ->where('store_id', $store->id)
                 ->whereIn('payment_status', ['completed', 'paid'])
                 ->where('gateway_type', 'store_custom')
-        )->sum('final_amount');
+        );
+        $storeCustomSalesGross = (float) (clone $storeCustomSalesQuery)->sum('final_amount');
+        $storeCustomGatewayRefunds = (float) (clone $storeCustomSalesQuery)->sum('gateway_refunded_amount');
 
-        $storeCustomReturns = \App\Models\SaleReturn::withoutGlobalScopes()
+        $storeCustomReturns = (float) \App\Models\SaleReturn::withoutGlobalScopes()
             ->whereHas('sale', function ($q) use ($store) {
                 $q->withoutGlobalScopes()
                     ->where('store_id', $store->id)
                     ->where('gateway_type', 'store_custom');
                 $this->applyGatewaySaleFilter($q);
             })
-            ->sum('total_refund_amount');
+            ->sum('total_refund_amount') + $storeCustomGatewayRefunds;
 
         $alreadyCustomPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
@@ -235,7 +239,7 @@ class PayoutController extends Controller
             $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
 
             // 1. Cek saldo tersedia HANYA dari Platform Developer Gateway (wajib via gateway + midtrans_transaction_id)
-            $platformSalesGross = $this->applyGatewaySaleFilter(
+            $platformSalesQuery = $this->applyGatewaySaleFilter(
                 Sale::withoutGlobalScopes()
                     ->where('store_id', $lockedStore->id)
                     ->whereIn('payment_status', ['completed', 'paid'])
@@ -243,9 +247,11 @@ class PayoutController extends Controller
                         $q->whereNull('gateway_type')
                           ->orWhere('gateway_type', 'platform_developer');
                     })
-            )->sum('final_amount');
+            );
+            $platformSalesGross = (float) (clone $platformSalesQuery)->sum('final_amount');
+            $platformGatewayRefunds = (float) (clone $platformSalesQuery)->sum('gateway_refunded_amount');
 
-            $platformReturns = \App\Models\SaleReturn::withoutGlobalScopes()
+            $platformReturns = (float) \App\Models\SaleReturn::withoutGlobalScopes()
                 ->whereHas('sale', function ($q) use ($lockedStore) {
                     $q->withoutGlobalScopes()
                         ->where('store_id', $lockedStore->id)
@@ -254,7 +260,7 @@ class PayoutController extends Controller
                         });
                     $this->applyGatewaySaleFilter($q);
                 })
-                ->sum('total_refund_amount');
+                ->sum('total_refund_amount') + $platformGatewayRefunds;
 
             $platformNetGross = (float) max(0, $platformSalesGross - $platformReturns);
             $mdrTotal = round(($platformNetGross * $mdrFeePercent) / 100);
@@ -752,21 +758,23 @@ class PayoutController extends Controller
             $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
 
             // Hitung Saldo Midtrans Mandiri Toko yang Tersedia (wajib via gateway + midtrans_transaction_id)
-            $storeCustomSalesGross = $this->applyGatewaySaleFilter(
+            $storeCustomSalesQuery = $this->applyGatewaySaleFilter(
                 Sale::withoutGlobalScopes()
                     ->where('store_id', $lockedStore->id)
                     ->whereIn('payment_status', ['completed', 'paid'])
                     ->where('gateway_type', 'store_custom')
-            )->sum('final_amount');
+            );
+            $storeCustomSalesGross = (float) (clone $storeCustomSalesQuery)->sum('final_amount');
+            $storeCustomGatewayRefunds = (float) (clone $storeCustomSalesQuery)->sum('gateway_refunded_amount');
 
-            $storeCustomReturns = \App\Models\SaleReturn::withoutGlobalScopes()
+            $storeCustomReturns = (float) \App\Models\SaleReturn::withoutGlobalScopes()
                 ->whereHas('sale', function ($q) use ($lockedStore) {
                     $q->withoutGlobalScopes()
                         ->where('store_id', $lockedStore->id)
                         ->where('gateway_type', 'store_custom');
                     $this->applyGatewaySaleFilter($q);
                 })
-                ->sum('total_refund_amount');
+                ->sum('total_refund_amount') + $storeCustomGatewayRefunds;
 
             $alreadyCustomPayout = (float) PayoutRequest::withoutGlobalScopes()
                 ->where('store_id', $lockedStore->id)

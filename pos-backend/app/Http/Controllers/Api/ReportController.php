@@ -185,10 +185,10 @@ class ReportController extends Controller
             $query->where('created_at', '<=', $validated['end_date'] . ' 23:59:59');
         }
 
-        // Ringkasan omzet & jumlah transaksi sukses HANYA menghitung transaksi paid/completed
+        // Ringkasan omzet & jumlah transaksi sukses HANYA menghitung transaksi paid/completed (dikurangi refund gateway parsial)
         $summaryRow = (clone $query)
             ->whereIn('payment_status', ['paid', 'completed'])
-            ->selectRaw('COUNT(*) as paid_transactions, COALESCE(SUM(final_amount), 0) as total_revenue')
+            ->selectRaw('COUNT(*) as paid_transactions, COALESCE(SUM(final_amount - COALESCE(gateway_refunded_amount, 0)), 0) as total_revenue')
             ->first();
 
         // Perbaikan: Menggunakan paginate dengan batas maksimum 100 untuk konsistensi dan performa

@@ -108,6 +108,7 @@ class DeveloperController extends Controller
 
         $totalQrisTransactions = (clone $qrisSalesQuery)->count();
         $totalQrisGrossVolume = (float) ((clone $qrisSalesQuery)->sum('final_amount') ?? 0);
+        $totalQrisGatewayRefunds = (float) ((clone $qrisSalesQuery)->sum('gateway_refunded_amount') ?? 0);
         $totalQrisReturns = (float) (DB::table('sale_returns')
             ->join('sales', 'sale_returns.sale_id', '=', 'sales.id')
             ->leftJoin('payment_methods', 'sales.payment_method_id', '=', 'payment_methods.id')
@@ -117,7 +118,7 @@ class DeveloperController extends Controller
                   ->orWhere('payment_methods.name', 'like', '%Midtrans%')
                   ->orWhere('payment_methods.name', 'like', '%QRIS%');
             })
-            ->sum('sale_returns.total_refund_amount') ?? 0);
+            ->sum('sale_returns.total_refund_amount') ?? 0) + $totalQrisGatewayRefunds;
         $totalQrisVolume = max(0.0, $totalQrisGrossVolume - $totalQrisReturns);
 
         // Hitung estimasi pendapatan platform dari fee komisi QRIS + Biaya Admin Penarikan

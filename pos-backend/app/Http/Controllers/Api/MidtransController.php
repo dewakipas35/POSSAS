@@ -177,36 +177,21 @@ class MidtransController extends Controller
                 return;
             }
 
-            // Tangani status refund, partial_refund, chargeback secara eksplisit (JANGAN perlakukan sebagai settlement baru)
+            // Tangani status refund, partial_refund, chargeback secara eksplisit dengan jurnal pembalik & stok idempoten
             if (in_array($transactionStatus, ['refund', 'partial_refund', 'chargeback', 'partial_chargeback'], true)) {
-                $mappedStatus = match ($transactionStatus) {
-                    'refund' => 'refunded',
-                    'partial_refund' => 'partial_refund',
-                    default => 'chargeback',
-                };
+                $actionTag = $this->handleGatewayRefundOrChargeback(
+                    $lockedSale,
+                    (string) $transactionStatus,
+                    $transactionId ? (string) $transactionId : null,
+                    $paymentType ? (string) $paymentType : null,
+                    $payload
+                );
 
-                Log::error("Midtrans Webhook ALERT [{$transactionStatus}] untuk Sale #{$lockedSale->id}", [
-                    'sale_id' => $lockedSale->id,
-                    'store_id' => $lockedSale->store_id,
-                    'order_id' => $orderId,
-                    'transaction_id' => $transactionId,
-                    'transaction_status' => $transactionStatus,
-                    'previous_payment_status' => $lockedSale->payment_status,
-                    'gross_amount' => $grossAmount,
-                    'refund_amount' => $payload['refund_amount'] ?? null,
-                ]);
-
-                $lockedSale->payment_status = $mappedStatus;
-                if ($transactionId) {
-                    $lockedSale->midtrans_transaction_id = $transactionId;
+                $broadcastEvents[] = [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', $actionTag, $lockedSale->id];
+                $broadcastEvents[] = [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', $actionTag, $lockedSale->id];
+                if ($transactionStatus === 'refund') {
+                    $broadcastEvents[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_refunded', $lockedSale->id];
                 }
-                if ($paymentType) {
-                    $lockedSale->midtrans_payment_type = $paymentType;
-                }
-                $lockedSale->save();
-
-                $broadcastEvents[] = [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', $mappedStatus, $lockedSale->id];
-                $broadcastEvents[] = [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', $mappedStatus, $lockedSale->id];
                 return;
             }
 
@@ -346,29 +331,18 @@ class MidtransController extends Controller
                 $transactionId = $midtransStatus['transaction_id'] ?? null;
 
                 if (in_array($transactionStatus, ['refund', 'partial_refund', 'chargeback', 'partial_chargeback'], true)) {
-                    $mappedStatus = match ($transactionStatus) {
-                        'refund' => 'refunded',
-                        'partial_refund' => 'partial_refund',
-                        default => 'chargeback',
-                    };
-                    Log::error("Midtrans checkStatus ALERT [{$transactionStatus}] untuk Sale #{$sale->id}", [
-                        'sale_id' => $sale->id,
-                        'order_id' => $sale->midtrans_order_id,
-                        'transaction_id' => $transactionId,
-                    ]);
-                    DB::transaction(function () use ($sale, $mappedStatus, $transactionId, $paymentType) {
+                    DB::transaction(function () use ($sale, $transactionStatus, $transactionId, $paymentType, $midtransStatus) {
                         $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
                         if (!$lockedSale) {
                             return;
                         }
-                        $lockedSale->payment_status = $mappedStatus;
-                        if ($transactionId) {
-                            $lockedSale->midtrans_transaction_id = $transactionId;
-                        }
-                        if ($paymentType) {
-                            $lockedSale->midtrans_payment_type = $paymentType;
-                        }
-                        $lockedSale->save();
+                        $this->handleGatewayRefundOrChargeback(
+                            $lockedSale,
+                            (string) $transactionStatus,
+                            $transactionId ? (string) $transactionId : null,
+                            $paymentType ? (string) $paymentType : null,
+                            is_array($midtransStatus) ? $midtransStatus : []
+                        );
                     });
                     $sale->refresh();
                 } else {
@@ -525,6 +499,217 @@ class MidtransController extends Controller
                 'sale' => $lockedSale->fresh()->load(['details.product', 'paymentMethod']),
             ]);
         });
+    }
+
+    /**
+     * Tangani refund penuh, partial_refund, dan chargeback dari gateway Midtrans secara idempoten.
+     * Wajib dipanggil di dalam DB::transaction setelah Sale::lockForUpdate().
+     * Keputusan konservatif: MDR/platform fee TIDAK dikembalikan saat refund/chargeback.
+     */
+    protected function handleGatewayRefundOrChargeback(
+        Sale $lockedSale,
+        string $transactionStatus,
+        ?string $transactionId,
+        ?string $paymentType,
+        array $payload
+    ): string {
+        $saleFinal = (float) $lockedSale->final_amount;
+        $alreadyRefunded = (float) ($lockedSale->gateway_refunded_amount ?? 0);
+
+        if ($transactionId) {
+            $lockedSale->midtrans_transaction_id = $transactionId;
+        }
+        if ($paymentType) {
+            $lockedSale->midtrans_payment_type = $paymentType;
+        }
+
+        if ($transactionStatus === 'partial_refund') {
+            // Jangan ubah status terminal refunded/chargeback
+            if (in_array($lockedSale->payment_status, ['refunded', 'chargeback'], true)) {
+                return $lockedSale->payment_status;
+            }
+
+            $rawRefund = $payload['refund_amount'] ?? ($payload['refunds'][0]['refund_amount'] ?? 0);
+            $cumulativeRefund = min($saleFinal, max($alreadyRefunded, round((float) $rawRefund, 2)));
+            $deltaRefund = round($cumulativeRefund - $alreadyRefunded, 2);
+
+            // Sale TETAP paid agar sisa penjualan tetap masuk laporan & saldo payout
+            $lockedSale->payment_status = 'paid';
+            $lockedSale->gateway_refunded_amount = $cumulativeRefund;
+            $lockedSale->save();
+
+            if ($deltaRefund > 0.009) {
+                $this->postGatewayRefundMoneyJournals($lockedSale, $deltaRefund, 'Refund Parsial Midtrans');
+            }
+
+            Log::warning("Midtrans partial_refund diproses untuk Sale #{$lockedSale->id}", [
+                'sale_id' => $lockedSale->id,
+                'store_id' => $lockedSale->store_id,
+                'delta_refund' => $deltaRefund,
+                'cumulative_refund' => $cumulativeRefund,
+            ]);
+
+            return 'partial_refund';
+        }
+
+        if ($transactionStatus === 'refund') {
+            $deltaRefund = round(max(0.0, $saleFinal - $alreadyRefunded), 2);
+            $lockedSale->payment_status = 'refunded';
+            $lockedSale->gateway_refunded_amount = $saleFinal;
+            $lockedSale->save();
+
+            if ($deltaRefund > 0.009) {
+                $this->postGatewayRefundMoneyJournals($lockedSale, $deltaRefund, 'Refund Penuh Midtrans');
+            }
+
+            // Kembalikan stok sekali saja + balik jurnal HPP/Persediaan sekali saja
+            $restored = $this->restoreStockIfDeducted($lockedSale);
+            if ($restored) {
+                $this->postGatewayRefundCogsJournals($lockedSale);
+            }
+
+            Log::warning("Midtrans refund penuh diproses untuk Sale #{$lockedSale->id}", [
+                'sale_id' => $lockedSale->id,
+                'store_id' => $lockedSale->store_id,
+                'delta_refund' => $deltaRefund,
+                'stock_restored' => $restored,
+            ]);
+
+            return 'refunded';
+        }
+
+        // chargeback / partial_chargeback -> balik uang TANPA mengembalikan stok + Log::critical
+        $rawChargeback = ($transactionStatus === 'partial_chargeback' && isset($payload['refund_amount']))
+            ? (float) $payload['refund_amount']
+            : $saleFinal;
+        $cumulativeChargeback = min($saleFinal, max($alreadyRefunded, round($rawChargeback, 2)));
+        $deltaChargeback = round($cumulativeChargeback - $alreadyRefunded, 2);
+
+        $lockedSale->payment_status = 'chargeback';
+        $lockedSale->gateway_refunded_amount = $cumulativeChargeback;
+        $lockedSale->save();
+
+        if ($deltaChargeback > 0.009) {
+            $this->postGatewayRefundMoneyJournals($lockedSale, $deltaChargeback, 'Chargeback Midtrans');
+        }
+
+        Log::critical("[MIDTRANS_CHARGEBACK] Chargeback terdeteksi untuk Sale #{$lockedSale->id} (stok TIDAK dikembalikan).", [
+            'sale_id' => $lockedSale->id,
+            'store_id' => $lockedSale->store_id,
+            'order_id' => $lockedSale->midtrans_order_id,
+            'transaction_id' => $transactionId,
+            'transaction_status' => $transactionStatus,
+            'delta_chargeback' => $deltaChargeback,
+            'cumulative_chargeback' => $cumulativeChargeback,
+        ]);
+
+        return 'chargeback';
+    }
+
+    /**
+     * Jurnal pembalik uang refund/chargeback proporsional (Debit Pendapatan 4101 + Debit PPN 2102, Kredit Bank 1102).
+     */
+    protected function postGatewayRefundMoneyJournals(Sale $sale, float $refundAmount, string $label): void
+    {
+        $storeId = $sale->store_id;
+        $bankAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1102')->first()
+            ?? Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1101')->firstOrFail();
+        $revenueAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '4101')->firstOrFail();
+        $taxAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '2102')->first();
+
+        $saleFinal = (float) $sale->final_amount;
+        $saleTax = (float) ($sale->tax_amount ?? 0);
+        $taxPortion = ($saleTax > 0 && $saleFinal > 0 && $taxAccount)
+            ? round($refundAmount * ($saleTax / $saleFinal), 2)
+            : 0.0;
+        $revenuePortion = round($refundAmount - $taxPortion, 2);
+
+        if ($revenuePortion > 0) {
+            JournalEntry::create([
+                'store_id' => $storeId,
+                'account_id' => $revenueAccount->id,
+                'date' => now(),
+                'debit' => $revenuePortion,
+                'credit' => 0,
+                'description' => "{$label} Sale #{$sale->id}",
+                'journalable_id' => $sale->id,
+                'journalable_type' => Sale::class,
+            ]);
+        }
+
+        if ($taxPortion > 0 && $taxAccount) {
+            JournalEntry::create([
+                'store_id' => $storeId,
+                'account_id' => $taxAccount->id,
+                'date' => now(),
+                'debit' => $taxPortion,
+                'credit' => 0,
+                'description' => "Pembalikan PPN {$label} Sale #{$sale->id}",
+                'journalable_id' => $sale->id,
+                'journalable_type' => Sale::class,
+            ]);
+        }
+
+        JournalEntry::create([
+            'store_id' => $storeId,
+            'account_id' => $bankAccount->id,
+            'date' => now(),
+            'debit' => 0,
+            'credit' => $refundAmount,
+            'description' => "{$label} Sale #{$sale->id}",
+            'journalable_id' => $sale->id,
+            'journalable_type' => Sale::class,
+        ]);
+    }
+
+    /**
+     * Balik HPP & Persediaan sekali saja saat refund penuh (barang kembali ke stok).
+     */
+    protected function postGatewayRefundCogsJournals(Sale $sale): void
+    {
+        $storeId = $sale->store_id;
+        $cogsAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5101')->first();
+        $stockAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1103')->first();
+
+        if (!$cogsAccount || !$stockAccount) {
+            return;
+        }
+
+        $totalCost = 0.0;
+        $details = $sale->details()->with(['product' => fn ($q) => $q->withoutGlobalScopes()])->get();
+        foreach ($details as $detail) {
+            $unitCost = ($detail->cost_per_unit !== null && (float) $detail->cost_per_unit > 0)
+                ? (float) $detail->cost_per_unit
+                : (float) ($detail->product?->cost ?? 0);
+            $totalCost += $unitCost * (int) $detail->quantity;
+        }
+        $totalCost = round($totalCost, 2);
+
+        if ($totalCost <= 0) {
+            return;
+        }
+
+        JournalEntry::create([
+            'store_id' => $storeId,
+            'account_id' => $stockAccount->id,
+            'date' => now(),
+            'debit' => $totalCost,
+            'credit' => 0,
+            'description' => "Pembalikan Persediaan Refund Midtrans Sale #{$sale->id}",
+            'journalable_id' => $sale->id,
+            'journalable_type' => Sale::class,
+        ]);
+
+        JournalEntry::create([
+            'store_id' => $storeId,
+            'account_id' => $cogsAccount->id,
+            'date' => now(),
+            'debit' => 0,
+            'credit' => $totalCost,
+            'description' => "Pembalikan HPP Refund Midtrans Sale #{$sale->id}",
+            'journalable_id' => $sale->id,
+            'journalable_type' => Sale::class,
+        ]);
     }
 
     /**
