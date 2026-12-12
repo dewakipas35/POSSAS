@@ -129,6 +129,20 @@ class MaterialController extends Controller
             $newStock = (float) $validatedData['new_stock'];
             $quantityChange = $newStock - $previousStock;
 
+            $isInitialStock = filter_var($validatedData['is_initial_stock'] ?? false, FILTER_VALIDATE_BOOLEAN)
+                || strtolower((string) ($validatedData['adjustment_reason'] ?? '')) === 'initial_stock';
+
+            if ($isInitialStock) {
+                $hasMovements = StockMovement::withoutGlobalScopes()
+                    ->where('stockable_type', Material::class)
+                    ->where('stockable_id', $material->id)
+                    ->exists();
+
+                if ($previousStock > 0 || $hasMovements) {
+                    abort(422, 'Stok awal bahan baku hanya dapat diatur satu kali saat stok masih 0 dan belum memiliki riwayat pergerakan stok.');
+                }
+            }
+
             $material->update(['stock' => $newStock]);
 
             $adjustment = \App\Models\StockAdjustment::create([
@@ -140,6 +154,19 @@ class MaterialController extends Controller
                 'new_stock'      => $newStock,
                 'notes'          => $validatedData['notes'] ?? null,
             ]);
+
+            if ($isInitialStock && function_exists('activity')) {
+                activity('StockAdjustment')
+                    ->performedOn($adjustment)
+                    ->causedBy($request->user())
+                    ->withProperties([
+                        'is_initial_stock' => true,
+                        'material_id' => $material->id,
+                        'previous_stock' => $previousStock,
+                        'new_stock' => $newStock,
+                    ])
+                    ->log("Input stok awal bahan baku {$material->name}: {$previousStock} -> {$newStock}");
+            }
 
             if ((float) $quantityChange !== 0.0) {
                 StockMovement::create([

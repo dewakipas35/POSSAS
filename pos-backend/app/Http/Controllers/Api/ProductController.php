@@ -182,6 +182,20 @@ class ProductController extends Controller
             $quantityChange = $newStock - $previousStock;
             $storeId = $product->store_id;
 
+            $isInitialStock = filter_var($validatedData['is_initial_stock'] ?? false, FILTER_VALIDATE_BOOLEAN)
+                || strtolower((string) ($validatedData['adjustment_reason'] ?? '')) === 'initial_stock';
+
+            if ($isInitialStock) {
+                $hasMovements = \App\Models\StockMovement::withoutGlobalScopes()
+                    ->where('stockable_type', Product::class)
+                    ->where('stockable_id', $product->id)
+                    ->exists();
+
+                if ($previousStock > 0 || $hasMovements) {
+                    abort(422, 'Stok awal hanya dapat diatur satu kali saat stok produk masih 0 dan belum memiliki riwayat pergerakan stok.');
+                }
+            }
+
             // 1. Buat catatan penyesuaian
             $adjustment = $product->stockAdjustments()->create([
                 'store_id' => $storeId,
@@ -190,6 +204,19 @@ class ProductController extends Controller
                 'new_stock' => $newStock,
                 'notes' => $validatedData['notes'],
             ]);
+
+            if ($isInitialStock && function_exists('activity')) {
+                activity('StockAdjustment')
+                    ->performedOn($adjustment)
+                    ->causedBy($request->user())
+                    ->withProperties([
+                        'is_initial_stock' => true,
+                        'product_id' => $product->id,
+                        'previous_stock' => $previousStock,
+                        'new_stock' => $newStock,
+                    ])
+                    ->log("Input stok awal produk {$product->name}: {$previousStock} -> {$newStock}");
+            }
 
             // 2. Update stok produk
             $product->stock = $newStock;
