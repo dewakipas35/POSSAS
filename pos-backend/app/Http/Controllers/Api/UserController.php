@@ -36,11 +36,19 @@ class UserController extends Controller
      */
     public function index()
     {
+        $currentUser = Auth::user();
+        if (!$currentUser) {
+            abort(401, 'Unauthorized');
+        }
+
         $query = User::with(['roles', 'store:id,name,code'])->latest();
 
-        // Jika login sebagai Superadmin / Kasir toko tertentu, batasi hanya user toko tersebut
-        if (Auth::check() && !empty(Auth::user()->store_id)) {
-            $query->where('store_id', Auth::user()->store_id);
+        // Fail-closed: non-Developer wajib memiliki store_id dan hanya boleh melihat user tokonya sendiri
+        if (!$currentUser->hasRole('Developer')) {
+            if (empty($currentUser->store_id)) {
+                abort(403, 'Akun Anda tidak terikat dengan toko manapun.');
+            }
+            $query->where('store_id', $currentUser->store_id);
         }
 
         return UserResource::collection($query->get());
@@ -158,7 +166,7 @@ class UserController extends Controller
      *     )
      * )
      */
-    private function authorizeTargetUser(User $targetUser): void
+    private function authorizeTargetUser(User $targetUser, bool $forMutation = false): void
     {
         $currentUser = Auth::user();
         if (!$currentUser) {
@@ -173,6 +181,11 @@ class UserController extends Controller
             ) {
                 abort(403, 'Anda tidak memiliki izin mengakses akun ini.');
             }
+
+            // Cegah Superadmin mengubah atau menghapus akun Superadmin lain di toko yang sama (anti peer takeover)
+            if ($forMutation && $targetUser->hasRole('Superadmin') && $targetUser->id !== $currentUser->id) {
+                abort(403, 'Hanya Platform Developer atau pemilik akun sendiri yang dapat mengubah atau menghapus akun Superadmin.');
+            }
         }
     }
 
@@ -185,7 +198,7 @@ class UserController extends Controller
     }
 
     /**
-     * Minta Kode OTP untuk Perubahan Kontak Superadmin
+     * Minta Kode OTP untuk Perubahan Kontak Superadmin / Developer
      */
     public function requestContactOtp(Request $request, OtpVerificationService $otpService)
     {
@@ -201,43 +214,57 @@ class UserController extends Controller
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        $otp = $otpService->generateOtp();
-        $sentContact = (string) $contact;
-        $sent = $otpService->sendOtpToContact(
-            $sentContact,
-            $otp,
-            'perubahan kontak akun',
-            $user->name,
-            10
-        );
+        return Cache::lock("otp_lock_contact_{$user->id}", 25)
+            ->betweenBlockedAttemptsSleepFor(50)
+            ->block(10, function () use ($user, $contact, $otpService) {
+                $cooldownKey = "update_contact_otp_cooldown_{$user->id}";
+                if (!Cache::add($cooldownKey, true, 60)) {
+                    return response()->json([
+                        'message' => 'Harap tunggu 60 detik sebelum meminta kode OTP baru.',
+                    ], Response::HTTP_TOO_MANY_REQUESTS);
+                }
 
-        if (!$sent && !empty($user->phone) && !empty($user->email) && $sentContact === $user->phone) {
-            $sentContact = (string) $user->email;
-            $sent = $otpService->sendOtpToContact(
-                $sentContact,
-                $otp,
-                'perubahan kontak akun',
-                $user->name,
-                10
-            );
-        }
+                $otp = $otpService->generateOtp();
+                $sentContact = (string) $contact;
+                $sent = $otpService->sendOtpToContact(
+                    $sentContact,
+                    $otp,
+                    'perubahan kontak akun',
+                    $user->name,
+                    10
+                );
 
-        if (!$sent) {
-            return response()->json([
-                'message' => 'Gagal mengirim kode OTP verifikasi ke kontak terdaftar. Silakan coba lagi atau periksa konfigurasi layanan pengiriman.',
-            ], Response::HTTP_SERVICE_UNAVAILABLE);
-        }
+                if (!$sent && !empty($user->phone) && !empty($user->email) && $sentContact === $user->phone) {
+                    $sentContact = (string) $user->email;
+                    $sent = $otpService->sendOtpToContact(
+                        $sentContact,
+                        $otp,
+                        'perubahan kontak akun',
+                        $user->name,
+                        10
+                    );
+                }
 
-        Cache::put("update_contact_otp_{$user->id}", $otp, 600);
-        Cache::forget("update_contact_otp_attempts_{$user->id}");
+                if (!$sent) {
+                    Cache::forget($cooldownKey);
 
-        $maskedTarget = $this->maskContact($sentContact);
+                    return response()->json([
+                        'message' => 'Gagal mengirim kode OTP verifikasi ke kontak terdaftar. Silakan coba lagi atau periksa konfigurasi layanan pengiriman.',
+                    ], Response::HTTP_SERVICE_UNAVAILABLE);
+                }
 
-        return response()->json([
-            'message' => "Kode OTP verifikasi telah dikirim ke {$maskedTarget}.",
-            'target' => $maskedTarget,
-            'expires_in_seconds' => 600,
-        ]);
+                Cache::put("update_contact_otp_{$user->id}", $otp, 600);
+                Cache::forget("update_contact_otp_attempts_{$user->id}");
+
+                $maskedTarget = $this->maskContact($sentContact);
+
+                return response()->json([
+                    'message' => "Kode OTP verifikasi telah dikirim ke {$maskedTarget}.",
+                    'target' => $maskedTarget,
+                    'expires_in_seconds' => 600,
+                    'resend_cooldown_seconds' => 60,
+                ]);
+            });
     }
 
     /**
@@ -264,7 +291,7 @@ class UserController extends Controller
      */
     public function update(UpdateUserRequest $request, User $user)
     {
-        $this->authorizeTargetUser($user);
+        $this->authorizeTargetUser($user, true);
 
         $validated = $request->validated();
         $currentUser = Auth::user();
@@ -273,20 +300,30 @@ class UserController extends Controller
         $isSuperadminOrSelf = ($user->hasRole('Superadmin') || $user->id === $currentUser->id);
         $requiresSensitiveVerification = !$isDeveloperEditingOther && $isSuperadminOrSelf;
 
-        // 1. Cegah Superadmin menurunkan/mencabut role Superadmin milik dirinya sendiri
-        if (
-            $user->id === $currentUser->id
-            && $currentUser->hasRole('Superadmin')
-            && isset($validated['roles'])
-        ) {
-            $keepsSuperadminRole = collect($validated['roles'])
-                ->contains(fn ($role) => strtolower((string) $role) === 'superadmin');
+        // 1. Cegah Superadmin/Developer menurunkan atau mencabut role hak istimewanya sendiri
+        if ($user->id === $currentUser->id && isset($validated['roles'])) {
+            if ($currentUser->hasRole('Superadmin')) {
+                $keepsSuperadminRole = collect($validated['roles'])
+                    ->contains(fn ($role) => strtolower((string) $role) === 'superadmin');
 
-            if (!$keepsSuperadminRole) {
-                return response()->json([
-                    'message' => 'Superadmin tidak dapat menurunkan atau mencabut role Superadmin milik dirinya sendiri.',
-                    'errors' => ['roles' => ['Anda tidak dapat menghapus role Superadmin dari akun Anda sendiri.']],
-                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+                if (!$keepsSuperadminRole) {
+                    return response()->json([
+                        'message' => 'Superadmin tidak dapat menurunkan atau mencabut role Superadmin milik dirinya sendiri.',
+                        'errors' => ['roles' => ['Anda tidak dapat menghapus role Superadmin dari akun Anda sendiri.']],
+                    ], Response::HTTP_UNPROCESSABLE_ENTITY);
+                }
+            }
+
+            if ($currentUser->hasRole('Developer')) {
+                $keepsDeveloperRole = collect($validated['roles'])
+                    ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+
+                if (!$keepsDeveloperRole) {
+                    return response()->json([
+                        'message' => 'Developer tidak dapat menurunkan atau mencabut role Developer milik dirinya sendiri.',
+                        'errors' => ['roles' => ['Anda tidak dapat menghapus role Developer dari akun Anda sendiri.']],
+                    ], Response::HTTP_UNPROCESSABLE_ENTITY);
+                }
             }
         }
 
@@ -313,11 +350,35 @@ class UserController extends Controller
             && (trim((string) ($validated['phone'] ?? '')) !== trim((string) ($user->phone ?? '')));
         $requiresOtp = $requiresSensitiveVerification && ($isEmailChanging || $isPhoneChanging);
 
+        // Jika akun sama sekali belum punya email maupun phone (cegah deadlock OTP), izinkan binding awal via current_password
+        $hasExistingContact = trim((string) ($user->email ?? '')) !== ''
+            || trim((string) ($user->phone ?? '')) !== '';
+        if ($requiresOtp && !$hasExistingContact) {
+            if (empty($validated['current_password'])) {
+                return response()->json([
+                    'message' => 'Karena akun belum memiliki email atau nomor HP terdaftar, masukkan Password Lama untuk menambahkan kontak pertama kali.',
+                    'errors' => ['current_password' => ['Password Lama wajib diisi.']],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            if (!Hash::check($validated['current_password'], $user->password)) {
+                return response()->json([
+                    'message' => 'Password Lama yang Anda masukkan salah.',
+                    'errors' => ['current_password' => ['Password Lama salah.']],
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            $requiresOtp = false;
+        }
+
         $otpCacheKey = "update_contact_otp_{$currentUser->id}";
         $otpAttemptsKey = "update_contact_otp_attempts_{$currentUser->id}";
 
         $persistUserUpdate = function () use ($user, $validated, $currentUser) {
             DB::transaction(function () use ($user, $validated, $currentUser) {
+                $oldRoles = $user->getRoleNames()->map(fn ($r) => strtolower((string) $r))->sort()->values()->all();
+                $oldStoreId = $user->store_id;
+                $oldEmail = trim((string) ($user->email ?? ''));
+                $oldPhone = trim((string) ($user->phone ?? ''));
+
                 $updateData = ['name' => $validated['name']];
                 if (array_key_exists('username', $validated)) {
                     $trimmedUsername = trim((string) ($validated['username'] ?? ''));
@@ -357,10 +418,24 @@ class UserController extends Controller
                     $user->syncRoles($validated['roles']);
                 }
 
-                // Cabut token Sanctum lama setiap kali password diubah
-                if (!empty($validated['password'])) {
+                $newRoles = !empty($validated['roles'])
+                    ? collect($validated['roles'])->map(fn ($r) => strtolower((string) $r))->sort()->values()->all()
+                    : $oldRoles;
+                $rolesChanged = $newRoles !== $oldRoles;
+                $storeChanged = $user->store_id !== $oldStoreId;
+                $contactChanged = (trim((string) ($user->email ?? '')) !== $oldEmail)
+                    || (trim((string) ($user->phone ?? '')) !== $oldPhone);
+                $passwordChanged = !empty($validated['password']);
+
+                // Cabut token Sanctum lama setiap kali password, role, toko, atau kontak berubah
+                if ($rolesChanged || $storeChanged) {
+                    $user->tokens()->delete();
+                } elseif ($passwordChanged || $contactChanged) {
                     if ($user->id === $currentUser->id) {
-                        $currentTokenId = optional($currentUser->currentAccessToken())->id;
+                        $currentToken = $currentUser->currentAccessToken();
+                        $currentTokenId = $currentToken instanceof \Laravel\Sanctum\PersonalAccessToken
+                            ? $currentToken->id
+                            : null;
                         $user->tokens()
                             ->when($currentTokenId, fn ($q) => $q->where('id', '!=', $currentTokenId))
                             ->delete();
@@ -382,8 +457,8 @@ class UserController extends Controller
                 ], Response::HTTP_UNPROCESSABLE_ENTITY);
             }
 
-            $otpErrorResponse = Cache::lock("otp_lock_contact_{$currentUser->id}", 10)
-                ->betweenBlockedAttemptsSleepFor(25)
+            $otpErrorResponse = Cache::lock("otp_lock_contact_{$currentUser->id}", 25)
+                ->betweenBlockedAttemptsSleepFor(50)
                 ->block(10, function () use ($otpCacheKey, $otpAttemptsKey, $otpInput, $persistUserUpdate) {
                     // 1. Jika sudah terkunci oleh 5 percobaan gagal sebelumnya, langsung tolak 429
                     if ((int) Cache::get($otpAttemptsKey, 0) >= self::MAX_CONTACT_OTP_ATTEMPTS) {
@@ -502,7 +577,7 @@ class UserController extends Controller
      */
     public function destroy(User $user)
     {
-        $this->authorizeTargetUser($user);
+        $this->authorizeTargetUser($user, true);
 
         // Dipertahankan: Logika keamanan Anda untuk mencegah hapus diri sendiri sudah sangat bagus
         if (Auth::id() === $user->id) {
@@ -511,7 +586,11 @@ class UserController extends Controller
 
         $storeId = $user->store_id;
         $userId = $user->id;
-        $user->delete();
+        DB::transaction(function () use ($user) {
+            // Cabut seluruh token Sanctum aktif sebelum soft-delete agar sesi langsung berakhir
+            $user->tokens()->delete();
+            $user->delete();
+        });
 
         StoreBroadcaster::dispatch(
             $storeId,

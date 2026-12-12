@@ -141,15 +141,17 @@ class ReportController extends Controller
     }
     public function stockHistory(Request $request)
     {
-        // ... Kode Anda sudah baik ...
         $validated = $request->validate([
             'item_type' => ['required', Rule::in(['product', 'material'])],
             'item_id'   => ['required', 'integer'],
         ]);
         $modelClass = $validated['item_type'] === 'product' ? Product::class : Material::class;
+        // Wajib verifikasi kepemilikan item lewat model yang memiliki StoreScope (cegah IDOR lintas toko)
+        $item = $modelClass::findOrFail($validated['item_id']);
         $perPage = min(max((int) $request->input('per_page', 50), 1), 100);
-        $movements = StockMovement::where('stockable_type', $modelClass)
-            ->where('stockable_id', $validated['item_id'])
+        $movements = StockMovement::where('store_id', $item->store_id)
+            ->where('stockable_type', $modelClass)
+            ->where('stockable_id', $item->id)
             ->with('sourceable')
             ->latest()
             ->paginate($perPage);

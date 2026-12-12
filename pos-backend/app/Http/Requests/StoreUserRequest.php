@@ -20,11 +20,13 @@ class StoreUserRequest extends FormRequest
     public function rules(): array
     {
         $isDeveloper = Auth::user()?->hasRole('Developer') ?? false;
+        $incomingRoles = is_array($this->input('roles')) ? $this->input('roles') : [];
+        $isTargetDeveloper = collect($incomingRoles)
+            ->contains(fn ($role) => strtolower((string) $role) === 'developer');
         $targetStoreId = $isDeveloper
-            ? ($this->filled('store_id') ? (int) $this->input('store_id') : null)
+            ? ($isTargetDeveloper ? null : ($this->filled('store_id') ? (int) $this->input('store_id') : null))
             : Auth::user()?->store_id;
 
-        $incomingRoles = is_array($this->input('roles')) ? $this->input('roles') : [];
         $minPasswordLength = PasswordPolicy::minLengthFor($incomingRoles);
 
         return [
@@ -39,7 +41,38 @@ class StoreUserRequest extends FormRequest
                 ),
             ],
             'email' => ['nullable', 'string', 'email', 'max:255', Rule::unique('users', 'email')],
-            'phone' => ['nullable', 'string', 'max:25', Rule::unique('users', 'phone')],
+            'phone' => [
+                'nullable',
+                'string',
+                'max:25',
+                Rule::unique('users', 'phone'),
+                function ($attribute, $value, $fail) {
+                    $raw = trim((string) ($value ?? ''));
+                    if ($raw === '') {
+                        return;
+                    }
+                    $cleaned = preg_replace('/[^0-9]/', '', $raw);
+                    if (strlen($cleaned) < 8 || strlen($cleaned) > 15) {
+                        $fail('Nomor HP harus terdiri dari 8 hingga 15 digit angka.');
+                        return;
+                    }
+                    $formatted = app(\App\Services\OtpVerificationService::class)->formatPhoneNumber($raw);
+                    $local = str_starts_with($formatted, '62') ? ('0' . substr($formatted, 2)) : $formatted;
+
+                    $exists = \App\Models\User::query()
+                        ->where(function ($q) use ($raw, $cleaned, $formatted, $local) {
+                            $q->where('phone', $raw)
+                              ->orWhere('phone', $cleaned)
+                              ->orWhere('phone', $formatted)
+                              ->orWhere('phone', $local);
+                        })
+                        ->exists();
+
+                    if ($exists) {
+                        $fail('Nomor HP ini sudah digunakan oleh pengguna lain.');
+                    }
+                },
+            ],
             'password' => ['required', 'string', "min:{$minPasswordLength}"],
             'roles' => 'required|array|min:1',
             'roles.*' => [

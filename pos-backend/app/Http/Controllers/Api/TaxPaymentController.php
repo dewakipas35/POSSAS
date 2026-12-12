@@ -17,7 +17,15 @@ class TaxPaymentController extends Controller
 {
     public function index(Request $request)
     {
-        $taxAccount = Account::where('code', '2102')->first();
+        $storeId = $request->user()?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Endpoint penyetoran pajak hanya tersedia untuk akun toko.');
+        }
+
+        $taxAccount = Account::withoutGlobalScopes()
+            ->where('store_id', $storeId)
+            ->where('code', '2102')
+            ->first();
 
         if (!$taxAccount) {
             return response()->json([
@@ -127,10 +135,12 @@ class TaxPaymentController extends Controller
     public function store(Request $request)
     {
         $storeId = $request->user()?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Endpoint penyetoran pajak hanya tersedia untuk akun toko.');
+        }
+
         $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId) {
-            if (!empty($storeId)) {
-                $q->where('store_id', $storeId);
-            }
+            $q->where('store_id', $storeId);
             (new Account())->scopeLiquidCashOrBank($q);
         });
 
@@ -142,9 +152,13 @@ class TaxPaymentController extends Controller
             'notes' => 'nullable|string|max:255',
         ]);
 
-        $result = DB::transaction(function () use ($validated, $request) {
-            // 1. Ambil dan kunci akun Titipan Pajak (2102) sesuai store yang aktif
-            $taxAccount = Account::where('code', '2102')->lockForUpdate()->firstOrFail();
+        $result = DB::transaction(function () use ($validated, $storeId) {
+            // 1. Ambil dan kunci akun Titipan Pajak (2102) milik store aktif
+            $taxAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('code', '2102')
+                ->lockForUpdate()
+                ->firstOrFail();
 
             // Hitung saldo kewajiban PPN saat ini dari jurnal
             $taxBalance = (float) JournalEntry::where('account_id', $taxAccount->id)
@@ -163,8 +177,11 @@ class TaxPaymentController extends Controller
                 ]);
             }
 
-            // 2. Ambil dan kunci akun sumber dana kas/bank (whitelist Kas/Bank/E-Wallet likuid)
-            $cashAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
+            // 2. Ambil dan kunci akun sumber dana kas/bank milik store yang sama (cegah jurnal lintas toko)
+            $cashAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->lockForUpdate()
+                ->findOrFail($validated['account_id']);
             if (!$cashAccount->isLiquidCashOrBank()) {
                 throw ValidationException::withMessages([
                     'account_id' => 'Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan persediaan, piutang, atau aset tetap).',

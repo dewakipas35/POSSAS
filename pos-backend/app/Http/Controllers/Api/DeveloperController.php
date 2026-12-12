@@ -365,20 +365,35 @@ class DeveloperController extends Controller
             'payout_account_holder' => 'nullable|string|max:100',
         ]);
 
-        if (isset($validated['store_name'])) $store->name = $validated['store_name'];
-        if (isset($validated['store_address'])) $store->address = $validated['store_address'];
-        if (isset($validated['payout_bank_name'])) $store->payout_bank_name = $validated['payout_bank_name'];
-        if (isset($validated['payout_account_number'])) $store->payout_account_number = $validated['payout_account_number'];
-        if (isset($validated['payout_account_holder'])) $store->payout_account_holder = $validated['payout_account_holder'];
-        $store->save();
+        // Update store & owner user secara atomik, termasuk cabut token Sanctum saat kredensial owner berubah
+        DB::transaction(function () use ($store, $owner, $validated) {
+            if (isset($validated['store_name'])) $store->name = $validated['store_name'];
+            if (isset($validated['store_address'])) $store->address = $validated['store_address'];
+            if (isset($validated['payout_bank_name'])) $store->payout_bank_name = $validated['payout_bank_name'];
+            if (isset($validated['payout_account_number'])) $store->payout_account_number = $validated['payout_account_number'];
+            if (isset($validated['payout_account_holder'])) $store->payout_account_holder = $validated['payout_account_holder'];
+            $store->save();
 
-        // Update owner user if provided
-        if ($owner) {
-            if (!empty($validated['owner_name'])) $owner->name = $validated['owner_name'];
-            if (!empty($validated['owner_email'])) $owner->email = $validated['owner_email'];
-            if (!empty($validated['password'])) $owner->password = bcrypt($validated['password']);
-            $owner->save();
-        }
+            if ($owner) {
+                $oldEmail = trim((string) ($owner->email ?? ''));
+                $credentialsChanged = false;
+
+                if (!empty($validated['owner_name'])) $owner->name = $validated['owner_name'];
+                if (!empty($validated['owner_email']) && trim((string) $validated['owner_email']) !== $oldEmail) {
+                    $owner->email = trim((string) $validated['owner_email']);
+                    $credentialsChanged = true;
+                }
+                if (!empty($validated['password'])) {
+                    $owner->password = Hash::make($validated['password']);
+                    $credentialsChanged = true;
+                }
+                $owner->save();
+
+                if ($credentialsChanged) {
+                    $owner->tokens()->delete();
+                }
+            }
+        });
 
         StoreBroadcaster::dispatch(
             $store->id,

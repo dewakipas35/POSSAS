@@ -50,7 +50,6 @@ Route::post('/midtrans/callback', [MidtransController::class, 'handleCallback'])
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/profile', [AuthController::class, 'profile']);
-    Route::post('/users/request-contact-otp', [UserController::class, 'requestContactOtp'])->middleware('throttle:request-contact-otp');
 
     // --- RUTE KHUSUS DEVELOPER (PLATFORM OWNER) ---
     Route::middleware('role:Developer')->group(function () {
@@ -67,9 +66,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/developer/payouts/{id}/resolve', [PayoutController::class, 'resolveReconciliation']);
     });
 
+    // --- RUTE KHUSUS SUPERADMIN TOKO (WAJIB BER-STORE) ---
+    Route::middleware('role:Superadmin')->group(function () {
+        Route::post('/chatbot', [ChatbotController::class, 'ask'])->middleware('throttle:chatbot');
+    });
+
     // --- RUTE KHUSUS SUPERADMIN & DEVELOPER ---
     Route::middleware('role:Superadmin|Developer')->group(function () {
-        Route::post('/chatbot', [ChatbotController::class, 'ask'])->middleware('throttle:chatbot');
+        Route::post('/users/request-contact-otp', [UserController::class, 'requestContactOtp'])->middleware('throttle:request-contact-otp');
         Route::post('/sales/{sale}/resolve-reconciliation', [MidtransController::class, 'resolveSaleReconciliation']);
 
         // Manajemen Data Master
@@ -77,15 +81,15 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::match(['put', 'patch'], 'users/{user}', [UserController::class, 'update'])
             ->middleware('throttle:users-update')
             ->name('users.update');
-        Route::apiResource('categories', CategoryController::class)->withTrashed(['show']);
+        Route::apiResource('categories', CategoryController::class)->except(['index'])->withTrashed(['show']);
         Route::apiResource('suppliers', SupplierController::class);
-        Route::apiResource('products', ProductController::class);
+        Route::apiResource('products', ProductController::class)->except(['index']);
         Route::apiResource('materials', MaterialController::class);
         Route::apiResource('vouchers', VoucherController::class);
         Route::apiResource('expense-categories', ExpenseCategoryController::class)->except(['index']);
         Route::get('/accounts/{account}/transactions', [AccountController::class, 'getTransactions']);
-        Route::apiResource('accounts', AccountController::class);
-        Route::apiResource('payment-methods', PaymentMethodController::class);
+        Route::apiResource('accounts', AccountController::class)->except(['index']);
+        Route::apiResource('payment-methods', PaymentMethodController::class)->except(['index']);
 
         // Keuangan (Level Admin)
         Route::post('/payments/purchase/{productPlanning}', [PaymentController::class, 'payPurchase']);
@@ -114,7 +118,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
         // Laporan & Analitik
         Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss']);
-        Route::post('/reports/profit-loss/export', [ReportController::class, 'exportProfitLoss']);
         Route::get('/reports/stock-summary', [ReportController::class, 'stockSummary']);
         Route::get('/reports/stock-history', [ReportController::class, 'stockHistory']);
         Route::get('/reports/sales', [ReportController::class, 'salesReport']);
@@ -138,6 +141,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/cashier-sessions/close', [CashierSessionController::class, 'close']);
         Route::apiResource('sales', SaleController::class)->only(['index', 'show', 'store']);
         Route::post('/sales/{sale}/returns', [SaleReturnController::class, 'store']);
+        Route::post('/expenses', [ExpenseController::class, 'store']);
     });
 
     // --- RUTE GABUNGAN: Superadmin, Kasir, ATAU Developer ---
@@ -145,12 +149,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/products', [ProductController::class, 'index']);
         Route::get('/payment-methods', [PaymentMethodController::class, 'index']);
         Route::get('/categories', [CategoryController::class, 'index']);
+        Route::get('/accounts', [AccountController::class, 'index']);
         Route::get('/vouchers/check/{code}', [VoucherController::class, 'checkVoucher']);
         Route::get('/sales/{sale}/status', [MidtransController::class, 'checkStatus']);
         Route::post('/sales/{sale}/simulate-mock-pay', [MidtransController::class, 'simulateMockPayment']);
         Route::post('/sales/{sale}/cancel', [MidtransController::class, 'cancelPendingPayment']);
         Route::get('/expenses', [ExpenseController::class, 'index']);
-        Route::post('/expenses', [ExpenseController::class, 'store']);
         Route::get('/expense-categories', [ExpenseCategoryController::class, 'index']);
     });
 });

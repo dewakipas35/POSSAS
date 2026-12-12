@@ -70,6 +70,12 @@ class OtpVerificationService
     public function sendEmailOtp(string $email, string $otp, string $ownerName, string $storeName): bool
     {
         $maskedEmail = $this->maskTarget($email, 'email');
+        $defaultMailer = strtolower((string) config('mail.default', 'log'));
+        if (!app()->environment(['local', 'testing']) && in_array($defaultMailer, ['log', 'array'], true)) {
+            Log::warning("Registration OTP Email tidak terkirim ke {$maskedEmail}: MAIL_MAILER masih menggunakan '{$defaultMailer}' di lingkungan non-local.");
+            return false;
+        }
+
         try {
             Mail::to($email)->send(new RegistrationOtpMail($otp, $ownerName, $storeName));
             Log::info("Registration OTP Email dispatched to {$maskedEmail}");
@@ -269,8 +275,10 @@ class OtpVerificationService
      */
     public function withRegistrationLock(string $regKey, callable $callback, int $seconds = 15): mixed
     {
-        return Cache::lock($this->registrationLockKey($regKey), $seconds)
-            ->betweenBlockedAttemptsSleepFor(25)
+        $lockTtl = max(25, $seconds + 10);
+
+        return Cache::lock($this->registrationLockKey($regKey), $lockTtl)
+            ->betweenBlockedAttemptsSleepFor(50)
             ->block($seconds, $callback);
     }
 
@@ -346,5 +354,6 @@ class OtpVerificationService
         Cache::forget("reg_method_{$regKey}");
         Cache::forget("reg_cooldown_{$regKey}");
         Cache::forget("reg_otp_attempts_{$regKey}");
+        Cache::forget("reg_resend_count_{$regKey}");
     }
 }

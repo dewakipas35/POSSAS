@@ -11,7 +11,10 @@ class StoreExpenseRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return Auth::user()->hasAnyRole(['Superadmin', 'Kasir', 'Developer']);
+        $user = Auth::user();
+        return $user !== null
+            && $user->hasAnyRole(['Superadmin', 'Kasir'])
+            && !empty($user->store_id);
     }
 
     public function rules(): array

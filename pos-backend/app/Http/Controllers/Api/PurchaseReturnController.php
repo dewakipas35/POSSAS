@@ -138,6 +138,7 @@ class PurchaseReturnController extends Controller
 
                     // Catat stock movement keluar
                     StockMovement::create([
+                        'store_id'       => $plan->store_id,
                         'stockable_id'   => $stockItem->id,
                         'stockable_type' => $modelClass,
                         'movement_type'  => 'OUT',
@@ -149,11 +150,11 @@ class PurchaseReturnController extends Controller
             }
 
             // ─── Jurnal Akuntansi ───────────────────────────────────────────────────
-            // Kredit Persediaan (1103) — stok berkurang
+            // Kredit Persediaan (1103) — stok berkurang (wajib berasal dari toko PO)
             $stockAccount = Account::withoutGlobalScopes()
                 ->where('store_id', $plan->store_id)
                 ->where('code', '1103')
-                ->first() ?? Account::where('code', '1103')->firstOrFail();
+                ->firstOrFail();
 
             JournalEntry::create([
                 'store_id'        => $plan->store_id,
@@ -184,7 +185,7 @@ class PurchaseReturnController extends Controller
                     $cashAccount = Account::withoutGlobalScopes()
                         ->where('store_id', $plan->store_id)
                         ->where('code', '1101')
-                        ->first() ?? Account::where('code', '1101')->firstOrFail();
+                        ->firstOrFail();
                 }
 
                 JournalEntry::create([
@@ -202,7 +203,7 @@ class PurchaseReturnController extends Controller
                 $payableAccount = Account::withoutGlobalScopes()
                     ->where('store_id', $plan->store_id)
                     ->where('code', '2101')
-                    ->first() ?? Account::where('code', '2101')->firstOrFail();
+                    ->firstOrFail();
 
                 JournalEntry::create([
                     'store_id'        => $plan->store_id,

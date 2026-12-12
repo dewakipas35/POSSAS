@@ -173,9 +173,9 @@ class ProductPlanningController extends Controller
                 ]);
             }
 
-            // Jurnal Akuntansi: Debit Persediaan, Kredit Hutang Usaha
-            $stockAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '1103')->first() ?? Account::where('code', '1103')->firstOrFail();
-            $payableAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '2101')->first() ?? Account::where('code', '2101')->first();
+            // Jurnal Akuntansi: Debit Persediaan, Kredit Hutang Usaha (wajib dari toko PO)
+            $stockAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '1103')->firstOrFail();
+            $payableAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '2101')->firstOrFail();
             
             if ($stockAccount && $payableAccount) {
                 JournalEntry::create([

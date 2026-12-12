@@ -17,10 +17,21 @@ class AccountController extends Controller
 {
     public function index(Request $request)
     {
-        $startDate = $request->query('start_date');
-        $endDate = $request->query('end_date');
+        $validated = $request->validate([
+            'start_date' => 'nullable|date',
+            'end_date'   => 'nullable|date',
+        ]);
 
-        $accounts = Account::all();
+        $startDate = !empty($validated['start_date']) ? \Illuminate\Support\Carbon::parse($validated['start_date'])->toDateString() : null;
+        $endDate = !empty($validated['end_date']) ? \Illuminate\Support\Carbon::parse($validated['end_date'])->toDateString() : null;
+
+        $currentUser = $request->user();
+        // Kasir hanya boleh melihat akun kas/bank likuid tokonya (dibutuhkan oleh ExpenseModal), bukan seluruh COA/ekuitas
+        if ($currentUser && $currentUser->hasRole('Kasir') && !$currentUser->hasAnyRole(['Superadmin', 'Developer'])) {
+            $accounts = Account::liquidCashOrBank()->get();
+        } else {
+            $accounts = Account::all();
+        }
 
         if ($accounts->isNotEmpty()) {
             // Agregasi seluruh saldo akun dalam 1 query (menghilangkan 2N+2 N+1 queries)
@@ -29,11 +40,11 @@ class AccountController extends Controller
                 ->selectRaw('account_id, COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit')
                 ->groupBy('account_id');
 
-            if ($request->filled('start_date')) {
-                $totalsQuery->where('date', '>=', $startDate . ' 00:00:00');
+            if ($startDate) {
+                $totalsQuery->whereDate('date', '>=', $startDate);
             }
-            if ($request->filled('end_date')) {
-                $totalsQuery->where('date', '<=', $endDate . ' 23:59:59');
+            if ($endDate) {
+                $totalsQuery->whereDate('date', '<=', $endDate);
             }
 
             $totalsByAccount = $totalsQuery->get()->keyBy('account_id');
@@ -93,6 +104,9 @@ class AccountController extends Controller
         ];
 
         $storeId = Auth::user()?->store_id;
+        if (empty($storeId)) {
+            abort(422, 'Akun buku besar hanya dapat dibuat dalam konteks toko yang aktif.');
+        }
         $prefix = $typePrefix[$validated['type']];
 
         $account = DB::transaction(function () use ($validated, $storeId, $prefix) {
@@ -218,31 +232,40 @@ class AccountController extends Controller
      */
     public function getTransactions(Request $request, Account $account)
     {
-        $startDate = $request->filled('start_date') ? $request->query('start_date') : null;
-        $endDate = $request->filled('end_date') ? $request->query('end_date') : null;
-        $search = $request->query('search');
+        $validated = $request->validate([
+            'start_date' => 'nullable|date',
+            'end_date'   => 'nullable|date',
+            'search'     => 'nullable|string|max:150',
+        ]);
 
-        $startDateTime = $startDate ? (str_contains($startDate, ' ') ? $startDate : $startDate . ' 00:00:00') : null;
-        $endDateTime = $endDate ? (str_contains($endDate, ' ') ? $endDate : $endDate . ' 23:59:59') : null;
+        $startDate = !empty($validated['start_date']) ? \Illuminate\Support\Carbon::parse($validated['start_date'])->toDateString() : null;
+        $endDate = !empty($validated['end_date']) ? \Illuminate\Support\Carbon::parse($validated['end_date'])->toDateString() : null;
+        $search = $validated['search'] ?? null;
 
         $isDebitNormal = in_array(strtolower($account->type), ['asset', 'aset', 'expense', 'biaya']);
 
         if ($account->code === '3102') {
-            // Akun 3102: Total Keuntungan Bersih (Laba Ditahan)
-            // Terbentuk dari: Pendapatan (+) - Biaya (-) - Tarik Profit / Alokasi (-)
-            $revenueQuery = JournalEntry::whereHas('account', fn($q) => $q->where('type', 'Pendapatan'));
-            $expenseQuery = JournalEntry::whereHas('account', fn($q) => $q->where('type', 'Biaya'));
-            $allocationQuery = JournalEntry::where('account_id', $account->id);
+            // Akun 3102: Total Keuntungan Bersih (Laba Ditahan) — wajib ketat per store_id akun ini
+            $accountStoreId = $account->store_id;
+            $revenueQuery = JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $accountStoreId)
+                ->whereHas('account', fn($q) => $q->withoutGlobalScopes()->where('store_id', $accountStoreId)->where('type', 'Pendapatan'));
+            $expenseQuery = JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $accountStoreId)
+                ->whereHas('account', fn($q) => $q->withoutGlobalScopes()->where('store_id', $accountStoreId)->where('type', 'Biaya'));
+            $allocationQuery = JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $accountStoreId)
+                ->where('account_id', $account->id);
 
-            if ($startDateTime) {
-                $revenueQuery->where('date', '>=', $startDateTime);
-                $expenseQuery->where('date', '>=', $startDateTime);
-                $allocationQuery->where('date', '>=', $startDateTime);
+            if ($startDate) {
+                $revenueQuery->whereDate('date', '>=', $startDate);
+                $expenseQuery->whereDate('date', '>=', $startDate);
+                $allocationQuery->whereDate('date', '>=', $startDate);
             }
-            if ($endDateTime) {
-                $revenueQuery->where('date', '<=', $endDateTime);
-                $expenseQuery->where('date', '<=', $endDateTime);
-                $allocationQuery->where('date', '<=', $endDateTime);
+            if ($endDate) {
+                $revenueQuery->whereDate('date', '<=', $endDate);
+                $expenseQuery->whereDate('date', '<=', $endDate);
+                $allocationQuery->whereDate('date', '<=', $endDate);
             }
 
             $totalRevenue = (float) ($revenueQuery->selectRaw('COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0) as net')->value('net') ?? 0);
@@ -250,17 +273,20 @@ class AccountController extends Controller
             $totalAllocated = (float) ($allocationQuery->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as net')->value('net') ?? 0);
             $currentNetProfit = (float) ($totalRevenue - $totalExpense - $totalAllocated);
 
-            // Ambil semua jurnal terkait laba rugi + alokasi
-            $allEntriesQuery = JournalEntry::where(function ($q) use ($account) {
-                $q->whereHas('account', fn($aq) => $aq->whereIn('type', ['Pendapatan', 'Biaya']))
-                  ->orWhere('account_id', $account->id);
-            })->with('account');
+            // Ambil semua jurnal terkait laba rugi + alokasi milik toko yang sama saja
+            $allEntriesQuery = JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $accountStoreId)
+                ->where(function ($q) use ($account, $accountStoreId) {
+                    $q->whereHas('account', fn($aq) => $aq->withoutGlobalScopes()->where('store_id', $accountStoreId)->whereIn('type', ['Pendapatan', 'Biaya']))
+                      ->orWhere('account_id', $account->id);
+                })
+                ->with(['account' => fn($aq) => $aq->withoutGlobalScopes()]);
 
-            if ($startDateTime) {
-                $allEntriesQuery->where('date', '>=', $startDateTime);
+            if ($startDate) {
+                $allEntriesQuery->whereDate('date', '>=', $startDate);
             }
-            if ($endDateTime) {
-                $allEntriesQuery->where('date', '<=', $endDateTime);
+            if ($endDate) {
+                $allEntriesQuery->whereDate('date', '<=', $endDate);
             }
 
             if ($search) {
@@ -326,13 +352,15 @@ class AccountController extends Controller
         }
 
         // Akun Standar (1101, 1102, 1103, 2101, 2102, 3101, 4101, 5101, 5102, 5103, dll)
-        $baseQuery = JournalEntry::where('account_id', $account->id);
+        $baseQuery = JournalEntry::withoutGlobalScopes()
+            ->where('store_id', $account->store_id)
+            ->where('account_id', $account->id);
 
-        if ($startDateTime) {
-            $baseQuery->where('date', '>=', $startDateTime);
+        if ($startDate) {
+            $baseQuery->whereDate('date', '>=', $startDate);
         }
-        if ($endDateTime) {
-            $baseQuery->where('date', '<=', $endDateTime);
+        if ($endDate) {
+            $baseQuery->whereDate('date', '<=', $endDate);
         }
 
         if ($search) {

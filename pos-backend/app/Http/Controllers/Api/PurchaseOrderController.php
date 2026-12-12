@@ -133,6 +133,7 @@ class PurchaseOrderController extends Controller
 
                 // 5. Buat catatan di stock_movements
                 StockMovement::create([
+                    'store_id' => $purchaseOrder->store_id,
                     'stockable_id' => $detail->product_id,
                     'stockable_type' => Product::class,
                     'movement_type' => 'IN',
@@ -142,11 +143,18 @@ class PurchaseOrderController extends Controller
                 ]);
             }
 
-            // Tambahkan Journal Entries
-            $inventoryAccount = Account::where('code', '1103')->firstOrFail();
-            $cashAccount = Account::where('code', '1101')->firstOrFail();
+            // Tambahkan Journal Entries (wajib terikat ke store_id PO)
+            $inventoryAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $purchaseOrder->store_id)
+                ->where('code', '1103')
+                ->firstOrFail();
+            $cashAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $purchaseOrder->store_id)
+                ->where('code', '1101')
+                ->firstOrFail();
 
             JournalEntry::create([
+                'store_id' => $purchaseOrder->store_id,
                 'account_id' => $inventoryAccount->id,
                 'date' => now(),
                 'debit' => $totalValue,
@@ -157,6 +165,7 @@ class PurchaseOrderController extends Controller
             ]);
 
             JournalEntry::create([
+                'store_id' => $purchaseOrder->store_id,
                 'account_id' => $cashAccount->id,
                 'date' => now(),
                 'debit' => 0,

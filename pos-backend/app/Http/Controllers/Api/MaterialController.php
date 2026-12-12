@@ -138,8 +138,8 @@ class MaterialController extends Controller
                     ->where('stockable_id', $material->id)
                     ->exists();
 
-                if ($previousStock > 0 || $hasMovements) {
-                    abort(422, 'Stok awal bahan baku hanya dapat diatur satu kali saat stok masih 0 dan belum memiliki riwayat pergerakan stok.');
+                if ($previousStock !== 0.0 || $newStock <= 0.0 || $hasMovements) {
+                    abort(422, 'Stok awal bahan baku hanya dapat diatur satu kali saat stok tepat 0, belum memiliki riwayat pergerakan stok, dan stok baru lebih dari 0.');
                 }
             }
 
@@ -181,80 +181,82 @@ class MaterialController extends Controller
                 ]);
             }
 
-            // PERBAIKAN LOGIKA AKUNTANSI (store-scoped)
+            // PERBAIKAN LOGIKA AKUNTANSI (wajib store-scoped, lewati jurnal bernilai 0)
             $stockAccount = Account::withoutGlobalScopes()
                 ->where('store_id', $storeId)
                 ->where('code', '1103')
-                ->first() ?? Account::where('code', '1103')->firstOrFail();
+                ->firstOrFail();
 
             if ($quantityChange < 0) {
                 // Jika stok berkurang (kerugian/hilang)
-                $lossAmount = abs($quantityChange) * (float) $material->cost;
-                $expenseAccount = Account::withoutGlobalScopes()
-                    ->where('store_id', $storeId)
-                    ->where('code', '5102')
-                    ->first() ?? Account::where('code', '5102')->firstOrFail();
+                $lossAmount = round(abs($quantityChange) * (float) $material->cost, 2);
+                if ($lossAmount > 0) {
+                    $expenseAccount = Account::withoutGlobalScopes()
+                        ->where('store_id', $storeId)
+                        ->where('code', '5102')
+                        ->firstOrFail();
 
-                // Jurnal Debit: Beban bertambah
-                JournalEntry::create([
-                    'store_id'         => $storeId,
-                    'account_id'       => $expenseAccount->id,
-                    'date'             => now(),
-                    'debit'            => $lossAmount,
-                    'credit'           => 0,
-                    'description'      => "Penyesuaian Stok: {$material->name}",
-                    'journalable_id'   => $adjustment->id,
-                    'journalable_type' => get_class($adjustment),
-                ]);
+                    // Jurnal Debit: Beban bertambah
+                    JournalEntry::create([
+                        'store_id'         => $storeId,
+                        'account_id'       => $expenseAccount->id,
+                        'date'             => now(),
+                        'debit'            => $lossAmount,
+                        'credit'           => 0,
+                        'description'      => "Penyesuaian Stok: {$material->name}",
+                        'journalable_id'   => $adjustment->id,
+                        'journalable_type' => get_class($adjustment),
+                    ]);
 
-                // Jurnal Kredit: Persediaan berkurang
-                JournalEntry::create([
-                    'store_id'         => $storeId,
-                    'account_id'       => $stockAccount->id,
-                    'date'             => now(),
-                    'debit'            => 0,
-                    'credit'           => $lossAmount,
-                    'description'      => "Penyesuaian Stok: {$material->name}",
-                    'journalable_id'   => $adjustment->id,
-                    'journalable_type' => get_class($adjustment),
-                ]);
+                    // Jurnal Kredit: Persediaan berkurang
+                    JournalEntry::create([
+                        'store_id'         => $storeId,
+                        'account_id'       => $stockAccount->id,
+                        'date'             => now(),
+                        'debit'            => 0,
+                        'credit'           => $lossAmount,
+                        'description'      => "Penyesuaian Stok: {$material->name}",
+                        'journalable_id'   => $adjustment->id,
+                        'journalable_type' => get_class($adjustment),
+                    ]);
+                }
             } elseif ($quantityChange > 0) {
-                $isInitialStock = filter_var($validatedData['is_initial_stock'] ?? false, FILTER_VALIDATE_BOOLEAN)
-                    || strtolower((string) ($validatedData['adjustment_reason'] ?? '')) === 'initial_stock';
                 $creditCode = $isInitialStock ? '3101' : '4102';
-                $gainAmount = $quantityChange * (float) $material->cost;
-                $creditAccount = Account::withoutGlobalScopes()
-                    ->where('store_id', $storeId)
-                    ->where('code', $creditCode)
-                    ->first() ?? Account::where('code', $creditCode)->firstOrFail();
+                $gainAmount = round($quantityChange * (float) $material->cost, 2);
+                if ($gainAmount > 0) {
+                    $creditAccount = Account::withoutGlobalScopes()
+                        ->where('store_id', $storeId)
+                        ->where('code', $creditCode)
+                        ->firstOrFail();
 
-                $description = $isInitialStock
-                    ? "Penyesuaian Stok Awal (Modal): {$material->name}"
-                    : "Penyesuaian Stok: {$material->name}";
+                    $description = $isInitialStock
+                        ? "Penyesuaian Stok Awal (Modal): {$material->name}"
+                        : "Penyesuaian Stok: {$material->name}";
 
-                // Jurnal Debit: Persediaan bertambah
-                JournalEntry::create([
-                    'store_id'         => $storeId,
-                    'account_id'       => $stockAccount->id,
-                    'date'             => now(),
-                    'debit'            => $gainAmount,
-                    'credit'           => 0,
-                    'description'      => $description,
-                    'journalable_id'   => $adjustment->id,
-                    'journalable_type' => get_class($adjustment),
-                ]);
+                    // Jurnal Debit: Persediaan bertambah
+                    JournalEntry::create([
+                        'store_id'         => $storeId,
+                        'account_id'       => $stockAccount->id,
+                        'date'             => now(),
+                        'debit'            => $gainAmount,
+                        'credit'           => 0,
+                        'description'      => $description,
+                        'journalable_id'   => $adjustment->id,
+                        'journalable_type' => get_class($adjustment),
+                    ]);
 
-                // Jurnal Kredit: Modal Awal (3101) untuk stok awal, atau Pendapatan Lain-lain (4102)
-                JournalEntry::create([
-                    'store_id'         => $storeId,
-                    'account_id'       => $creditAccount->id,
-                    'date'             => now(),
-                    'debit'            => 0,
-                    'credit'           => $gainAmount,
-                    'description'      => $description,
-                    'journalable_id'   => $adjustment->id,
-                    'journalable_type' => get_class($adjustment),
-                ]);
+                    // Jurnal Kredit: Modal Awal (3101) untuk stok awal, atau Pendapatan Lain-lain (4102)
+                    JournalEntry::create([
+                        'store_id'         => $storeId,
+                        'account_id'       => $creditAccount->id,
+                        'date'             => now(),
+                        'debit'            => 0,
+                        'credit'           => $gainAmount,
+                        'description'      => $description,
+                        'journalable_id'   => $adjustment->id,
+                        'journalable_type' => get_class($adjustment),
+                    ]);
+                }
             }
 
             return $material;

@@ -47,20 +47,33 @@ class ExpenseController extends Controller
     public function store(StoreExpenseRequest $request)
     {
         $user = $request->user();
-        $validated = $request->validated();
-        $cashierSessionId = null;
-
-        if ($user->hasRole('Kasir')) {
-            $activeSession = CashierSession::where('user_id', $user->id)->where('status', 'open')->first();
-            if (!$activeSession) {
-                abort(403, 'Anda belum membuka sesi kasir.');
-            }
-            $cashierSessionId = $activeSession->id;
+        $storeId = $user?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Endpoint pencatatan pengeluaran hanya tersedia untuk akun toko.');
         }
 
-        $expense = DB::transaction(function () use ($validated, $user, $cashierSessionId) {
-            // Kunci akun sumber dana di dalam transaksi untuk mencegah race condition saldo negatif
-            $fundSourceAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
+        $validated = $request->validated();
+
+        $expense = DB::transaction(function () use ($validated, $user, $storeId) {
+            $cashierSessionId = null;
+            if ($user->hasRole('Kasir')) {
+                // Kunci sesi kasir aktif di dalam transaksi untuk mencegah race condition penutupan shift
+                $activeSession = CashierSession::where('store_id', $storeId)
+                    ->where('user_id', $user->id)
+                    ->where('status', 'open')
+                    ->lockForUpdate()
+                    ->first();
+                if (!$activeSession) {
+                    abort(403, 'Anda belum membuka sesi kasir.');
+                }
+                $cashierSessionId = $activeSession->id;
+            }
+
+            // Kunci akun sumber dana milik toko aktif di dalam transaksi untuk mencegah race condition saldo negatif
+            $fundSourceAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->lockForUpdate()
+                ->findOrFail($validated['account_id']);
 
             // Validasi tipe akun sumber dana (whitelist akun kas/bank/e-wallet yang likuid)
             if (!$fundSourceAccount->isLiquidCashOrBank()) {
@@ -73,6 +86,7 @@ class ExpenseController extends Controller
             }
 
             $expense = Expense::create([
+                'store_id'    => $storeId,
                 'user_id'     => $user->id,
                 'description' => $validated['description'],
                 'amount'      => $validated['amount'],
@@ -81,9 +95,13 @@ class ExpenseController extends Controller
                 'cashier_session_id' => $cashierSessionId,
             ]);
 
-            $expenseAccount  = Account::where('code', '5102')->firstOrFail(); // Biaya Operasional
+            $expenseAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('code', '5102')
+                ->firstOrFail(); // Biaya Operasional
 
             JournalEntry::create([
+                'store_id' => $storeId,
                 'account_id' => $expenseAccount->id,
                 'date' => now(),
                 'debit' => $validated['amount'],
@@ -92,8 +110,9 @@ class ExpenseController extends Controller
                 'journalable_id' => $expense->id,
                 'journalable_type' => Expense::class
             ]);
-            
+
             JournalEntry::create([
+                'store_id' => $storeId,
                 'account_id' => $fundSourceAccount->id,
                 'date' => now(),
                 'debit' => 0,

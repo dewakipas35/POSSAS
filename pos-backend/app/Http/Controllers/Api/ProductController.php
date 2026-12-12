@@ -191,8 +191,8 @@ class ProductController extends Controller
                     ->where('stockable_id', $product->id)
                     ->exists();
 
-                if ($previousStock > 0 || $hasMovements) {
-                    abort(422, 'Stok awal hanya dapat diatur satu kali saat stok produk masih 0 dan belum memiliki riwayat pergerakan stok.');
+                if ($previousStock !== 0.0 || $newStock <= 0.0 || $hasMovements) {
+                    abort(422, 'Stok awal hanya dapat diatur satu kali saat stok produk tepat 0, belum memiliki riwayat pergerakan stok, dan stok baru lebih dari 0.');
                 }
             }
 
@@ -234,76 +234,78 @@ class ProductController extends Controller
                 ]);
             }
 
-            // 4. Catat Jurnal Akuntansi (Sama seperti Material)
+            // 4. Catat Jurnal Akuntansi (wajib store-scoped, lewati jurnal bernilai 0)
             $stockAccount = \App\Models\Account::withoutGlobalScopes()
                 ->where('store_id', $storeId)
                 ->where('code', '1103')
-                ->first() ?? \App\Models\Account::where('code', '1103')->firstOrFail();
+                ->firstOrFail();
 
             if ($quantityChange < 0) {
                 // Rugi/hilang
-                $lossAmount = abs($quantityChange) * $product->cost;
-                $expenseAccount = \App\Models\Account::withoutGlobalScopes()
-                    ->where('store_id', $storeId)
-                    ->where('code', '5102')
-                    ->first() ?? \App\Models\Account::where('code', '5102')->firstOrFail();
+                $lossAmount = round(abs($quantityChange) * (float) $product->cost, 2);
+                if ($lossAmount > 0) {
+                    $expenseAccount = \App\Models\Account::withoutGlobalScopes()
+                        ->where('store_id', $storeId)
+                        ->where('code', '5102')
+                        ->firstOrFail();
 
-                \App\Models\JournalEntry::create([
-                    'store_id' => $storeId,
-                    'account_id' => $expenseAccount->id,
-                    'date' => now(),
-                    'debit' => $lossAmount,
-                    'credit' => 0,
-                    'description' => "Penyesuaian Stok: {$product->name}",
-                    'journalable_id' => $adjustment->id,
-                    'journalable_type' => \App\Models\StockAdjustment::class
-                ]);
+                    \App\Models\JournalEntry::create([
+                        'store_id' => $storeId,
+                        'account_id' => $expenseAccount->id,
+                        'date' => now(),
+                        'debit' => $lossAmount,
+                        'credit' => 0,
+                        'description' => "Penyesuaian Stok: {$product->name}",
+                        'journalable_id' => $adjustment->id,
+                        'journalable_type' => \App\Models\StockAdjustment::class
+                    ]);
 
-                \App\Models\JournalEntry::create([
-                    'store_id' => $storeId,
-                    'account_id' => $stockAccount->id,
-                    'date' => now(),
-                    'debit' => 0,
-                    'credit' => $lossAmount,
-                    'description' => "Penyesuaian Stok: {$product->name}",
-                    'journalable_id' => $adjustment->id,
-                    'journalable_type' => \App\Models\StockAdjustment::class
-                ]);
-            } else if ($quantityChange > 0) {
-                $isInitialStock = filter_var($validatedData['is_initial_stock'] ?? false, FILTER_VALIDATE_BOOLEAN)
-                    || strtolower((string) ($validatedData['adjustment_reason'] ?? '')) === 'initial_stock';
+                    \App\Models\JournalEntry::create([
+                        'store_id' => $storeId,
+                        'account_id' => $stockAccount->id,
+                        'date' => now(),
+                        'debit' => 0,
+                        'credit' => $lossAmount,
+                        'description' => "Penyesuaian Stok: {$product->name}",
+                        'journalable_id' => $adjustment->id,
+                        'journalable_type' => \App\Models\StockAdjustment::class
+                    ]);
+                }
+            } elseif ($quantityChange > 0) {
                 $creditCode = $isInitialStock ? '3101' : '4102';
-                $gainAmount = $quantityChange * $product->cost;
-                $creditAccount = \App\Models\Account::withoutGlobalScopes()
-                    ->where('store_id', $storeId)
-                    ->where('code', $creditCode)
-                    ->first() ?? \App\Models\Account::where('code', $creditCode)->firstOrFail();
+                $gainAmount = round($quantityChange * (float) $product->cost, 2);
+                if ($gainAmount > 0) {
+                    $creditAccount = \App\Models\Account::withoutGlobalScopes()
+                        ->where('store_id', $storeId)
+                        ->where('code', $creditCode)
+                        ->firstOrFail();
 
-                $description = $isInitialStock
-                    ? "Penyesuaian Stok Awal (Modal): {$product->name}"
-                    : "Penyesuaian Stok: {$product->name}";
+                    $description = $isInitialStock
+                        ? "Penyesuaian Stok Awal (Modal): {$product->name}"
+                        : "Penyesuaian Stok: {$product->name}";
 
-                \App\Models\JournalEntry::create([
-                    'store_id' => $storeId,
-                    'account_id' => $stockAccount->id,
-                    'date' => now(),
-                    'debit' => $gainAmount,
-                    'credit' => 0,
-                    'description' => $description,
-                    'journalable_id' => $adjustment->id,
-                    'journalable_type' => \App\Models\StockAdjustment::class
-                ]);
+                    \App\Models\JournalEntry::create([
+                        'store_id' => $storeId,
+                        'account_id' => $stockAccount->id,
+                        'date' => now(),
+                        'debit' => $gainAmount,
+                        'credit' => 0,
+                        'description' => $description,
+                        'journalable_id' => $adjustment->id,
+                        'journalable_type' => \App\Models\StockAdjustment::class
+                    ]);
 
-                \App\Models\JournalEntry::create([
-                    'store_id' => $storeId,
-                    'account_id' => $creditAccount->id,
-                    'date' => now(),
-                    'debit' => 0,
-                    'credit' => $gainAmount,
-                    'description' => $description,
-                    'journalable_id' => $adjustment->id,
-                    'journalable_type' => \App\Models\StockAdjustment::class
-                ]);
+                    \App\Models\JournalEntry::create([
+                        'store_id' => $storeId,
+                        'account_id' => $creditAccount->id,
+                        'date' => now(),
+                        'debit' => 0,
+                        'credit' => $gainAmount,
+                        'description' => $description,
+                        'journalable_id' => $adjustment->id,
+                        'journalable_type' => \App\Models\StockAdjustment::class
+                    ]);
+                }
             }
 
             return $product;

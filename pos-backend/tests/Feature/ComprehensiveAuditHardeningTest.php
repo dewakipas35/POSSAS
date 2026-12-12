@@ -100,8 +100,21 @@ class ComprehensiveAuditHardeningTest extends TestCase
         $this->cashierA->refresh();
         $this->assertNull($this->cashierA->email);
 
-        // Request contact OTP pada akun tanpa email & tanpa phone harus return 422 (bukan TypeError 500)
+        // Kasir tidak berwenang meminta OTP perubahan kontak (403 Forbidden)
         $this->actingAs($this->cashierA, 'sanctum')
+            ->postJson('/api/v1/users/request-contact-otp')
+            ->assertStatus(403);
+
+        // Request contact OTP pada Superadmin tanpa email & tanpa phone harus return 422 (bukan TypeError 500)
+        $contactlessSuperadmin = User::factory()->create([
+            'store_id' => $this->storeA->id,
+            'username' => 'owner_no_contact',
+            'email' => null,
+            'phone' => null,
+        ]);
+        $contactlessSuperadmin->assignRole('Superadmin');
+
+        $this->actingAs($contactlessSuperadmin, 'sanctum')
             ->postJson('/api/v1/users/request-contact-otp')
             ->assertStatus(422);
 

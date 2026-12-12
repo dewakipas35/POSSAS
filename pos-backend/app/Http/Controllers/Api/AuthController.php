@@ -61,7 +61,6 @@ class AuthController extends Controller
             $storeCode = trim($validated['store_code']);
             $store = \App\Models\Store::where('code', strtoupper($storeCode))
                 ->orWhere('slug', strtolower($storeCode))
-                ->orWhere('name', $storeCode)
                 ->first();
 
             if (!$store) {
@@ -70,7 +69,13 @@ class AuthController extends Controller
                 ], Response::HTTP_NOT_FOUND);
             }
 
-            $user = User::withoutGlobalScopes()
+            if ($store->status !== 'active') {
+                return response()->json([
+                    'message' => 'Toko ini sedang tidak aktif atau ditangguhkan. Silakan hubungi administrator platform.'
+                ], Response::HTTP_FORBIDDEN);
+            }
+
+            $user = User::query()
                 ->where('store_id', $store->id)
                 ->where(function ($q) use ($validated) {
                     $q->where('username', $validated['username'])
@@ -80,7 +85,7 @@ class AuthController extends Controller
 
             if (!$user || !\Illuminate\Support\Facades\Hash::check($validated['password'], $user->password)) {
                 return response()->json([
-                    'message' => "Username atau PIN / Password kasir salah untuk toko {$store->name}."
+                    'message' => 'Username atau PIN / Password kasir salah.'
                 ], Response::HTTP_UNAUTHORIZED);
             }
 
@@ -124,16 +129,45 @@ class AuthController extends Controller
             $identifier = trim($credentials['email']);
         }
 
-        // Cari user berdasarkan email atau phone terlebih dahulu (unik secara global)
-        $user = User::withoutGlobalScopes()
-            ->where('email', $identifier)
-            ->orWhere('phone', $identifier)
-            ->first();
+        // Cari user aktif (tanpa soft-deleted) berdasarkan email atau nomor HP (termasuk normalisasi 08/628)
+        $user = null;
+        if (filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
+            $user = User::query()->where('email', $identifier)->first();
+        } else {
+            $cleanedPhone = preg_replace('/[^0-9]/', '', $identifier);
+            if ($cleanedPhone !== '' && strlen($cleanedPhone) >= 8 && preg_match('/^[0-9+\-\s().]+$/', $identifier)) {
+                $otpService = app(OtpVerificationService::class);
+                $formattedPhone = $otpService->formatPhoneNumber($identifier);
+                $localPhone = str_starts_with($formattedPhone, '62') ? ('0' . substr($formattedPhone, 2)) : $formattedPhone;
 
-        // Jika tidak cocok dengan email/phone, cek berdasarkan username.
+                $phoneMatches = User::query()
+                    ->where(function ($q) use ($identifier, $cleanedPhone, $formattedPhone, $localPhone) {
+                        $q->where('phone', $identifier)
+                          ->orWhere('phone', $cleanedPhone)
+                          ->orWhere('phone', $formattedPhone)
+                          ->orWhere('phone', $localPhone);
+                    })
+                    ->get();
+
+                if ($phoneMatches->count() > 1) {
+                    return response()->json([
+                        'message' => 'Nomor HP ini terkait dengan lebih dari satu akun. Silakan login menggunakan email atau hubungi admin.',
+                    ], Response::HTTP_UNPROCESSABLE_ENTITY);
+                }
+
+                $user = $phoneMatches->first();
+            } else {
+                $user = User::query()
+                    ->where('email', $identifier)
+                    ->orWhere('phone', $identifier)
+                    ->first();
+            }
+        }
+
+        // Jika tidak cocok dengan email/phone, cek berdasarkan username (hanya user aktif).
         // Tolak jika username sama dipakai di >1 toko tanpa store_code agar tidak salah pilih toko.
         if (!$user) {
-            $usernameMatches = User::withoutGlobalScopes()
+            $usernameMatches = User::query()
                 ->where('username', $identifier)
                 ->get();
 
@@ -151,6 +185,16 @@ class AuthController extends Controller
 
         if (!$user || !\Illuminate\Support\Facades\Hash::check($credentials['password'], $user->password)) {
             return response()->json(['message' => 'Email/No. HP atau password salah.'], Response::HTTP_UNAUTHORIZED);
+        }
+
+        // Pastikan toko pemilik/kasir masih berstatus active (Developer memiliki store_id = null)
+        if ($user->store_id !== null) {
+            $userStore = \App\Models\Store::find($user->store_id);
+            if (!$userStore || $userStore->status !== 'active') {
+                return response()->json([
+                    'message' => 'Akun toko Anda sedang tidak aktif atau ditangguhkan. Silakan hubungi administrator platform.'
+                ], Response::HTTP_FORBIDDEN);
+            }
         }
 
         $issued = $this->issueAuthToken($user);
@@ -194,10 +238,10 @@ class AuthController extends Controller
         $resetToken = Str::random(40);
         $displayTarget = $this->maskContact($identifier);
 
-        // 1. Cari user HANYA berdasarkan email atau phone (unik secara global; username tidak diterima)
+        // 1. Cari user aktif (bukan soft-deleted) HANYA berdasarkan email atau phone (username tidak diterima)
         $user = null;
         if (filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
-            $user = User::withoutGlobalScopes()
+            $user = User::query()
                 ->where('email', $identifier)
                 ->first();
         } else {
@@ -206,18 +250,31 @@ class AuthController extends Controller
                 $formattedPhone = $otpService->formatPhoneNumber($identifier);
                 $localPhone = str_starts_with($formattedPhone, '62') ? ('0' . substr($formattedPhone, 2)) : $formattedPhone;
 
-                $user = User::withoutGlobalScopes()
+                $phoneMatches = User::query()
                     ->where(function ($q) use ($identifier, $cleanedPhone, $formattedPhone, $localPhone) {
                         $q->where('phone', $identifier)
                           ->orWhere('phone', $cleanedPhone)
                           ->orWhere('phone', $formattedPhone)
                           ->orWhere('phone', $localPhone);
                     })
-                    ->first();
+                    ->get();
+
+                if ($phoneMatches->count() === 1) {
+                    $user = $phoneMatches->first();
+                } elseif ($phoneMatches->count() > 1) {
+                    \Illuminate\Support\Facades\Log::warning('Password reset OTP skipped due to ambiguous phone match across multiple active accounts.');
+                }
             }
         }
 
-        // 2. Jika tidak ditemukan atau tidak punya kontak terdaftar, kembalikan respons generik 200 (cegah account enumeration)
+        // 2. Jika tidak ditemukan, toko tidak aktif, atau tidak punya kontak terdaftar, kembalikan respons generik 200
+        if ($user && $user->store_id !== null) {
+            $userStore = \App\Models\Store::find($user->store_id);
+            if (!$userStore || $userStore->status !== 'active') {
+                $user = null;
+            }
+        }
+
         $primaryContact = $user ? ($user->phone ?: $user->email) : null;
         if (!$user || empty($primaryContact) || trim((string) $primaryContact) === '') {
             return response()->json([
@@ -232,8 +289,8 @@ class AuthController extends Controller
         // Gunakan lock + atomic add/increment agar burst paralel tidak menembus batas 3 permintaan
         $resetKey = !empty($user->email) ? $user->email : "user:{$user->id}";
         $accountRateKey = "reset_otp_req_count_{$resetKey}";
-        $rateExceeded = Cache::lock('otp_lock_reset_req_' . sha1($accountRateKey), 10)
-            ->betweenBlockedAttemptsSleepFor(25)
+        $rateExceeded = Cache::lock('otp_lock_reset_req_' . sha1($accountRateKey), 25)
+            ->betweenBlockedAttemptsSleepFor(50)
             ->block(10, function () use ($accountRateKey) {
                 Cache::add($accountRateKey, 0, 900);
                 $reqCount = Cache::increment($accountRateKey);
@@ -257,22 +314,7 @@ class AuthController extends Controller
         // 3. Generate 6 Digit OTP (cryptographically secure)
         $otp = $otpService->generateOtp();
 
-        // 4. Simpan ke database password_reset_tokens (jika memiliki email) dan Cache terikat ke reset_token (15 menit = 900 detik)
-        if (!empty($user->email)) {
-            DB::table('password_reset_tokens')->updateOrInsert(
-                ['email' => $user->email],
-                [
-                    'token' => Hash::make($otp),
-                    'created_at' => now(),
-                ]
-            );
-        }
-        Cache::put("reset_otp_{$resetKey}", $otp, 900);
-        Cache::put("reset_token_{$resetToken}", $resetKey, 900);
-        Cache::put("reset_token_otp_{$resetToken}", $otp, 900);
-        Cache::forget("reset_token_attempts_{$resetToken}");
-
-        // 5. Kirim OTP secara nyata melalui OtpVerificationService (WhatsApp jika phone tersedia, atau Email)
+        // 4. Kirim OTP terlebih dahulu agar kegagalan layanan pengiriman tidak menimpa OTP valid sebelumnya atau membakar kuota
         $sent = $otpService->sendOtpToContact(
             (string) $primaryContact,
             $otp,
@@ -282,7 +324,7 @@ class AuthController extends Controller
         );
 
         if (!$sent && !empty($user->phone) && !empty($user->email) && $primaryContact === $user->phone) {
-            $otpService->sendOtpToContact(
+            $sent = $otpService->sendOtpToContact(
                 (string) $user->email,
                 $otp,
                 'reset sandi',
@@ -290,6 +332,45 @@ class AuthController extends Controller
                 15
             );
         }
+
+        if (!$sent) {
+            // Kembalikan 1 kuota permintaan bila pengiriman benar-benar gagal
+            Cache::lock('otp_lock_reset_req_' . sha1($accountRateKey), 25)
+                ->betweenBlockedAttemptsSleepFor(50)
+                ->block(10, function () use ($accountRateKey) {
+                    $current = (int) Cache::get($accountRateKey, 0);
+                    if ($current > 0) {
+                        Cache::put($accountRateKey, $current - 1, 900);
+                    }
+                });
+
+            return response()->json([
+                'message' => $genericMessage,
+                'reset_token' => $resetToken,
+                'target' => $displayTarget,
+                'expires_in_seconds' => 900,
+            ]);
+        }
+
+        // 5. Simpan ke database password_reset_tokens (jika memiliki email) dan Cache terikat ke reset_token + generation (15 menit)
+        if (!empty($user->email)) {
+            DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => $user->email],
+                [
+                    'token' => Hash::make($otp),
+                    'created_at' => now(),
+                ]
+            );
+        }
+        $resetGenKey = "reset_gen_{$resetKey}";
+        $currentGen = (int) Cache::get($resetGenKey, 1);
+        Cache::put($resetGenKey, $currentGen, 900);
+
+        Cache::put("reset_otp_{$resetKey}", $otp, 900);
+        Cache::put("reset_token_{$resetToken}", $resetKey, 900);
+        Cache::put("reset_token_otp_{$resetToken}", $otp, 900);
+        Cache::put("reset_token_gen_{$resetToken}", $currentGen, 900);
+        Cache::forget("reset_token_attempts_{$resetToken}");
 
         return response()->json([
             'message' => $genericMessage,
@@ -315,16 +396,19 @@ class AuthController extends Controller
     {
         Cache::forget("reset_token_{$resetToken}");
         Cache::forget("reset_token_otp_{$resetToken}");
+        Cache::forget("reset_token_gen_{$resetToken}");
     }
 
     /**
-     * Invalidate OTP reset password untuk reset_token tertentu (dan opsional bersihkan DB token saat reset selesai).
+     * Invalidate OTP reset password untuk reset_token tertentu (dan naikkan generasi akun agar seluruh
+     * reset_token lama ikut tidak berlaku segera setelah password berhasil direset).
      */
     private function invalidateResetOtp(string $resetKey, ?string $resetToken = null, bool $clearAccountTokens = false): void
     {
         if (!empty($resetToken)) {
             Cache::forget("reset_token_{$resetToken}");
             Cache::forget("reset_token_otp_{$resetToken}");
+            Cache::forget("reset_token_gen_{$resetToken}");
             Cache::forget("reset_token_attempts_{$resetToken}");
         }
 
@@ -333,6 +417,10 @@ class AuthController extends Controller
                 DB::table('password_reset_tokens')->where('email', $resetKey)->delete();
             }
             Cache::forget("reset_otp_{$resetKey}");
+            // Naikkan generasi reset akun agar seluruh reset_token paralel sebelumnya langsung gugur (anti multi-token replay)
+            $resetGenKey = "reset_gen_{$resetKey}";
+            $nextGen = ((int) Cache::get($resetGenKey, 1)) + 1;
+            Cache::put($resetGenKey, $nextGen, 900);
         }
     }
 
@@ -364,7 +452,7 @@ class AuthController extends Controller
             ];
         }
 
-        // 2. Pastikan reset_token masih aktif (belum terpakai / belum kedaluwarsa)
+        // 2. Pastikan reset_token masih aktif (belum terpakai / belum kedaluwarsa / generasi akun belum naik)
         $mappedKey = Cache::get("reset_token_{$resetToken}");
         if (!$mappedKey) {
             return [
@@ -375,6 +463,21 @@ class AuthController extends Controller
             ];
         }
         $resetKey = (string) $mappedKey;
+
+        $tokenGen = Cache::get("reset_token_gen_{$resetToken}");
+        if ($tokenGen !== null) {
+            $currentGen = (int) Cache::get("reset_gen_{$resetKey}", 0);
+            if ($currentGen !== (int) $tokenGen) {
+                $this->invalidateResetOtp($resetKey, $resetToken, false);
+
+                return [
+                    'error' => response()->json([
+                        'message' => $invalidSessionMessage
+                    ], Response::HTTP_UNPROCESSABLE_ENTITY),
+                    'reset_key' => null,
+                ];
+            }
+        }
 
         // 3. Naikkan counter secara atomik SEBELUM perbandingan OTP
         Cache::add($attemptsKey, 0, 900);
@@ -398,24 +501,32 @@ class AuthController extends Controller
 
         // 4. Bandingkan OTP dengan hash_equals hanya saat $attempts <= MAX_RESET_OTP_ATTEMPTS
         $tokenOtp = Cache::get("reset_token_otp_{$resetToken}");
-        $cachedOtp = ($tokenOtp !== null && $tokenOtp !== '')
-            ? $tokenOtp
-            : Cache::get("reset_otp_{$resetKey}");
         $isValid = false;
 
-        if ($cachedOtp !== null && $cachedOtp !== '') {
-            $isValid = hash_equals((string) $cachedOtp, $otpInput);
-        } elseif (!str_starts_with($resetKey, 'user:')) {
-            $record = DB::table('password_reset_tokens')
-                ->where('email', $resetKey)
-                ->first();
+        if ($tokenGen !== null) {
+            // Token modern selalu terikat ke OTP miliknya sendiri (tidak boleh fallback ke token lain / DB)
+            if ($tokenOtp !== null && $tokenOtp !== '') {
+                $isValid = hash_equals((string) $tokenOtp, $otpInput);
+            }
+        } else {
+            $cachedOtp = ($tokenOtp !== null && $tokenOtp !== '')
+                ? $tokenOtp
+                : Cache::get("reset_otp_{$resetKey}");
 
-            if (
-                $record &&
-                !\Carbon\Carbon::parse($record->created_at)->addMinutes(15)->isPast() &&
-                Hash::check($otpInput, $record->token)
-            ) {
-                $isValid = true;
+            if ($cachedOtp !== null && $cachedOtp !== '') {
+                $isValid = hash_equals((string) $cachedOtp, $otpInput);
+            } elseif (!str_starts_with($resetKey, 'user:')) {
+                $record = DB::table('password_reset_tokens')
+                    ->where('email', $resetKey)
+                    ->first();
+
+                if (
+                    $record &&
+                    !\Carbon\Carbon::parse($record->created_at)->addMinutes(15)->isPast() &&
+                    Hash::check($otpInput, $record->token)
+                ) {
+                    $isValid = true;
+                }
             }
         }
 
@@ -461,8 +572,8 @@ class AuthController extends Controller
         $resetToken = $validated['reset_token'];
         $otpInput = trim($validated['otp']);
 
-        return Cache::lock($this->resetOtpLockKey($resetToken), 10)
-            ->betweenBlockedAttemptsSleepFor(25)
+        return Cache::lock($this->resetOtpLockKey($resetToken), 25)
+            ->betweenBlockedAttemptsSleepFor(50)
             ->block(10, function () use ($resetToken, $otpInput) {
                 $check = $this->verifyResetTokenAndOtpLocked(
                     $resetToken,
@@ -489,14 +600,14 @@ class AuthController extends Controller
         $validated = $request->validate([
             'reset_token' => 'required|string',
             'otp' => 'required|string|size:6',
-            'password' => 'required|string|confirmed',
+            'password' => 'required|string|min:6|confirmed',
         ]);
 
         $resetToken = $validated['reset_token'];
         $otpInput = trim($validated['otp']);
 
-        return Cache::lock($this->resetOtpLockKey($resetToken), 10)
-            ->betweenBlockedAttemptsSleepFor(25)
+        return Cache::lock($this->resetOtpLockKey($resetToken), 25)
+            ->betweenBlockedAttemptsSleepFor(50)
             ->block(10, function () use ($request, $validated, $resetToken, $otpInput) {
                 $check = $this->verifyResetTokenAndOtpLocked(
                     $resetToken,
@@ -510,11 +621,12 @@ class AuthController extends Controller
 
                 $resetKey = (string) $check['reset_key'];
 
-                // Tentukan user terlebih dahulu lalu terapkan kebijakan panjang password sesuai rolenya
+                // Tentukan user aktif terlebih dahulu lalu terapkan kebijakan panjang password sesuai rolenya
                 $user = str_starts_with($resetKey, 'user:')
-                    ? User::withoutGlobalScopes()->find((int) substr($resetKey, 5))
-                    : User::withoutGlobalScopes()->where('email', $resetKey)->first();
+                    ? User::query()->find((int) substr($resetKey, 5))
+                    : User::query()->where('email', $resetKey)->first();
                 if (!$user) {
+                    $this->invalidateResetOtp($resetKey, $resetToken, false);
                     return response()->json(['message' => 'Akun tidak ditemukan.'], Response::HTTP_NOT_FOUND);
                 }
 
@@ -525,13 +637,15 @@ class AuthController extends Controller
                     'password.min' => "Kata sandi minimal {$minPasswordLength} karakter untuk peran akun Anda.",
                 ]);
 
-                $user->password = Hash::make($validated['password']);
-                $user->save();
+                DB::transaction(function () use ($user, $validated) {
+                    $user->password = Hash::make($validated['password']);
+                    $user->save();
 
-                // Cabut seluruh token Sanctum aktif setelah reset password
-                $user->tokens()->delete();
+                    // Cabut seluruh token Sanctum aktif setelah reset password secara atomik
+                    $user->tokens()->delete();
+                });
 
-                // Hapus token reset & counter percobaan secara atomik di dalam lock yang sama
+                // Hapus token reset & naikkan generasi akun secara atomik di dalam lock yang sama
                 $this->invalidateResetOtp($resetKey, $resetToken, true);
 
                 return response()->json([
@@ -577,7 +691,10 @@ class AuthController extends Controller
 
     public function logout(Request $request)
     {
-        $request->user()->currentAccessToken()->delete();
+        $token = $request->user()?->currentAccessToken();
+        if ($token instanceof \Laravel\Sanctum\PersonalAccessToken) {
+            $token->delete();
+        }
         return response()->json(['message' => 'Logout berhasil']);
     }
 

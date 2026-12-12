@@ -229,6 +229,7 @@ class SaleController extends Controller
                     $product = $products->get($detail->product_id);
                     $product->decrement('stock', $detail->quantity);
                     StockMovement::create([
+                        'store_id' => $sale->store_id,
                         'stockable_id' => $product->id,
                         'stockable_type' => Product::class,
                         'movement_type' => 'OUT',

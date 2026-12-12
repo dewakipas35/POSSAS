@@ -106,6 +106,7 @@ class SaleReturnController extends Controller
 
                 // Catat pergerakan stok
                 StockMovement::create([
+                    'store_id' => $lockedSale->store_id,
                     'stockable_id' => $product->id,
                     'stockable_type' => Product::class,
                     'movement_type' => 'IN',

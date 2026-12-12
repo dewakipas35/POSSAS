@@ -15,11 +15,14 @@ class PaymentController extends Controller
 {
     public function payPurchase(Request $request, ProductPlanning $productPlanning)
     {
-        $storeId = $request->user()?->store_id;
-        $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId) {
-            if (!empty($storeId)) {
-                $q->where('store_id', $storeId);
-            }
+        // Wajib gunakan store_id dari PO (bukan user, sehingga Developer tidak dapat mengkredit kas toko lain)
+        $targetStoreId = $productPlanning->store_id;
+        if (empty($targetStoreId)) {
+            abort(422, 'PO tidak memiliki konteks toko yang valid.');
+        }
+
+        $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($targetStoreId) {
+            $q->where('store_id', $targetStoreId);
             (new Account())->scopeLiquidCashOrBank($q);
         });
 
@@ -64,9 +67,16 @@ class PaymentController extends Controller
                 ]);
             }
 
-            // 1. Ambil dan kunci akun kas/bank di dalam transaksi untuk mencegah race condition saldo
-            $cashAccount = Account::lockForUpdate()->findOrFail($validated['account_id']);
-            
+            // 1. Ambil dan kunci akun kas/bank milik toko yang sama dengan PO untuk mencegah jurnal lintas toko & race saldo
+            $cashAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $plan->store_id)
+                ->lockForUpdate()
+                ->find($validated['account_id']);
+
+            if (!$cashAccount) {
+                abort(422, 'Akun pembayaran harus berasal dari toko yang sama dengan PO ini.');
+            }
+
             if (!$cashAccount->isLiquidCashOrBank()) {
                 abort(422, "Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan persediaan, piutang, atau aset tetap).");
             }
@@ -80,8 +90,10 @@ class PaymentController extends Controller
             $plan->payment_status = 'paid';
             $plan->save();
 
-            $payableAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '2101')->first()
-                ?? Account::where('code', '2101')->firstOrFail();
+            $payableAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $plan->store_id)
+                ->where('code', '2101')
+                ->firstOrFail();
 
             $descSuffix = $totalReturned > 0 
                 ? " (Setelah dipotong retur Rp " . number_format($totalReturned, 0, ',', '.') . ")" 

@@ -16,6 +16,8 @@ use Illuminate\Validation\ValidationException;
 
 class StoreRegistrationController extends Controller
 {
+    private const MAX_RESEND_COUNT = 3;
+
     /**
      * Cek Ketersediaan Email & Nomor HP (Dipanggil dari Langkah 1 sebelum ke Langkah 2)
      */
@@ -112,20 +114,30 @@ class StoreRegistrationController extends Controller
         $otp = $otpService->generateOtp();
         $method = $validated['verification_method'];
 
-        // Simpan data pendaftaran sementara ke Cache (15 menit)
-        $otpService->storePendingRegistration($regKey, $validated, $otp, $method);
-
         $target = $method === 'email' ? $validated['email'] : $validated['phone'];
         $maskedTarget = $otpService->maskTarget($target, $method);
 
-        // Kirim Kode OTP ke saluran yang dipilih
+        // Kirim Kode OTP terlebih dahulu; jangan simpan sesi pendaftaran / cooldown bila layanan gagal mengirim
         if ($method === 'email') {
-            $otpService->sendEmailOtp($validated['email'], $otp, $validated['owner_name'], $validated['store_name']);
+            $sent = $otpService->sendEmailOtp($validated['email'], $otp, $validated['owner_name'], $validated['store_name']);
             $msg = "Kode verifikasi 6-digit telah dikirim ke email {$maskedTarget}.";
         } else {
-            $otpService->sendWhatsAppOtp($validated['phone'], $otp, $validated['owner_name'], $validated['store_name']);
+            $sent = $otpService->sendWhatsAppOtp($validated['phone'], $otp, $validated['owner_name'], $validated['store_name']);
             $msg = "Kode verifikasi 6-digit telah dikirim ke WhatsApp nomor {$maskedTarget}.";
         }
+
+        if (!$sent) {
+            return response()->json([
+                'message' => 'Gagal mengirim kode verifikasi OTP. Silakan coba lagi atau pilih metode verifikasi lain.',
+            ], 503);
+        }
+
+        // Hash kata sandi SEBELUM disimpan ke cache agar password polos tidak pernah tersimpan di tabel cache
+        $pendingPayload = $validated;
+        $pendingPayload['password'] = Hash::make($validated['password']);
+
+        // Simpan data pendaftaran sementara ke Cache (15 menit)
+        $otpService->storePendingRegistration($regKey, $pendingPayload, $otp, $method);
 
         return response()->json([
             'message' => $msg,
@@ -139,7 +151,7 @@ class StoreRegistrationController extends Controller
     }
 
     /**
-     * Langkah 1b: Kirim Ulang Kode OTP (bisa beralih dari Email ke WhatsApp atau sebaliknya)
+     * Langkah 1b: Kirim Ulang Kode OTP (terlindungi lock + cooldown atomik + batas resend)
      */
     public function resendOtp(Request $request, OtpVerificationService $otpService)
     {
@@ -150,43 +162,64 @@ class StoreRegistrationController extends Controller
 
         $regKey = $validated['registration_key'];
 
-        if ($otpService->isCoolingDown($regKey)) {
+        return $otpService->withRegistrationLock($regKey, function () use ($validated, $regKey, $otpService) {
+            $pendingData = \Illuminate\Support\Facades\Cache::get("reg_pending_{$regKey}");
+            if (!$pendingData) {
+                return response()->json([
+                    'message' => 'Sesi pendaftaran telah kadaluarsa. Silakan ulangi pengisian formulir.',
+                ], 404);
+            }
+
+            $resendCountKey = "reg_resend_count_{$regKey}";
+            $currentResends = (int) \Illuminate\Support\Facades\Cache::get($resendCountKey, 0);
+            if ($currentResends >= self::MAX_RESEND_COUNT) {
+                return response()->json([
+                    'message' => 'Batas kirim ulang kode OTP telah tercapai. Silakan ulangi pendaftaran beberapa saat lagi.',
+                ], 429);
+            }
+
+            $cooldownKey = "reg_cooldown_{$regKey}";
+            if (!\Illuminate\Support\Facades\Cache::add($cooldownKey, true, 60)) {
+                return response()->json([
+                    'message' => 'Harap tunggu beberapa saat sebelum meminta kode baru.',
+                ], 429);
+            }
+
+            $method = $validated['method'] ?? \Illuminate\Support\Facades\Cache::get("reg_method_{$regKey}", 'email');
+            $otp = $otpService->generateOtp();
+
+            $target = $method === 'email' ? $pendingData['email'] : $pendingData['phone'];
+            $maskedTarget = $otpService->maskTarget($target, $method);
+
+            if ($method === 'email') {
+                $sent = $otpService->sendEmailOtp($pendingData['email'], $otp, $pendingData['owner_name'], $pendingData['store_name']);
+                $msg = "Kode verifikasi baru telah dikirim ke email {$maskedTarget}.";
+            } else {
+                $sent = $otpService->sendWhatsAppOtp($pendingData['phone'], $otp, $pendingData['owner_name'], $pendingData['store_name']);
+                $msg = "Kode verifikasi baru telah dikirim ke WhatsApp nomor {$maskedTarget}.";
+            }
+
+            if (!$sent) {
+                \Illuminate\Support\Facades\Cache::forget($cooldownKey);
+
+                return response()->json([
+                    'message' => 'Gagal mengirim ulang kode verifikasi OTP. Silakan coba lagi atau gunakan metode verifikasi lain.',
+                ], 503);
+            }
+
+            \Illuminate\Support\Facades\Cache::put($resendCountKey, $currentResends + 1, 900);
+
+            // Perbarui OTP dan method di Cache secara atomik di dalam lock
+            $otpService->storePendingRegistration($regKey, $pendingData, $otp, $method);
+
             return response()->json([
-                'message' => 'Harap tunggu beberapa saat sebelum meminta kode baru.',
-            ], 429);
-        }
-
-        $pendingData = \Illuminate\Support\Facades\Cache::get("reg_pending_{$regKey}");
-        if (!$pendingData) {
-            return response()->json([
-                'message' => 'Sesi pendaftaran telah kadaluarsa. Silakan ulangi pengisian formulir.',
-            ], 404);
-        }
-
-        $method = $validated['method'] ?? \Illuminate\Support\Facades\Cache::get("reg_method_{$regKey}", 'email');
-        $otp = $otpService->generateOtp();
-
-        // Perbarui OTP dan method di Cache
-        $otpService->storePendingRegistration($regKey, $pendingData, $otp, $method);
-
-        $target = $method === 'email' ? $pendingData['email'] : $pendingData['phone'];
-        $maskedTarget = $otpService->maskTarget($target, $method);
-
-        if ($method === 'email') {
-            $otpService->sendEmailOtp($pendingData['email'], $otp, $pendingData['owner_name'], $pendingData['store_name']);
-            $msg = "Kode verifikasi baru telah dikirim ke email {$maskedTarget}.";
-        } else {
-            $otpService->sendWhatsAppOtp($pendingData['phone'], $otp, $pendingData['owner_name'], $pendingData['store_name']);
-            $msg = "Kode verifikasi baru telah dikirim ke WhatsApp nomor {$maskedTarget}.";
-        }
-
-        return response()->json([
-            'message' => $msg,
-            'method' => $method,
-            'target' => $maskedTarget,
-            'resend_cooldown_seconds' => 60,
-            'debug_otp' => app()->environment('local') ? $otp : null,
-        ]);
+                'message' => $msg,
+                'method' => $method,
+                'target' => $maskedTarget,
+                'resend_cooldown_seconds' => 60,
+                'debug_otp' => app()->environment('local') ? $otp : null,
+            ]);
+        }, 15);
     }
 
     /**
@@ -264,17 +297,23 @@ class StoreRegistrationController extends Controller
                     ]);
                 }
 
-                // 1. Buat Record Toko Baru dengan Kode Toko Unik
+                // 1. Buat Record Toko Baru dengan Kode & Slug Toko Unik
                 $prefix = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $pendingData['store_name']), 0, 5)) ?: 'STORE';
                 $code = $prefix . random_int(10, 99);
                 while (Store::where('code', $code)->exists()) {
                     $code = $prefix . random_int(100, 999);
                 }
 
+                $baseSlug = Str::slug($pendingData['store_name']) ?: 'store';
+                $slug = $baseSlug . '-' . strtolower(Str::random(6));
+                while (Store::where('slug', $slug)->exists()) {
+                    $slug = $baseSlug . '-' . strtolower(Str::random(6));
+                }
+
                 $store = Store::create([
                     'name' => $pendingData['store_name'],
                     'code' => $code,
-                    'slug' => Str::slug($pendingData['store_name']) . '-' . time(),
+                    'slug' => $slug,
                     'address' => $pendingData['store_address'] ?? null,
                     'phone' => $pendingData['phone'],
                     'payout_bank_name' => $pendingData['payout_bank_name'] ?? null,
@@ -288,15 +327,20 @@ class StoreRegistrationController extends Controller
                 $initializer->initializeStore($store);
 
                 // 3. Buat Akun Pemilik (Superadmin Toko) yang Sudah Terverifikasi
+                $ownerPassword = Hash::isHashed((string) $pendingData['password'])
+                    ? (string) $pendingData['password']
+                    : Hash::make((string) $pendingData['password']);
+
                 $owner = User::create([
                     'store_id' => $store->id,
                     'name' => $pendingData['owner_name'],
                     'username' => 'admin',
                     'email' => $pendingData['email'],
                     'phone' => $pendingData['phone'],
-                    'password' => Hash::make($pendingData['password']),
-                    'email_verified_at' => now(),
+                    'password' => $ownerPassword,
                 ]);
+                $owner->email_verified_at = now();
+                $owner->save();
 
                 $owner->assignRole('Superadmin');
 
@@ -308,19 +352,25 @@ class StoreRegistrationController extends Controller
                     'email' => 'kasir_' . strtolower($code) . '@pos.local',
                     'phone' => null,
                     'password' => Hash::make(Str::password(16)),
-                    'email_verified_at' => now(),
                 ]);
+                $cashier->email_verified_at = now();
+                $cashier->save();
 
                 $cashier->assignRole('Kasir');
 
-                // 5. Generate Token Login Otomatis Pemilik
-                $token = $owner->createToken('auth_token')->plainTextToken;
+                // 5. Generate Token Login Otomatis Pemilik sesuai masa berlaku sanctum.expiration
+                $expirationMinutes = config('sanctum.expiration');
+                $expiresAt = is_numeric($expirationMinutes) && (int) $expirationMinutes > 0
+                    ? now()->addMinutes((int) $expirationMinutes)
+                    : null;
+                $token = $owner->createToken('auth_token', ['*'], $expiresAt)->plainTextToken;
 
                 // Bersihkan data sementara dari cache secara atomik di dalam lock yang sama
                 $otpService->clearPendingRegistration($regKey);
 
                 return [
                     'token' => $token,
+                    'expires_at' => $expiresAt?->toIso8601String(),
                     'user' => [
                         'id' => $owner->id,
                         'store_id' => $store->id,
@@ -341,6 +391,7 @@ class StoreRegistrationController extends Controller
                 'message' => 'Verifikasi berhasil! Pendaftaran toko Anda telah aktif.',
                 'access_token' => $result['token'],
                 'token_type' => 'Bearer',
+                'expires_at' => $result['expires_at'],
                 'user' => $result['user'],
                 'store' => $result['store'],
             ], 201);

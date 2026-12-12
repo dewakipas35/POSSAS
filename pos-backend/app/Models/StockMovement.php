@@ -2,12 +2,13 @@
 
 namespace App\Models;
 
+use App\Traits\BelongsToStore;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class StockMovement extends Model
 {
-    use HasFactory;
+    use HasFactory, BelongsToStore;
     protected $guarded = [];
 
     public function stockable()
