@@ -8,6 +8,7 @@ use App\Http\Requests\UpdateVoucherRequest;
 use App\Http\Resources\VoucherResource;
 use App\Models\Voucher;
 use App\Support\StoreBroadcaster;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use OpenApi\Annotations as OA;
 
@@ -127,7 +128,7 @@ class VoucherController extends Controller
         return response()->noContent();
     }
 
-    public function checkVoucher($code)
+    public function checkVoucher(Request $request, $code)
     {
         $voucher = Voucher::where('code', $code)->first();
         if (!$voucher) {
@@ -150,12 +151,17 @@ class VoucherController extends Controller
                 return response()->json(['message' => 'Voucher sudah mencapai batas maksimal penggunaan.'], 422);
             }
         }
-        return response()->json([
-            'data' => [
-                'type' => $voucher->type,
-                'value' => (float) $voucher->value,
-                'code' => $voucher->code
-            ]
-        ]);
+
+        $payload = [
+            'type' => $voucher->type,
+            'value' => (float) $voucher->value,
+            'code' => $voucher->code,
+        ];
+
+        if ($request->filled('total') && is_numeric($request->input('total'))) {
+            $payload['discount_amount'] = $voucher->calculateDiscount((float) $request->input('total'));
+        }
+
+        return response()->json(['data' => $payload]);
     }
 }

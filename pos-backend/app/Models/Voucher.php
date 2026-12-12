@@ -44,4 +44,28 @@ class Voucher extends Model
         'valid_to' => 'datetime',
         'is_active' => 'boolean',
     ];
+
+    /**
+     * Hitung nominal diskon dalam rupiah penuh (round half up), dibatasi antara 0 dan total belanja.
+     * Sumber tunggal perhitungan diskon untuk checkout maupun endpoint pengecekan voucher.
+     */
+    public function calculateDiscount(float $total): int
+    {
+        $roundedTotal = max(0, (int) round($total, 0, PHP_ROUND_HALF_UP));
+        if ($roundedTotal === 0) {
+            return 0;
+        }
+
+        if ($this->type === 'fixed') {
+            $rawDiscount = (float) $this->value;
+        } elseif ($this->type === 'percent') {
+            $rawDiscount = $roundedTotal * ((float) $this->value / 100);
+        } else {
+            return 0;
+        }
+
+        $roundedDiscount = (int) round($rawDiscount, 0, PHP_ROUND_HALF_UP);
+
+        return max(0, min($roundedTotal, $roundedDiscount));
+    }
 }

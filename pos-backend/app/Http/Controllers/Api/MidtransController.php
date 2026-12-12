@@ -18,6 +18,18 @@ use Illuminate\Support\Facades\Log;
 class MidtransController extends Controller
 {
     /**
+     * Bandingkan gross_amount Midtrans dengan final_amount transaksi setelah keduanya dibulatkan ke rupiah penuh.
+     */
+    protected function isGrossAmountMatching($grossAmount, $saleFinalAmount): bool
+    {
+        if (!is_numeric($grossAmount) || !is_numeric($saleFinalAmount)) {
+            return false;
+        }
+
+        return (int) round((float) $grossAmount, 0, PHP_ROUND_HALF_UP)
+            === (int) round((float) $saleFinalAmount, 0, PHP_ROUND_HALF_UP);
+    }
+    /**
      * Webhook Callback handler from Midtrans
      */
     public function handleCallback(Request $request, MidtransService $midtransService)
@@ -78,7 +90,7 @@ class MidtransController extends Controller
             && !in_array($sale->payment_status, ['paid', 'cancelled', 'expired', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)
         ) {
             // Validasi cepat gross_amount payload sebelum memanggil API eksternal
-            if (!is_numeric($grossAmount) || abs((float) $grossAmount - (float) $sale->final_amount) > 0.01) {
+            if (!$this->isGrossAmountMatching($grossAmount, $sale->final_amount)) {
                 Log::warning('Midtrans Webhook gross_amount mismatch rejected before status confirmation', [
                     'sale_id' => $sale->id,
                     'store_id' => $sale->store_id,
@@ -109,8 +121,7 @@ class MidtransController extends Controller
 
             $remoteIsSuccess = ($remoteTxStatus === 'settlement')
                 || ($remoteTxStatus === 'capture' && $remoteFraudStatus === 'accept');
-            $remoteGrossValid = is_numeric($remoteGrossAmount)
-                && abs((float) $remoteGrossAmount - (float) $sale->final_amount) <= 0.01;
+            $remoteGrossValid = $this->isGrossAmountMatching($remoteGrossAmount, $sale->final_amount);
 
             if (!$remoteIsSuccess || !$remoteGrossValid) {
                 Log::warning('Midtrans Status API confirmation mismatch; rejecting platform settlement', [
@@ -149,11 +160,10 @@ class MidtransController extends Controller
                 return;
             }
 
-            // Validasi kecocokan nominal gross_amount terhadap final_amount transaksi
+            // Validasi kecocokan nominal gross_amount terhadap final_amount transaksi (integer rupiah)
             if (
                 !isset($payload['gross_amount'])
-                || !is_numeric($payload['gross_amount'])
-                || abs((float) $payload['gross_amount'] - (float) $lockedSale->final_amount) > 0.01
+                || !$this->isGrossAmountMatching($payload['gross_amount'], $lockedSale->final_amount)
             ) {
                 Log::warning('Midtrans Webhook gross_amount mismatch rejected', [
                     'sale_id' => $lockedSale->id,

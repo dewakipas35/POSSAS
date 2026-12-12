@@ -132,6 +132,7 @@ class SaleController extends Controller
                     $totalAmount += $product->price * $detail['quantity'];
                     $totalCost += $product->cost * $detail['quantity'];
                 }
+                $totalAmount = (int) round($totalAmount, 0, PHP_ROUND_HALF_UP);
 
                 $voucherCode = $validatedData['voucher_code'] ?? null;
                 $discountAmount = 0;
@@ -159,27 +160,20 @@ class SaleController extends Controller
                         }
                     }
 
-                    if ($voucher->type === 'fixed') {
-                        $discountAmount = $voucher->value;
-                    } elseif ($voucher->type === 'percent') {
-                        $discountAmount = $totalAmount * ($voucher->value / 100);
-                    }
+                    $discountAmount = $voucher->calculateDiscount($totalAmount);
                 }
 
                 // Fix: Cegah diskon melebihi total belanja (menghindari total negatif)
-                if ($discountAmount > $totalAmount) {
-                    $discountAmount = $totalAmount;
-                }
-
-                $finalAmount = $totalAmount - $discountAmount;
+                $discountAmount = max(0, min($totalAmount, (int) round($discountAmount, 0, PHP_ROUND_HALF_UP)));
+                $finalAmount = (int) ($totalAmount - $discountAmount);
 
                 // Ambil tarif PPN khusus toko ini (mendukung toko non-PPN 0% / custom)
                 $store = $request->user()->store;
                 $ppnPercentage = ($store && $store->tax_rate_percent !== null) ? (float) $store->tax_rate_percent : 0;
                 if ($ppnPercentage > 0) {
                     $taxRate = $ppnPercentage / 100;
-                    $baseAmount = round($finalAmount / (1 + $taxRate));
-                    $taxAmount = $finalAmount - $baseAmount;
+                    $baseAmount = (int) round($finalAmount / (1 + $taxRate), 0, PHP_ROUND_HALF_UP);
+                    $taxAmount = (int) ($finalAmount - $baseAmount);
                 } else {
                     $taxAmount = 0;
                     $baseAmount = $finalAmount;
