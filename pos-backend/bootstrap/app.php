@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\HttpEtagMiddleware;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -30,6 +31,26 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->appendToGroup('api', HttpEtagMiddleware::class);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        $exceptions->render(function (LockTimeoutException $e, Request $request) {
+            $isOtpPath = $request->is(
+                'api/*/auth/forgot-password',
+                'api/*/auth/verify-reset-otp',
+                'api/*/auth/reset-password',
+                'api/*/register-store/verify-otp',
+                'api/*/users/*'
+            );
+
+            if ($isOtpPath) {
+                return response()->json([
+                    'message' => 'Permintaan verifikasi sedang diproses. Silakan coba lagi beberapa saat.',
+                ], 429, ['Retry-After' => '5']);
+            }
+
+            return response()->json([
+                'message' => 'Layanan sedang sibuk memproses permintaan lain. Silakan coba lagi sebentar lagi.',
+            ], 503, ['Retry-After' => '5']);
+        });
+
         $exceptions->shouldRenderJsonWhen(function (Request $request, Throwable $e) {
             return $request->is('api/*', 'broadcasting/*') || $request->expectsJson();
         });
