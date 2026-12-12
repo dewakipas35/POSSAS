@@ -25,6 +25,7 @@ class PayoutRequest extends Model
         'status',
         'payout_type',
         'idempotency_key',
+        'iris_reference_no',
         'reference_note',
         'processed_by',
         'processed_at',

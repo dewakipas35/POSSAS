@@ -567,34 +567,75 @@ class PayoutController extends Controller
             ], Response::HTTP_BAD_GATEWAY);
         }
 
-        // Langkah 3: Finalisasi status completed + catat jurnal akuntansi dalam transaksi DB
+        // Langkah 3: Finalisasi status berdasarkan status aktual dari Midtrans IRIS.
+        // HANYA set 'completed' + posting jurnal jika status respons IRIS benar-benar 'completed'.
+        $irisStatus = strtolower(trim((string) ($disburseResult['status'] ?? 'queued')));
+        $refNo = (string) ($disburseResult['reference_no'] ?? $lockedPayout->idempotency_key);
+
         try {
-            $completedPayout = DB::transaction(function () use ($id, $disburseResult) {
+            $finalPayout = DB::transaction(function () use ($id, $irisStatus, $refNo) {
                 $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($id);
 
-                $payout->update([
-                    'status' => 'completed',
-                    'reference_note' => "Transfer Otomatis Midtrans IRIS (Ref: {$disburseResult['reference_no']})",
-                    'processed_by' => Auth::id(),
-                    'processed_at' => now(),
-                ]);
+                if ($irisStatus === 'completed') {
+                    $payout->update([
+                        'status' => 'completed',
+                        'iris_reference_no' => $refNo,
+                        'reference_note' => "Transfer Otomatis Midtrans IRIS (Ref: {$refNo})",
+                        'processed_by' => Auth::id(),
+                        'processed_at' => now(),
+                    ]);
 
-                $this->recordPayoutJournals($payout);
+                    $this->recordPayoutJournals($payout);
 
-                DB::afterCommit(function () use ($payout) {
-                    StoreBroadcaster::dispatch(
-                        $payout->store_id,
-                        StoreBroadcaster::EVENT_FINANCE_UPDATED,
-                        'payouts',
-                        'disbursed',
-                        $payout->id
-                    );
-                });
+                    DB::afterCommit(function () use ($payout) {
+                        StoreBroadcaster::dispatch(
+                            $payout->store_id,
+                            StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                            'payouts',
+                            'disbursed',
+                            $payout->id
+                        );
+                    });
+                } elseif ($irisStatus === 'failed') {
+                    $payout->update([
+                        'status' => 'rejected',
+                        'iris_reference_no' => $refNo,
+                        'reference_note' => "Transfer Midtrans IRIS GAGAL (Ref: {$refNo})",
+                        'processed_by' => Auth::id(),
+                        'processed_at' => now(),
+                    ]);
+
+                    DB::afterCommit(function () use ($payout) {
+                        StoreBroadcaster::dispatch(
+                            $payout->store_id,
+                            StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                            'payouts',
+                            'rejected',
+                            $payout->id
+                        );
+                    });
+                } else {
+                    // Status 'queued' / 'processed' -> tetap 'processing', simpan reference_no, BELUM catat jurnal
+                    $payout->update([
+                        'status' => 'processing',
+                        'iris_reference_no' => $refNo,
+                        'reference_note' => "Menunggu konfirmasi Midtrans IRIS (Status: {$irisStatus}, Ref: {$refNo})",
+                    ]);
+
+                    DB::afterCommit(function () use ($payout) {
+                        StoreBroadcaster::dispatch(
+                            $payout->store_id,
+                            StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                            'payouts',
+                            'processing',
+                            $payout->id
+                        );
+                    });
+                }
 
                 return $payout->fresh()->load(['store', 'user']);
             });
         } catch (\Throwable $e) {
-            $refNo = $disburseResult['reference_no'] ?? 'UNKNOWN';
             Log::critical('[IRIS_DISBURSEMENT_DB_FINALIZE_FAILED] Transfer Midtrans IRIS BERHASIL namun finalisasi DB/jurnal gagal! Reference wajib direkonsiliasi.', [
                 'payout_id' => $lockedPayout->id,
                 'store_id' => $lockedPayout->store_id,
@@ -609,6 +650,7 @@ class PayoutController extends Controller
                     ->where('id', $id)
                     ->update([
                         'status' => 'needs_reconciliation',
+                        'iris_reference_no' => $refNo,
                         'reference_note' => "PERLU REKONSILIASI: Transfer IRIS BERHASIL (Ref: {$refNo}, Idempotency: {$lockedPayout->idempotency_key}) namun gagal finalisasi DB/jurnal: {$e->getMessage()}",
                         'processed_by' => Auth::id(),
                         'processed_at' => now(),
@@ -624,11 +666,121 @@ class PayoutController extends Controller
             ], Response::HTTP_INTERNAL_SERVER_ERROR);
         }
 
+        $msg = match ($finalPayout->status) {
+            'completed' => "Dana sebesar Rp " . number_format($finalPayout->amount, 0, ',', '.') . " berhasil ditransfer otomatis ke rekening {$finalPayout->bank_name} ({$finalPayout->account_number}) a.n {$finalPayout->account_holder} via Midtrans IRIS!",
+            'rejected' => "Transfer Midtrans IRIS gagal (Ref: {$refNo}). Saldo toko telah dikembalikan.",
+            default => "Permintaan transfer dikirim ke Midtrans IRIS dengan status '{$irisStatus}' (Ref: {$refNo}). Gunakan Sinkronisasi IRIS untuk memfinalisasi setelah selesai.",
+        };
+
         return response()->json([
-            'message' => "Dana sebesar Rp " . number_format($completedPayout->amount, 0, ',', '.') . " berhasil ditransfer otomatis ke rekening {$completedPayout->bank_name} ({$completedPayout->account_number}) a.n {$completedPayout->account_holder} via Midtrans IRIS!",
-            'data' => $completedPayout,
+            'message' => $msg,
+            'data' => $finalPayout,
             'disbursement' => $disburseResult
         ]);
+    }
+
+    /**
+     * [Developer Portal] Sinkronkan status payout IRIS yang masih 'processing' via GET /payouts/{reference_no}.
+     */
+    public function syncIrisPayout(Request $request, $id, MidtransIrisService $irisService)
+    {
+        $payout = PayoutRequest::withoutGlobalScopes()->findOrFail($id);
+
+        if ($payout->status !== 'processing') {
+            return response()->json([
+                'message' => 'Hanya payout berstatus processing yang dapat disinkronkan dengan Midtrans IRIS.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        if (empty($payout->iris_reference_no)) {
+            return response()->json([
+                'message' => 'Payout ini tidak memiliki nomor referensi IRIS (iris_reference_no). Gunakan fitur rekonsiliasi manual.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        try {
+            $syncResult = $this->syncSingleIrisPayout($payout, $irisService, Auth::id());
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Gagal menyinkronkan status payout dari Midtrans IRIS: ' . $e->getMessage(),
+            ], Response::HTTP_BAD_GATEWAY);
+        }
+
+        return response()->json([
+            'message' => $syncResult['message'],
+            'iris_status' => $syncResult['iris_status'],
+            'data' => $syncResult['payout']->load(['store', 'user']),
+        ]);
+    }
+
+    /**
+     * Helper sinkronisasi satu payout IRIS (dipakai oleh endpoint API dan Artisan command payouts:sync-iris).
+     */
+    public function syncSingleIrisPayout(PayoutRequest $payout, MidtransIrisService $irisService, ?int $actorId = null): array
+    {
+        $details = $irisService->getPayoutDetails((string) $payout->iris_reference_no);
+        $irisStatus = strtolower(trim((string) ($details['status'] ?? 'processing')));
+        $refNo = (string) ($details['reference_no'] ?? $payout->iris_reference_no);
+        $errDetail = $details['error_message'] ?? null;
+
+        $updated = DB::transaction(function () use ($payout, $irisStatus, $refNo, $errDetail, $actorId) {
+            $locked = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($payout->id);
+            if ($locked->status !== 'processing') {
+                return $locked;
+            }
+
+            if ($irisStatus === 'completed') {
+                $locked->update([
+                    'status' => 'completed',
+                    'reference_note' => "Transfer Otomatis Midtrans IRIS Terkonfirmasi (Ref: {$refNo})",
+                    'processed_by' => $actorId ?? $locked->processed_by,
+                    'processed_at' => now(),
+                ]);
+                $this->recordPayoutJournals($locked);
+
+                DB::afterCommit(function () use ($locked) {
+                    StoreBroadcaster::dispatch(
+                        $locked->store_id,
+                        StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                        'payouts',
+                        'completed',
+                        $locked->id
+                    );
+                });
+            } elseif ($irisStatus === 'failed') {
+                $note = "Transfer Midtrans IRIS GAGAL (Ref: {$refNo})" . ($errDetail ? " - {$errDetail}" : '');
+                $locked->update([
+                    'status' => 'rejected',
+                    'reference_note' => $note,
+                    'processed_by' => $actorId ?? $locked->processed_by,
+                    'processed_at' => now(),
+                ]);
+
+                DB::afterCommit(function () use ($locked) {
+                    StoreBroadcaster::dispatch(
+                        $locked->store_id,
+                        StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                        'payouts',
+                        'rejected',
+                        $locked->id
+                    );
+                });
+            }
+
+            return $locked->fresh();
+        });
+
+        $message = match ($updated->status) {
+            'completed' => "Payout #{$updated->id} terkonfirmasi selesai (completed) di IRIS dan jurnal telah dicatat.",
+            'rejected' => "Payout #{$updated->id} gagal di IRIS (rejected) dan saldo toko telah dibebaskan.",
+            default => "Payout #{$updated->id} masih diproses di Midtrans IRIS (status: {$irisStatus}).",
+        };
+
+        return [
+            'iris_status' => $irisStatus,
+            'payout' => $updated,
+            'message' => $message,
+        ];
     }
 
     /**

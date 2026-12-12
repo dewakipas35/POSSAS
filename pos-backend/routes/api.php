@@ -63,6 +63,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/developer/payouts', [PayoutController::class, 'getDeveloperPayouts']);
         Route::post('/developer/payouts/{id}/process', [PayoutController::class, 'processDeveloperPayout']);
         Route::post('/developer/payouts/{id}/disburse-iris', [PayoutController::class, 'disburseIrisPayout']);
+        Route::post('/developer/payouts/{id}/sync-iris', [PayoutController::class, 'syncIrisPayout']);
         Route::post('/developer/payouts/{id}/resolve', [PayoutController::class, 'resolveReconciliation']);
     });
 

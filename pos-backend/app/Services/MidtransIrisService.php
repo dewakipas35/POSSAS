@@ -177,9 +177,10 @@ class MidtransIrisService
 
         $result = $response->json();
         $payoutData = $result['payouts'][0] ?? [];
+        $irisStatus = strtolower(trim((string) ($payoutData['status'] ?? 'queued')));
 
         return [
-            'status' => $payoutData['status'] ?? 'completed',
+            'status' => $irisStatus !== '' ? $irisStatus : 'queued',
             'reference_no' => $payoutData['reference_no'] ?? $idempotencyKey,
             'idempotency_key' => $idempotencyKey,
             'amount' => $amountFormatted,
@@ -187,7 +188,69 @@ class MidtransIrisService
             'account' => $payout->account_number,
             'account_holder' => $payout->account_holder,
             'is_demo' => false,
-            'message' => 'Transfer dana otomatis berhasil diproses oleh Midtrans IRIS.'
+            'message' => $irisStatus === 'completed'
+                ? 'Transfer dana otomatis berhasil diselesaikan oleh Midtrans IRIS.'
+                : "Permintaan transfer diterima Midtrans IRIS dengan status '{$irisStatus}'.",
+        ];
+    }
+
+    /**
+     * Ambil detail & status terkini payout dari Midtrans IRIS (GET /payouts/{reference_no}).
+     */
+    public function getPayoutDetails(string $referenceNo): array
+    {
+        $ref = trim($referenceNo);
+        if ($ref === '') {
+            throw new \RuntimeException('Reference number IRIS kosong.', self::ERROR_CONFIG);
+        }
+
+        if ($this->isInvalidOrTestKey()) {
+            if (!$this->isDemoSimulationAllowed()) {
+                throw new \RuntimeException(
+                    'Konfigurasi API Key Midtrans IRIS kosong atau tidak valid untuk sinkronisasi status payout.',
+                    self::ERROR_CONFIG
+                );
+            }
+
+            return [
+                'reference_no' => $ref,
+                'status' => 'completed',
+                'error_message' => null,
+                'is_demo' => true,
+                'raw' => ['reference_no' => $ref, 'status' => 'completed'],
+            ];
+        }
+
+        try {
+            $response = Http::withBasicAuth($this->apiKey, '')
+                ->withHeaders([
+                    'Accept' => 'application/json',
+                ])
+                ->timeout(15)
+                ->get("{$this->baseUrl}/payouts/{$ref}");
+        } catch (ConnectionException $e) {
+            Log::warning("Midtrans IRIS getPayoutDetails timeout/network error for {$ref}: " . $e->getMessage());
+            throw $e;
+        }
+
+        if (!$response->successful()) {
+            $httpStatus = $response->status();
+            $detail = $response->json('error_message') ?: $response->body();
+            throw new \RuntimeException(
+                "Gagal mengambil status payout IRIS (HTTP {$httpStatus}): {$detail}",
+                $httpStatus >= 400 && $httpStatus < 500 ? self::ERROR_CLIENT_REJECTED : self::ERROR_UNCERTAIN_NETWORK
+            );
+        }
+
+        $body = $response->json();
+        $status = strtolower(trim((string) ($body['status'] ?? 'processing')));
+
+        return [
+            'reference_no' => (string) ($body['reference_no'] ?? $ref),
+            'status' => $status !== '' ? $status : 'processing',
+            'error_message' => $body['error_message'] ?? null,
+            'is_demo' => false,
+            'raw' => is_array($body) ? $body : [],
         ];
     }
 
