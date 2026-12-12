@@ -112,246 +112,273 @@ class SaleController extends Controller
     public function store(StoreSaleRequest $request)
     {
         $validatedData = $request->validated();
-        $midtransFailureMessage = null;
+        $isMidtrans = false;
 
-        try {
-            $sale = DB::transaction(function () use ($validatedData, $request, &$midtransFailureMessage) {
-                $productIds = collect($validatedData['details'])->pluck('product_id');
-                // Gunakan lockForUpdate() untuk mengunci row produk selama transaksi (mencegah race condition)
-                $products = Product::whereIn('id', $productIds)->lockForUpdate()->get()->keyBy('id');
-                $totalAmount = 0;
-                $totalCost = 0;
-                foreach ($validatedData['details'] as $detail) {
-                    $product = $products->get($detail['product_id']);
-                    if (!$product) {
-                        abort(422, 'Produk tidak ditemukan atau sudah dihapus.');
-                    }
-                    if ($product->stock < $detail['quantity']) {
-                        abort(422, "Stok {$product->name} tidak cukup.");
-                    }
-                    $totalAmount += $product->price * $detail['quantity'];
-                    $totalCost += $product->cost * $detail['quantity'];
+        // Fase A (DB::transaction): validasi stok, lock voucher, buat sale (+ midtrans_order_id untuk Midtrans), lalu COMMIT.
+        $sale = DB::transaction(function () use ($validatedData, $request, &$isMidtrans) {
+            $productIds = collect($validatedData['details'])->pluck('product_id');
+            // Gunakan lockForUpdate() untuk mengunci row produk selama transaksi (mencegah race condition)
+            $products = Product::whereIn('id', $productIds)->lockForUpdate()->get()->keyBy('id');
+            $totalAmount = 0;
+            $totalCost = 0;
+            foreach ($validatedData['details'] as $detail) {
+                $product = $products->get($detail['product_id']);
+                if (!$product) {
+                    abort(422, 'Produk tidak ditemukan atau sudah dihapus.');
                 }
-                $totalAmount = (int) round($totalAmount, 0, PHP_ROUND_HALF_UP);
+                if ($product->stock < $detail['quantity']) {
+                    abort(422, "Stok {$product->name} tidak cukup.");
+                }
+                $totalAmount += $product->price * $detail['quantity'];
+                $totalCost += $product->cost * $detail['quantity'];
+            }
+            $totalAmount = (int) round($totalAmount, 0, PHP_ROUND_HALF_UP);
 
-                $voucherCode = $validatedData['voucher_code'] ?? null;
-                $discountAmount = 0;
-                if ($voucherCode) {
-                    // Fix: Kunci row voucher untuk mencegah race condition batas penggunaan
-                    $voucher = Voucher::where('code', $voucherCode)->lockForUpdate()->first();
-                    if (!$voucher) {
-                        abort(422, 'Voucher tidak valid atau tidak ditemukan.');
+            $voucherCode = $validatedData['voucher_code'] ?? null;
+            $discountAmount = 0;
+            if ($voucherCode) {
+                // Fix: Kunci row voucher untuk mencegah race condition batas penggunaan
+                $voucher = Voucher::where('code', $voucherCode)->lockForUpdate()->first();
+                if (!$voucher) {
+                    abort(422, 'Voucher tidak valid atau tidak ditemukan.');
+                }
+                if (!$voucher->is_active) {
+                    abort(422, 'Voucher sudah tidak aktif.');
+                }
+                if ($voucher->valid_from && now()->lt($voucher->valid_from)) {
+                    abort(422, 'Voucher belum berlaku.');
+                }
+                if ($voucher->valid_to && now()->gt($voucher->valid_to)) {
+                    abort(422, 'Voucher sudah kedaluwarsa.');
+                }
+                if ($voucher->max_uses !== null) {
+                    $usedCount = \App\Models\Sale::where('voucher_code', $voucherCode)
+                        ->whereNotIn('payment_status', ['expired', 'cancelled'])
+                        ->count();
+                    if ($usedCount >= $voucher->max_uses) {
+                        abort(422, 'Voucher sudah mencapai batas maksimal penggunaan.');
                     }
-                    if (!$voucher->is_active) {
-                        abort(422, 'Voucher sudah tidak aktif.');
-                    }
-                    if ($voucher->valid_from && now()->lt($voucher->valid_from)) {
-                        abort(422, 'Voucher belum berlaku.');
-                    }
-                    if ($voucher->valid_to && now()->gt($voucher->valid_to)) {
-                        abort(422, 'Voucher sudah kedaluwarsa.');
-                    }
-                    if ($voucher->max_uses !== null) {
-                        $usedCount = \App\Models\Sale::where('voucher_code', $voucherCode)
-                            ->whereNotIn('payment_status', ['expired', 'cancelled'])
-                            ->count();
-                        if ($usedCount >= $voucher->max_uses) {
-                            abort(422, 'Voucher sudah mencapai batas maksimal penggunaan.');
-                        }
-                    }
-
-                    $discountAmount = $voucher->calculateDiscount($totalAmount);
                 }
 
-                // Fix: Cegah diskon melebihi total belanja (menghindari total negatif)
-                $discountAmount = max(0, min($totalAmount, (int) round($discountAmount, 0, PHP_ROUND_HALF_UP)));
-                $finalAmount = (int) ($totalAmount - $discountAmount);
+                $discountAmount = $voucher->calculateDiscount($totalAmount);
+            }
 
-                // Ambil tarif PPN khusus toko ini (mendukung toko non-PPN 0% / custom)
-                $store = $request->user()->store;
-                $ppnPercentage = ($store && $store->tax_rate_percent !== null) ? (float) $store->tax_rate_percent : 0;
-                if ($ppnPercentage > 0) {
-                    $taxRate = $ppnPercentage / 100;
-                    $baseAmount = (int) round($finalAmount / (1 + $taxRate), 0, PHP_ROUND_HALF_UP);
-                    $taxAmount = (int) ($finalAmount - $baseAmount);
-                } else {
-                    $taxAmount = 0;
-                    $baseAmount = $finalAmount;
+            // Fix: Cegah diskon melebihi total belanja (menghindari total negatif)
+            $discountAmount = max(0, min($totalAmount, (int) round($discountAmount, 0, PHP_ROUND_HALF_UP)));
+            $finalAmount = (int) ($totalAmount - $discountAmount);
+
+            // Ambil tarif PPN khusus toko ini (mendukung toko non-PPN 0% / custom)
+            $store = $request->user()->store;
+            $ppnPercentage = ($store && $store->tax_rate_percent !== null) ? (float) $store->tax_rate_percent : 0;
+            if ($ppnPercentage > 0) {
+                $taxRate = $ppnPercentage / 100;
+                $baseAmount = (int) round($finalAmount / (1 + $taxRate), 0, PHP_ROUND_HALF_UP);
+                $taxAmount = (int) ($finalAmount - $baseAmount);
+            } else {
+                $taxAmount = 0;
+                $baseAmount = $finalAmount;
+            }
+
+            $activeSession = \App\Models\CashierSession::where('user_id', $request->user()->id)->where('status', 'open')->first();
+            if (!$activeSession) {
+                abort(403, 'Anda belum membuka sesi kasir.');
+            }
+
+            $paymentMethod = \App\Models\PaymentMethod::findOrFail($validatedData['payment_method_id']);
+            // Deteksi payment gateway HANYA berdasarkan flag eksplisit is_gateway (bukan nama metode)
+            $isMidtrans = $paymentMethod->isGateway();
+            $paymentStatus = $isMidtrans ? 'pending' : 'paid';
+
+            $sale = Sale::create([
+                'user_id' => $request->user()->id,
+                'cashier_session_id' => $activeSession->id,
+                'payment_method_id' => $validatedData['payment_method_id'],
+                'total_amount' => $totalAmount,
+                'voucher_code' => $voucherCode,
+                'discount_amount' => $discountAmount,
+                'tax_amount' => $taxAmount,
+                'final_amount' => $finalAmount,
+                'payment_status' => $paymentStatus,
+            ]);
+
+            if ($isMidtrans) {
+                $midtransService = app(\App\Services\MidtransService::class);
+                $midtransService->forStore($sale->store_id);
+                $sale->midtrans_order_id = 'POS-' . $sale->id . '-' . time();
+                $sale->gateway_type = $midtransService->isCustomStore() ? 'store_custom' : 'platform_developer';
+                $sale->save();
+            }
+
+            $saleDetailsData = [];
+            foreach ($validatedData['details'] as $detail) {
+                $product = $products->get($detail['product_id']);
+                $saleDetailsData[] = [
+                    'product_id' => $product->id,
+                    'quantity' => $detail['quantity'],
+                    'price_per_unit' => $product->price,
+                    'cost_per_unit' => $product->cost ?? 0,
+                    'subtotal' => $product->price * $detail['quantity']
+                ];
+            }
+            $createdDetails = $sale->details()->createMany($saleDetailsData);
+
+            // Potong stok produk & catat mutasi stok HANYA jika pembayaran sudah lunas (Tunai / Non-Midtrans)
+            // Untuk QRIS / Midtrans, pemotongan stok dilakukan saat pembayaran terkonfirmasi berhasil (PAID)
+            if (!$isMidtrans) {
+                foreach ($createdDetails as $detail) {
+                    $product = $products->get($detail->product_id);
+                    $product->decrement('stock', $detail->quantity);
+                    StockMovement::create([
+                        'stockable_id' => $product->id,
+                        'stockable_type' => Product::class,
+                        'movement_type' => 'OUT',
+                        'quantity' => $detail['quantity'],
+                        'sourceable_id' => $sale->id,
+                        'sourceable_type' => Sale::class
+                    ]);
                 }
 
-                $activeSession = \App\Models\CashierSession::where('user_id', $request->user()->id)->where('status', 'open')->first();
-                if (!$activeSession) {
-                    abort(403, 'Anda belum membuka sesi kasir.');
-                }
+                // Untuk non-Midtrans (Tunai / EDC Langsung), buat jurnal akuntansi saat ini juga
+                // Definisi seragam pembayaran tunai: HANYA berdasarkan type === 'cash'
+                $currentStoreId = $activeSession->user->store_id ?? $request->user()->store_id;
+                $targetAccountCode = $paymentMethod->isCash() ? '1101' : '1102';
 
-                $paymentMethod = \App\Models\PaymentMethod::findOrFail($validatedData['payment_method_id']);
-                // Deteksi payment gateway HANYA berdasarkan flag eksplisit is_gateway (bukan nama metode)
-                $isMidtrans = $paymentMethod->isGateway();
-                $paymentStatus = $isMidtrans ? 'pending' : 'paid';
+                // Ambil seluruh akun yang dibutuhkan dalam 1 query (bukan 6 query terpisah)
+                $accountsByCode = Account::where('store_id', $currentStoreId)
+                    ->whereIn('code', array_unique([$targetAccountCode, '1101', '4101', '5103', '2102', '5101', '1103']))
+                    ->get()
+                    ->keyBy('code');
 
-                $sale = Sale::create([
-                    'user_id' => $request->user()->id,
-                    'cashier_session_id' => $activeSession->id,
-                    'payment_method_id' => $validatedData['payment_method_id'],
-                    'total_amount' => $totalAmount,
-                    'voucher_code' => $voucherCode,
-                    'discount_amount' => $discountAmount,
-                    'tax_amount' => $taxAmount,
-                    'final_amount' => $finalAmount,
-                    'payment_status' => $paymentStatus,
+                $assetAccount = $accountsByCode->get($targetAccountCode) ?? $accountsByCode->get('1101') ?? Account::where('code', '1101')->where('store_id', $currentStoreId)->firstOrFail();
+                $revenueAccount = $accountsByCode->get('4101') ?? Account::where('code', '4101')->where('store_id', $currentStoreId)->firstOrFail();
+                $discountAccount = $accountsByCode->get('5103') ?? Account::where('code', '5103')->where('store_id', $currentStoreId)->firstOrFail();
+                $taxAccount = $accountsByCode->get('2102') ?? Account::where('code', '2102')->where('store_id', $currentStoreId)->firstOrFail();
+                $cogsAccount = $accountsByCode->get('5101') ?? Account::where('code', '5101')->where('store_id', $currentStoreId)->firstOrFail();
+                $stockAccount = $accountsByCode->get('1103') ?? Account::where('code', '1103')->where('store_id', $currentStoreId)->firstOrFail();
+
+                $grossRevenue = $totalAmount - $taxAmount;
+
+                JournalEntry::create([
+                    'account_id' => $assetAccount->id,
+                    'date' => now(),
+                    'debit' => $finalAmount,
+                    'credit' => 0,
+                    'description' => "Penjualan #{$sale->id}",
+                    'journalable_id' => $sale->id,
+                    'journalable_type' => Sale::class
                 ]);
 
-                $saleDetailsData = [];
-                foreach ($validatedData['details'] as $detail) {
-                    $product = $products->get($detail['product_id']);
-                    $saleDetailsData[] = [
-                        'product_id' => $product->id,
-                        'quantity' => $detail['quantity'],
-                        'price_per_unit' => $product->price,
-                        'cost_per_unit' => $product->cost ?? 0,
-                        'subtotal' => $product->price * $detail['quantity']
-                    ];
-                }
-                $createdDetails = $sale->details()->createMany($saleDetailsData);
-
-                // Potong stok produk & catat mutasi stok HANYA jika pembayaran sudah lunas (Tunai / Non-Midtrans)
-                // Untuk QRIS / Midtrans, pemotongan stok dilakukan saat pembayaran terkonfirmasi berhasil (PAID)
-                if (!$isMidtrans) {
-                    foreach ($createdDetails as $detail) {
-                        $product = $products->get($detail->product_id);
-                        $product->decrement('stock', $detail->quantity);
-                        StockMovement::create([
-                            'stockable_id' => $product->id,
-                            'stockable_type' => Product::class,
-                            'movement_type' => 'OUT',
-                            'quantity' => $detail['quantity'],
-                            'sourceable_id' => $sale->id,
-                            'sourceable_type' => Sale::class
-                        ]);
-                    }
-                }
-
-                // Jika Midtrans, generate Snap Token; jika gagal, rollback seluruh DB::transaction agar tidak ada sale pending menggantung atau kuota voucher terpakai
-                $snapData = null;
-                if ($isMidtrans) {
-                    try {
-                        $midtransService = app(\App\Services\MidtransService::class);
-                        $snapData = $midtransService->createSnapTransaction($sale->load('details.product'));
-                        if (empty($snapData['token']) || empty($snapData['order_id'])) {
-                            throw new \RuntimeException('Gateway pembayaran tidak mengembalikan token transaksi yang valid.');
-                        }
-                        $sale->midtrans_order_id = $snapData['order_id'];
-                        $sale->midtrans_snap_token = $snapData['token'];
-                        $sale->gateway_type = $midtransService->isCustomStore() ? 'store_custom' : 'platform_developer';
-                        $sale->save();
-                    } catch (\Throwable $e) {
-                        \Illuminate\Support\Facades\Log::error('Gagal generate Midtrans token (transaksi di-rollback): ' . $e->getMessage(), [
-                            'store_id' => $sale->store_id ?? null,
-                            'user_id' => $request->user()->id ?? null,
-                            'voucher_code' => $voucherCode,
-                        ]);
-                        $midtransFailureMessage = $e->getMessage() ?: 'Gateway pembayaran tidak merespons.';
-                        throw $e;
-                    }
-                } else {
-                    // Untuk non-Midtrans (Tunai / EDC Langsung), buat jurnal akuntansi saat ini juga
-                    // Definisi seragam pembayaran tunai: HANYA berdasarkan type === 'cash'
-                    $currentStoreId = $activeSession->user->store_id ?? $request->user()->store_id;
-                    $targetAccountCode = $paymentMethod->isCash() ? '1101' : '1102';
-
-                    // Ambil seluruh akun yang dibutuhkan dalam 1 query (bukan 6 query terpisah)
-                    $accountsByCode = Account::where('store_id', $currentStoreId)
-                        ->whereIn('code', array_unique([$targetAccountCode, '1101', '4101', '5103', '2102', '5101', '1103']))
-                        ->get()
-                        ->keyBy('code');
-
-                    $assetAccount = $accountsByCode->get($targetAccountCode) ?? $accountsByCode->get('1101') ?? Account::where('code', '1101')->where('store_id', $currentStoreId)->firstOrFail();
-                    $revenueAccount = $accountsByCode->get('4101') ?? Account::where('code', '4101')->where('store_id', $currentStoreId)->firstOrFail();
-                    $discountAccount = $accountsByCode->get('5103') ?? Account::where('code', '5103')->where('store_id', $currentStoreId)->firstOrFail();
-                    $taxAccount = $accountsByCode->get('2102') ?? Account::where('code', '2102')->where('store_id', $currentStoreId)->firstOrFail();
-                    $cogsAccount = $accountsByCode->get('5101') ?? Account::where('code', '5101')->where('store_id', $currentStoreId)->firstOrFail();
-                    $stockAccount = $accountsByCode->get('1103') ?? Account::where('code', '1103')->where('store_id', $currentStoreId)->firstOrFail();
-
-                    $grossRevenue = $totalAmount - $taxAmount;
-
+                if ($discountAmount > 0) {
                     JournalEntry::create([
-                        'account_id' => $assetAccount->id,
+                        'account_id' => $discountAccount->id,
                         'date' => now(),
-                        'debit' => $finalAmount,
+                        'debit' => $discountAmount,
                         'credit' => 0,
-                        'description' => "Penjualan #{$sale->id}",
+                        'description' => "Diskon Penjualan #{$sale->id}",
                         'journalable_id' => $sale->id,
                         'journalable_type' => Sale::class
                     ]);
+                }
 
-                    if ($discountAmount > 0) {
-                        JournalEntry::create([
-                            'account_id' => $discountAccount->id,
-                            'date' => now(),
-                            'debit' => $discountAmount,
-                            'credit' => 0,
-                            'description' => "Diskon Penjualan #{$sale->id}",
-                            'journalable_id' => $sale->id,
-                            'journalable_type' => Sale::class
-                        ]);
-                    }
+                JournalEntry::create([
+                    'account_id' => $revenueAccount->id,
+                    'date' => now(),
+                    'debit' => 0,
+                    'credit' => $grossRevenue,
+                    'description' => "Penjualan #{$sale->id}",
+                    'journalable_id' => $sale->id,
+                    'journalable_type' => Sale::class
+                ]);
 
+                if ($taxAmount > 0) {
                     JournalEntry::create([
-                        'account_id' => $revenueAccount->id,
+                        'account_id' => $taxAccount->id,
                         'date' => now(),
                         'debit' => 0,
-                        'credit' => $grossRevenue,
-                        'description' => "Penjualan #{$sale->id}",
+                        'credit' => $taxAmount,
+                        'description' => "PPN Penjualan #{$sale->id}",
+                        'journalable_id' => $sale->id,
+                        'journalable_type' => Sale::class
+                    ]);
+                }
+
+                if ($totalCost > 0) {
+                    JournalEntry::create([
+                        'account_id' => $cogsAccount->id,
+                        'date' => now(),
+                        'debit' => $totalCost,
+                        'credit' => 0,
+                        'description' => "HPP Penjualan #{$sale->id}",
                         'journalable_id' => $sale->id,
                         'journalable_type' => Sale::class
                     ]);
 
-                    if ($taxAmount > 0) {
-                        JournalEntry::create([
-                            'account_id' => $taxAccount->id,
-                            'date' => now(),
-                            'debit' => 0,
-                            'credit' => $taxAmount,
-                            'description' => "PPN Penjualan #{$sale->id}",
-                            'journalable_id' => $sale->id,
-                            'journalable_type' => Sale::class
-                        ]);
-                    }
-
-                    if ($totalCost > 0) {
-                        JournalEntry::create([
-                            'account_id' => $cogsAccount->id,
-                            'date' => now(),
-                            'debit' => $totalCost,
-                            'credit' => 0,
-                            'description' => "HPP Penjualan #{$sale->id}",
-                            'journalable_id' => $sale->id,
-                            'journalable_type' => Sale::class
-                        ]);
-
-                        JournalEntry::create([
-                            'account_id' => $stockAccount->id,
-                            'date' => now(),
-                            'debit' => 0,
-                            'credit' => $totalCost,
-                            'description' => "HPP Penjualan #{$sale->id}",
-                            'journalable_id' => $sale->id,
-                            'journalable_type' => Sale::class
-                        ]);
-                    }
+                    JournalEntry::create([
+                        'account_id' => $stockAccount->id,
+                        'date' => now(),
+                        'debit' => 0,
+                        'credit' => $totalCost,
+                        'description' => "HPP Penjualan #{$sale->id}",
+                        'journalable_id' => $sale->id,
+                        'journalable_type' => Sale::class
+                    ]);
                 }
+            }
 
-                $sale->snap_data = $snapData;
-                return $sale;
-            });
-        } catch (\Throwable $e) {
-            if ($midtransFailureMessage !== null) {
+            return $sale;
+        });
+
+        // Fase B (di luar DB::transaction): panggil Midtrans Snap menggunakan order_id yang sudah committed
+        $snapData = null;
+        if ($isMidtrans) {
+            try {
+                $midtransService = app(\App\Services\MidtransService::class);
+                $snapData = $midtransService->createSnapTransaction($sale->load('details.product'));
+                if (empty($snapData['token']) || empty($snapData['order_id'])) {
+                    throw new \RuntimeException('Gateway pembayaran tidak mengembalikan token transaksi yang valid.');
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::error('Gagal generate Midtrans Snap token (sale ditandai cancelled): ' . $e->getMessage(), [
+                    'sale_id' => $sale->id,
+                    'order_id' => $sale->midtrans_order_id,
+                    'store_id' => $sale->store_id ?? null,
+                    'user_id' => $request->user()->id ?? null,
+                    'voucher_code' => $sale->voucher_code,
+                    'reason' => $e->getMessage(),
+                ]);
+
+                DB::transaction(function () use ($sale) {
+                    $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
+                    if ($lockedSale && $lockedSale->payment_status === 'pending') {
+                        $lockedSale->payment_status = 'cancelled';
+                        $lockedSale->save();
+                    }
+                });
+
                 return response()->json([
-                    'message' => 'Gagal menghubungi gateway pembayaran Midtrans. Transaksi dibatalkan secara otomatis: ' . $midtransFailureMessage,
+                    'message' => 'Gagal menghubungi gateway pembayaran Midtrans. Transaksi dibatalkan secara otomatis: ' . ($e->getMessage() ?: 'Gateway pembayaran tidak merespons.'),
                 ], Response::HTTP_BAD_GATEWAY);
             }
-            throw $e;
+
+            try {
+                $sale->midtrans_order_id = $snapData['order_id'];
+                $sale->midtrans_snap_token = $snapData['token'];
+                $sale->gateway_type = $midtransService->isCustomStore() ? 'store_custom' : 'platform_developer';
+                $sale->save();
+            } catch (\Throwable $saveErr) {
+                \Illuminate\Support\Facades\Log::critical('[MIDTRANS_SNAP_TOKEN_PERSIST_FAILED] Snap token berhasil dibuat di Midtrans tetapi gagal disimpan ke database.', [
+                    'sale_id' => $sale->id,
+                    'order_id' => $snapData['order_id'] ?? $sale->midtrans_order_id,
+                    'store_id' => $sale->store_id,
+                    'error' => $saveErr->getMessage(),
+                ]);
+                return response()->json([
+                    'message' => 'Token pembayaran dibuat tetapi gagal menyimpan status transaksi. Hubungi admin dengan Order ID: ' . ($snapData['order_id'] ?? $sale->midtrans_order_id),
+                ], Response::HTTP_INTERNAL_SERVER_ERROR);
+            }
         }
+
+        $sale->snap_data = $snapData;
 
         $sale->load('details.product', 'paymentMethod');
         foreach ($sale->details as $detail) {

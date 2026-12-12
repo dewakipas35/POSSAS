@@ -139,9 +139,15 @@ class MidtransService
      */
     public function createSnapTransaction(Sale $sale): array
     {
-        $this->forStore($sale->store_id);
+        if (!empty($sale->gateway_type)) {
+            $this->forSale($sale);
+        } else {
+            $this->forStore($sale->store_id);
+        }
 
-        $orderId = 'POS-' . $sale->id . '-' . time();
+        $orderId = !empty($sale->midtrans_order_id)
+            ? (string) $sale->midtrans_order_id
+            : ('POS-' . $sale->id . '-' . time());
         $grossAmount = (int) round($sale->final_amount);
 
         $itemDetails = [];
