@@ -20,22 +20,8 @@ return Application::configure(basePath: dirname(__DIR__))
         ['middleware' => ['auth:sanctum']],
     )
     ->withMiddleware(function (Middleware $middleware) {
-        // Konfigurasi Trusted Proxies via env TRUSTED_PROXIES (default kosong; juga di-cache di config/trustedproxy.php)
-        $rawTrustedProxies = trim((string) env('TRUSTED_PROXIES', ''));
-        $trustedProxies = $rawTrustedProxies === ''
-            ? null
-            : ($rawTrustedProxies === '*' || $rawTrustedProxies === '**'
-                ? $rawTrustedProxies
-                : array_values(array_filter(array_map('trim', explode(',', $rawTrustedProxies)))));
-
-        $middleware->trustProxies(
-            at: $trustedProxies ?: null,
-            headers: Request::HEADER_X_FORWARDED_FOR
-                | Request::HEADER_X_FORWARDED_HOST
-                | Request::HEADER_X_FORWARDED_PORT
-                | Request::HEADER_X_FORWARDED_PROTO
-                | Request::HEADER_X_FORWARDED_AWS_ELB
-        );
+        // Trusted Proxies dibaca otomatis oleh middleware bawaan TrustProxies dari config/trustedproxy.php
+        // (cache-safe untuk `php artisan config:cache` dan mendukung HEADER_X_FORWARDED_PREFIX).
 
         $middleware->alias([
             'role' => \Spatie\Permission\Middleware\RoleMiddleware::class,
@@ -53,9 +39,11 @@ return Application::configure(basePath: dirname(__DIR__))
                 'api/*/auth/forgot-password',
                 'api/*/auth/verify-reset-otp',
                 'api/*/auth/reset-password',
+                'api/*/register-store/request-otp',
                 'api/*/register-store/verify-otp',
-                'api/*/users/*'
-            );
+                'api/*/register-store/resend-otp',
+                'api/*/users/request-contact-otp'
+            ) || ($request->is('api/*/users/*') && $request->has('otp'));
 
             if ($isOtpPath) {
                 return response()->json([

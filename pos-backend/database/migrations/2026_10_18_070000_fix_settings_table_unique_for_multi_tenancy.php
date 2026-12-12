@@ -12,16 +12,38 @@ return new class extends Migration
      */
     public function up(): void
     {
-        if (Schema::hasTable('settings')) {
-            // 1. Drop index unique lama pada kolom 'key' saja
-            try {
-                DB::statement('ALTER TABLE settings DROP INDEX settings_key_unique');
-            } catch (\Exception $e) {}
+        if (!Schema::hasTable('settings') || !Schema::hasColumn('settings', 'store_id')) {
+            return;
+        }
 
-            // 2. Buat composite unique key baru (store_id, key)
-            try {
-                DB::statement('ALTER TABLE settings ADD UNIQUE KEY settings_store_id_key_unique (store_id, `key`)');
-            } catch (\Exception $e) {}
+        $indexes = Schema::getIndexes('settings');
+        $globalKeyUniqueNames = [];
+        $hasCompositeUnique = false;
+
+        foreach ($indexes as $index) {
+            if (empty($index['unique']) || !empty($index['primary'])) {
+                continue;
+            }
+            $cols = array_values($index['columns'] ?? []);
+            if ($cols === ['key']) {
+                $globalKeyUniqueNames[] = $index['name'];
+            } elseif ($cols === ['store_id', 'key']) {
+                $hasCompositeUnique = true;
+            }
+        }
+
+        if (!empty($globalKeyUniqueNames)) {
+            Schema::table('settings', function (Blueprint $table) use ($globalKeyUniqueNames) {
+                foreach ($globalKeyUniqueNames as $indexName) {
+                    $table->dropUnique($indexName);
+                }
+            });
+        }
+
+        if (!$hasCompositeUnique) {
+            Schema::table('settings', function (Blueprint $table) {
+                $table->unique(['store_id', 'key'], 'settings_store_id_key_unique');
+            });
         }
     }
 
@@ -30,14 +52,23 @@ return new class extends Migration
      */
     public function down(): void
     {
-        if (Schema::hasTable('settings')) {
-            try {
-                DB::statement('ALTER TABLE settings DROP INDEX settings_store_id_key_unique');
-            } catch (\Exception $e) {}
+        if (!Schema::hasTable('settings')) {
+            return;
+        }
 
-            try {
-                DB::statement('ALTER TABLE settings ADD UNIQUE KEY settings_key_unique (`key`)');
-            } catch (\Exception $e) {}
+        $indexes = Schema::getIndexes('settings');
+        $hasComposite = false;
+        foreach ($indexes as $index) {
+            if (($index['name'] ?? null) === 'settings_store_id_key_unique' && !empty($index['unique'])) {
+                $hasComposite = true;
+                break;
+            }
+        }
+
+        if ($hasComposite) {
+            Schema::table('settings', function (Blueprint $table) {
+                $table->dropUnique('settings_store_id_key_unique');
+            });
         }
     }
 };

@@ -20,28 +20,31 @@ class SaleReturnController extends Controller
     public function store(StoreSaleReturnRequest $request, Sale $sale)
     {
         $user = $request->user();
-        if ($user->hasRole('Kasir')) {
-            $activeSession = \App\Models\CashierSession::where('user_id', $user->id)->where('status', 'open')->first();
-            if (!$activeSession) {
-                abort(403, 'Anda belum membuka sesi kasir.');
-            }
-        }
-
         $validatedData = $request->validated();
 
-        $saleReturn = DB::transaction(function () use ($validatedData, $request, $sale) {
+        $saleReturn = DB::transaction(function () use ($validatedData, $request, $sale, $user) {
+            if ($user->hasRole('Kasir')) {
+                $activeSession = \App\Models\CashierSession::where('user_id', $user->id)
+                    ->where('status', 'open')
+                    ->lockForUpdate()
+                    ->first();
+                if (!$activeSession) {
+                    abort(403, 'Anda belum membuka sesi kasir.');
+                }
+            }
 
             // Fix: Kunci baris Sale untuk mencegah race condition retur ganda
             $lockedSale = Sale::lockForUpdate()->findOrFail($sale->id);
+            $storeId = $lockedSale->store_id;
 
             if ($lockedSale->payment_status !== 'paid') {
                 abort(422, 'Hanya transaksi penjualan yang sudah berstatus lunas (paid) yang dapat diretur.');
             }
 
             // Inisialisasi total
-            $totalGrossReturnAmount = 0;
-            $totalProratedDiscount = 0;
-            $totalReturnCost = 0;
+            $totalGrossReturnAmount = 0.0;
+            $totalProratedDiscount = 0.0;
+            $totalReturnCost = 0.0;
 
             // Buat record SaleReturn terlebih dahulu dengan nilai sementara
             $return = $lockedSale->returns()->create([
@@ -50,10 +53,15 @@ class SaleReturnController extends Controller
                 'notes' => $validatedData['notes'] ?? null,
             ]);
 
+            $returnedThisRequest = [];
+
             // Proses setiap item dalam satu loop yang efisien
             foreach ($validatedData['details'] as $item) {
                 // Kunci produk untuk update stok
-                $product = Product::lockForUpdate()->findOrFail($item['product_id']);
+                $product = Product::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->lockForUpdate()
+                    ->findOrFail($item['product_id']);
                 
                 // Ambil detail penjualan asli
                 $saleDetail = $lockedSale->details()->where('product_id', $item['product_id'])->first();
@@ -63,7 +71,7 @@ class SaleReturnController extends Controller
                 }
 
                 // Cek apakah jumlah retur melebihi jumlah beli dikurangi yang sudah diretur sebelumnya
-                $alreadyReturned = \App\Models\SaleReturnDetail::whereHas('saleReturn', function($q) use ($lockedSale) {
+                $alreadyReturned = (int) \App\Models\SaleReturnDetail::whereHas('saleReturn', function($q) use ($lockedSale) {
                     $q->where('sale_id', $lockedSale->id);
                 })->where('product_id', $item['product_id'])->sum('quantity');
 
@@ -71,61 +79,88 @@ class SaleReturnController extends Controller
                     abort(422, "Jumlah retur untuk produk {$product->name} melebihi batas yang diizinkan (Maksimal: " . ($saleDetail->quantity - $alreadyReturned) . ").");
                 }
 
-                $originalPrice = $saleDetail->price_per_unit;
+                $originalPrice = (float) $saleDetail->price_per_unit;
+                $qty = (int) $item['quantity'];
+                $returnedThisRequest[$item['product_id']] = ($returnedThisRequest[$item['product_id']] ?? 0) + $qty;
 
-                $grossSubtotal = $originalPrice * $item['quantity'];
+                $grossSubtotal = round($originalPrice * $qty, 2);
                 
-                // Hitung prorata diskon jika penjualan ini menggunakan voucher (cegah refund lebih besar dari yang dibayar)
-                $proratedDiscount = 0;
-                if ($lockedSale->discount_amount > 0 && $lockedSale->total_amount > 0) {
-                    $proratedDiscount = ($grossSubtotal / $lockedSale->total_amount) * $lockedSale->discount_amount;
+                // Hitung prorata diskon jika penjualan ini menggunakan voucher (dibulatkan 2 desimal agar Debit === Kredit persis)
+                $proratedDiscount = 0.0;
+                if ((float) $lockedSale->discount_amount > 0 && (float) $lockedSale->total_amount > 0) {
+                    $proratedDiscount = round(($grossSubtotal / (float) $lockedSale->total_amount) * (float) $lockedSale->discount_amount, 2);
                 }
                 
-                $netSubtotal = $grossSubtotal - $proratedDiscount;
+                $netSubtotal = round($grossSubtotal - $proratedDiscount, 2);
 
                 // Akumulasi total refund
-                $totalGrossReturnAmount += $grossSubtotal;
-                $totalProratedDiscount += $proratedDiscount;
+                $totalGrossReturnAmount = round($totalGrossReturnAmount + $grossSubtotal, 2);
+                $totalProratedDiscount = round($totalProratedDiscount + $proratedDiscount, 2);
                 
-                // Prioritaskan HPP historis (cost_per_unit) saat penjualan agar akuntansi retur akurat meski harga beli produk berubah
-                $unitCost = ($saleDetail && $saleDetail->cost_per_unit !== null && (float) $saleDetail->cost_per_unit > 0)
+                // Prioritaskan HPP historis (cost_per_unit) termasuk nilai sah 0 (cek !== null, bukan > 0)
+                $unitCost = ($saleDetail && $saleDetail->cost_per_unit !== null)
                     ? (float) $saleDetail->cost_per_unit
                     : (float) ($product->cost ?? 0);
-                $totalReturnCost += $unitCost * $item['quantity'];
+                $totalReturnCost = round($totalReturnCost + ($unitCost * $qty), 2);
 
                 // Buat detail retur dengan data lengkap
                 $return->details()->create([
                     'product_id' => $item['product_id'],
-                    'quantity' => $item['quantity'],
+                    'quantity' => $qty,
                     'price_per_unit' => $originalPrice,
                     'subtotal' => $netSubtotal,
                 ]);
 
                 // Tambah stok produk
-                $product->increment('stock', $item['quantity']);
+                $product->increment('stock', $qty);
 
                 // Catat pergerakan stok
                 StockMovement::create([
-                    'store_id' => $lockedSale->store_id,
+                    'store_id' => $storeId,
                     'stockable_id' => $product->id,
                     'stockable_type' => Product::class,
                     'movement_type' => 'IN',
-                    'quantity' => $item['quantity'],
+                    'quantity' => $qty,
                     'sourceable_id' => $return->id,
                     'sourceable_type' => SaleReturn::class,
                 ]);
             }
-            
-            $totalNetReturnAmount = $totalGrossReturnAmount - $totalProratedDiscount;
+
+            // Bulatkan diskon prorata total & turunkan totalNetReturnAmount dari selisih bulat agar Debit === Kredit hingga sen terakhir
+            $totalGrossReturnAmount = round($totalGrossReturnAmount, 2);
+            $totalProratedDiscount = round($totalProratedDiscount, 2);
+            $totalNetReturnAmount = round($totalGrossReturnAmount - $totalProratedDiscount, 2);
 
             // Cegah total retur POS + refund gateway melebihi final_amount transaksi
             $existingManualReturns = (float) $lockedSale->returns()
                 ->where('id', '!=', $return->id)
                 ->sum('total_refund_amount');
             $gatewayRefunded = (float) ($lockedSale->gateway_refunded_amount ?? 0);
-            $maxRefundable = max(0.0, (float) $lockedSale->final_amount - $existingManualReturns - $gatewayRefunded);
+            $maxRefundable = round(max(0.0, (float) $lockedSale->final_amount - $existingManualReturns - $gatewayRefunded), 2);
+
+            // Jika seluruh item transaksi sudah diretur habis dan terdapat selisih pembulatan <= Rp 1 (mis. produk harga desimal yang dibulatkan ke rupiah saat checkout),
+            // clamp ke maxRefundable sambil menjaga totalGrossReturnAmount = totalNetReturnAmount + totalProratedDiscount.
             if ($totalNetReturnAmount > ($maxRefundable + 0.01)) {
-                abort(422, 'Total refund retur melebihi sisa nominal transaksi yang dapat dikembalikan (sudah memperhitungkan refund gateway).');
+                $allReturnedAfterThis = true;
+                foreach ($lockedSale->details as $sd) {
+                    $totalRetForProduct = (int) \App\Models\SaleReturnDetail::whereHas('saleReturn', function ($q) use ($lockedSale) {
+                        $q->where('sale_id', $lockedSale->id);
+                    })->where('product_id', $sd->product_id)->sum('quantity');
+                    if ($totalRetForProduct < (int) $sd->quantity) {
+                        $allReturnedAfterThis = false;
+                        break;
+                    }
+                }
+
+                if ($allReturnedAfterThis && ($totalNetReturnAmount - $maxRefundable) <= 1.00) {
+                    $totalNetReturnAmount = $maxRefundable;
+                    $totalGrossReturnAmount = round($totalNetReturnAmount + $totalProratedDiscount, 2);
+                } else {
+                    abort(422, 'Total refund retur melebihi sisa nominal transaksi yang dapat dikembalikan (sudah memperhitungkan refund gateway).');
+                }
+            } elseif ($totalNetReturnAmount > $maxRefundable) {
+                $totalNetReturnAmount = $maxRefundable;
+                $totalGrossReturnAmount = round($totalNetReturnAmount + $totalProratedDiscount, 2);
             }
 
             // Setelah loop selesai, update total_refund_amount pada record utama
@@ -136,44 +171,136 @@ class SaleReturnController extends Controller
             $paymentMethod = $lockedSale->paymentMethod()->withoutGlobalScopes()->first();
             $isCash = $paymentMethod ? $paymentMethod->isCash() : true;
             $refundAccountCode = $isCash ? '1101' : '1102';
-            // Kunci akun kas/bank di dalam transaksi untuk mencegah race condition saldo
-            $cashAccount = Account::where('code', $refundAccountCode)->lockForUpdate()->first()
-                ?? Account::where('code', '1101')->lockForUpdate()->firstOrFail();
+            // Kunci akun kas/bank milik store yang sama di dalam transaksi untuk mencegah race condition saldo
+            $cashAccount = Account::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('code', $refundAccountCode)
+                ->lockForUpdate()
+                ->first()
+                ?? Account::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('code', '1101')
+                    ->lockForUpdate()
+                    ->firstOrFail();
             
             // Validasi saldo
-            if ($cashAccount->balance < $totalNetReturnAmount) {
+            if ($totalNetReturnAmount > 0 && $cashAccount->balance < $totalNetReturnAmount) {
                 abort(400, "Saldo akun {$cashAccount->name} tidak mencukupi untuk melakukan retur/refund sebesar Rp " . number_format($totalNetReturnAmount, 0, ',', '.'));
             }
 
-            $revenueAccount = Account::where('code', '4101')->firstOrFail();
-            $discountAccount = Account::where('code', '5103')->firstOrFail();
-            $taxAccount = Account::where('code', '2102')->firstOrFail();
-            $cogsAccount = Account::where('code', '5101')->firstOrFail();
-            $stockAccount = Account::where('code', '1103')->firstOrFail();
+            $revenueAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '4101')->firstOrFail();
+            $discountAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5103')->firstOrFail();
+            $taxAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '2102')->firstOrFail();
+            $cogsAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5101')->firstOrFail();
+            $stockAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1103')->firstOrFail();
 
-            // Hitung pemisahan PPN dari total retur secara proporsional dari penjualan asli
-            $returnTaxAmount = 0;
-            if ($lockedSale->total_amount > 0 && $lockedSale->tax_amount > 0) {
-                $returnTaxAmount = round(($totalGrossReturnAmount / $lockedSale->total_amount) * $lockedSale->tax_amount);
+            // Hitung pemisahan PPN dari total retur secara proporsional & batasi akumulasi agar tidak melebihi tax_amount transaksi asli
+            $returnTaxAmount = 0.0;
+            if ((float) $lockedSale->total_amount > 0 && (float) $lockedSale->tax_amount > 0) {
+                $priorReturnIds = $lockedSale->returns()->where('id', '!=', $return->id)->pluck('id');
+                $alreadyReversedTax = (float) JournalEntry::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('account_id', $taxAccount->id)
+                    ->where(function ($q) use ($lockedSale, $priorReturnIds) {
+                        $q->where(function ($sq) use ($lockedSale) {
+                            $sq->where('journalable_type', Sale::class)
+                               ->where('journalable_id', $lockedSale->id);
+                        });
+                        if ($priorReturnIds->isNotEmpty()) {
+                            $q->orWhere(function ($sq) use ($priorReturnIds) {
+                                $sq->where('journalable_type', SaleReturn::class)
+                                   ->whereIn('journalable_id', $priorReturnIds);
+                            });
+                        }
+                    })
+                    ->sum('debit');
+
+                $remainingReversibleTax = max(0.0, round((float) $lockedSale->tax_amount - $alreadyReversedTax, 2));
+                if ($remainingReversibleTax > 0) {
+                    $calcTax = round(($totalGrossReturnAmount / (float) $lockedSale->total_amount) * (float) $lockedSale->tax_amount, 2);
+                    $returnTaxAmount = min($remainingReversibleTax, $calcTax, $totalGrossReturnAmount);
+                }
             }
             
-            $returnGrossRevenue = $totalGrossReturnAmount - $returnTaxAmount;
+            $returnGrossRevenue = round($totalGrossReturnAmount - $returnTaxAmount, 2);
 
             // Reverse Pendapatan (Debit)
-            JournalEntry::create(['account_id' => $revenueAccount->id, 'date' => now(), 'debit' => $returnGrossRevenue, 'credit' => 0, 'description' => "Retur Penjualan #{$sale->id}", 'journalable_id' => $return->id, 'journalable_type' => SaleReturn::class]);
-            // Reverse PPN (Debit)
-            JournalEntry::create(['account_id' => $taxAccount->id, 'date' => now(), 'debit' => $returnTaxAmount, 'credit' => 0, 'description' => "Retur PPN Penjualan #{$sale->id}", 'journalable_id' => $return->id, 'journalable_type' => SaleReturn::class]);
-            // Kredit Kas (uang keluar untuk refund)
-            JournalEntry::create(['account_id' => $cashAccount->id, 'date' => now(), 'debit' => 0, 'credit' => $totalNetReturnAmount, 'description' => "Retur Penjualan #{$sale->id}", 'journalable_id' => $return->id, 'journalable_type' => SaleReturn::class]);
+            if ($returnGrossRevenue > 0) {
+                JournalEntry::create([
+                    'store_id' => $storeId,
+                    'account_id' => $revenueAccount->id,
+                    'date' => now(),
+                    'debit' => $returnGrossRevenue,
+                    'credit' => 0,
+                    'description' => "Retur Penjualan #{$sale->id}",
+                    'journalable_id' => $return->id,
+                    'journalable_type' => SaleReturn::class,
+                ]);
+            }
+            // Reverse PPN (Debit) hanya jika ada PPN yang dibalik
+            if ($returnTaxAmount > 0) {
+                JournalEntry::create([
+                    'store_id' => $storeId,
+                    'account_id' => $taxAccount->id,
+                    'date' => now(),
+                    'debit' => $returnTaxAmount,
+                    'credit' => 0,
+                    'description' => "Retur PPN Penjualan #{$sale->id}",
+                    'journalable_id' => $return->id,
+                    'journalable_type' => SaleReturn::class,
+                ]);
+            }
+            // Kredit Kas/Bank (uang keluar untuk refund)
+            if ($totalNetReturnAmount > 0) {
+                JournalEntry::create([
+                    'store_id' => $storeId,
+                    'account_id' => $cashAccount->id,
+                    'date' => now(),
+                    'debit' => 0,
+                    'credit' => $totalNetReturnAmount,
+                    'description' => "Retur Penjualan #{$sale->id}",
+                    'journalable_id' => $return->id,
+                    'journalable_type' => SaleReturn::class,
+                ]);
+            }
             
             // Reverse Diskon (Kredit)
             if ($totalProratedDiscount > 0) {
-                JournalEntry::create(['account_id' => $discountAccount->id, 'date' => now(), 'debit' => 0, 'credit' => $totalProratedDiscount, 'description' => "Retur Diskon Penjualan #{$sale->id}", 'journalable_id' => $return->id, 'journalable_type' => SaleReturn::class]);
+                JournalEntry::create([
+                    'store_id' => $storeId,
+                    'account_id' => $discountAccount->id,
+                    'date' => now(),
+                    'debit' => 0,
+                    'credit' => $totalProratedDiscount,
+                    'description' => "Retur Diskon Penjualan #{$sale->id}",
+                    'journalable_id' => $return->id,
+                    'journalable_type' => SaleReturn::class,
+                ]);
             }
 
-            // Reverse HPP
-            JournalEntry::create(['account_id' => $stockAccount->id, 'date' => now(), 'debit' => $totalReturnCost, 'credit' => 0, 'description' => "Retur HPP #{$sale->id}", 'journalable_id' => $return->id, 'journalable_type' => SaleReturn::class]);
-            JournalEntry::create(['account_id' => $cogsAccount->id, 'date' => now(), 'debit' => 0, 'credit' => $totalReturnCost, 'description' => "Retur HPP #{$sale->id}", 'journalable_id' => $return->id, 'journalable_type' => SaleReturn::class]);
+            // Reverse HPP hanya jika totalReturnCost > 0
+            if ($totalReturnCost > 0) {
+                JournalEntry::create([
+                    'store_id' => $storeId,
+                    'account_id' => $stockAccount->id,
+                    'date' => now(),
+                    'debit' => $totalReturnCost,
+                    'credit' => 0,
+                    'description' => "Retur HPP #{$sale->id}",
+                    'journalable_id' => $return->id,
+                    'journalable_type' => SaleReturn::class,
+                ]);
+                JournalEntry::create([
+                    'store_id' => $storeId,
+                    'account_id' => $cogsAccount->id,
+                    'date' => now(),
+                    'debit' => 0,
+                    'credit' => $totalReturnCost,
+                    'description' => "Retur HPP #{$sale->id}",
+                    'journalable_id' => $return->id,
+                    'journalable_type' => SaleReturn::class,
+                ]);
+            }
 
             return $return;
         });

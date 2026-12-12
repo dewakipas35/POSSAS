@@ -91,8 +91,8 @@ class CashierSessionController extends Controller
             ? collect()
             : Sale::whereIn('cashier_session_id', $sessionIds)
                 ->whereIn('payment_status', ['paid', 'completed'])
-                ->with('paymentMethod:id,name,type')
-                ->get(['id', 'cashier_session_id', 'payment_method_id', 'final_amount'])
+                ->with('paymentMethod:id,name,type,is_system,system_code,is_gateway')
+                ->get(['id', 'cashier_session_id', 'payment_method_id', 'final_amount', 'gateway_refunded_amount'])
                 ->groupBy('cashier_session_id');
 
         $expensesBySession = empty($sessionIds)
@@ -114,12 +114,12 @@ class CashierSessionController extends Controller
 
         $collection->transform(function ($session) use ($salesBySession, $expensesBySession, $returnsByUser) {
             $sales = $salesBySession->get($session->id, collect());
-            $totalSales = (float) $sales->sum('final_amount');
+            $totalSales = (float) $sales->sum(fn ($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
             $totalTransactions = $sales->count();
             
             $totalCashSales = (float) $sales->filter(function ($sale) {
                 return $sale->paymentMethod?->isCash() ?? false;
-            })->sum('final_amount');
+            })->sum(fn ($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
             
             $totalNonCashSales = (float) ($totalSales - $totalCashSales);
             
@@ -233,11 +233,11 @@ class CashierSessionController extends Controller
         }
 
         $sales = $session->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
-        $totalSales = $sales->sum('final_amount');
+        $totalSales = (float) $sales->sum(fn ($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
         
-        $totalCashSales = $sales->filter(function ($sale) {
+        $totalCashSales = (float) $sales->filter(function ($sale) {
             return $sale->paymentMethod?->isCash() ?? false;
-        })->sum('final_amount');
+        })->sum(fn ($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
         
         $totalNonCashSales = $totalSales - $totalCashSales;
         
@@ -317,13 +317,13 @@ class CashierSessionController extends Controller
                 return ['already_closed' => true];
             }
 
-            // Hitung total dengan pemisahan cash dan non-cash
+            // Hitung total dengan pemisahan cash dan non-cash (dikurangi refund gateway parsial)
             $sales = $lockedSession->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
-            $totalSales = (float) $sales->sum('final_amount');
+            $totalSales = (float) $sales->sum(fn ($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
 
             $totalCashSales = (float) $sales->filter(function ($sale) {
                 return $sale->paymentMethod?->isCash() ?? false;
-            })->sum('final_amount');
+            })->sum(fn ($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
 
             // Hanya kurangi dengan pengeluaran yang menggunakan Uang Kas (1101)
             $totalExpenses = (float) $lockedSession->expenses()->whereHas('account', function ($q) {

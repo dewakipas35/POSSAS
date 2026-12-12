@@ -104,12 +104,25 @@ class MidtransController extends Controller
                 ], 422);
             }
 
-            $remoteStatus = $midtransService->checkStatus((string) $orderId);
+            $remoteCheck = $midtransService->checkStatusDetailed((string) $orderId);
+            if (!empty($remoteCheck['not_found'])) {
+                Log::warning('Midtrans Status API returned 404 Not Found during platform webhook verification; rejecting 422', [
+                    'sale_id' => $sale->id,
+                    'store_id' => $sale->store_id,
+                    'order_id' => $orderId,
+                ]);
+                return response()->json([
+                    'message' => 'Transaksi tidak ditemukan pada Midtrans Status API.',
+                ], 422);
+            }
+
+            $remoteStatus = !empty($remoteCheck['ok']) ? $remoteCheck['data'] : null;
             if ($remoteStatus === null) {
                 Log::warning('Midtrans Status API unreachable during platform webhook verification; returning 503 for retry', [
                     'sale_id' => $sale->id,
                     'store_id' => $sale->store_id,
                     'order_id' => $orderId,
+                    'http_status' => $remoteCheck['http_status'] ?? 0,
                 ]);
                 return response()->json([
                     'message' => 'Gagal mengonfirmasi status pembayaran ke Midtrans. Silakan coba lagi.',
@@ -330,8 +343,27 @@ class MidtransController extends Controller
                 $fraudStatus = $midtransStatus['fraud_status'] ?? null;
                 $paymentType = $midtransStatus['payment_type'] ?? 'qris';
                 $transactionId = $midtransStatus['transaction_id'] ?? null;
+                $remoteGrossAmount = $midtransStatus['gross_amount'] ?? null;
+                $grossAmountValid = !array_key_exists('gross_amount', $midtransStatus)
+                    ? false
+                    : $this->isGrossAmountMatching($remoteGrossAmount, $sale->final_amount);
 
                 if (in_array($transactionStatus, ['refund', 'partial_refund', 'chargeback', 'partial_chargeback'], true)) {
+                    if (!$grossAmountValid) {
+                        Log::warning('Midtrans checkStatus gross_amount mismatch rejected on refund/chargeback', [
+                            'sale_id' => $sale->id,
+                            'store_id' => $sale->store_id,
+                            'order_id' => $sale->midtrans_order_id,
+                            'remote_gross_amount' => $remoteGrossAmount,
+                            'sale_final_amount' => $sale->final_amount,
+                        ]);
+
+                        return response()->json([
+                            'status' => 'amount_mismatch',
+                            'message' => 'Nominal transaksi dari gateway Midtrans tidak sesuai dengan total penjualan.',
+                            'sale' => $sale->load(['details.product', 'paymentMethod']),
+                        ], 422);
+                    }
                     DB::transaction(function () use ($sale, $transactionStatus, $transactionId, $paymentType, $midtransStatus) {
                         $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
                         if (!$lockedSale) {
@@ -354,7 +386,21 @@ class MidtransController extends Controller
                         $isSuccess = true;
                     }
 
-                    if ($isSuccess && $sale->payment_status !== 'paid') {
+                    if ($isSuccess && !$grossAmountValid) {
+                        Log::warning('Midtrans checkStatus gross_amount mismatch rejected before marking paid', [
+                            'sale_id' => $sale->id,
+                            'store_id' => $sale->store_id,
+                            'order_id' => $sale->midtrans_order_id,
+                            'remote_gross_amount' => $remoteGrossAmount,
+                            'sale_final_amount' => $sale->final_amount,
+                        ]);
+
+                        return response()->json([
+                            'status' => 'amount_mismatch',
+                            'message' => 'Nominal pembayaran dari gateway Midtrans tidak sesuai dengan total transaksi.',
+                            'sale' => $sale->load(['details.product', 'paymentMethod']),
+                        ], 422);
+                    } elseif ($isSuccess && $sale->payment_status !== 'paid') {
                         $didMarkPaid = false;
                         $didFlagReconciliation = false;
                         DB::transaction(function () use ($sale, $transactionId, $paymentType, $transactionStatus, &$didMarkPaid, &$didFlagReconciliation) {
@@ -580,6 +626,41 @@ class MidtransController extends Controller
             return $previousStatus;
         }
 
+        // Penjaga double-refund dengan Retur POS manual:
+        // Jika total retur manual POS + refund gateway melebihi final_amount transaksi, JANGAN buat jurnal pembalik ganda / restock ganda.
+        // Tandai needs_reconciliation & Log::critical untuk penyelesaian manual.
+        $existingManualRefunds = (float) $lockedSale->returns()->withoutGlobalScopes()->sum('total_refund_amount');
+        if ($existingManualRefunds > 0.009 && ($existingManualRefunds + $cumulativeAmount) > ($saleFinal + 0.01)) {
+            $lockedSale->gateway_refunded_amount = $cumulativeAmount;
+            $lockedSale->payment_status = 'needs_reconciliation';
+            $lockedSale->save();
+
+            Log::critical('[MIDTRANS_OVER_REFUND_WITH_MANUAL_RETURN] Total retur POS manual + refund Midtrans melebihi final_amount transaksi. Ditahan sebagai needs_reconciliation untuk mencegah jurnal/restock ganda.', [
+                'sale_id' => $lockedSale->id,
+                'store_id' => $lockedSale->store_id,
+                'order_id' => $lockedSale->midtrans_order_id,
+                'transaction_id' => $transactionId,
+                'transaction_status' => $transactionStatus,
+                'sale_final_amount' => $saleFinal,
+                'existing_manual_refunds' => $existingManualRefunds,
+                'gateway_refunded_amount' => $cumulativeAmount,
+            ]);
+
+            if (function_exists('activity')) {
+                activity('Sale')
+                    ->performedOn($lockedSale)
+                    ->withProperties([
+                        'transaction_status' => $transactionStatus,
+                        'sale_final_amount' => $saleFinal,
+                        'existing_manual_refunds' => $existingManualRefunds,
+                        'gateway_refunded_amount' => $cumulativeAmount,
+                    ])
+                    ->log("Konflik refund Midtrans ({$transactionStatus}, Rp {$cumulativeAmount}) dengan retur POS manual (Rp {$existingManualRefunds}) pada Sale #{$lockedSale->id}; ditandai needs_reconciliation.");
+            }
+
+            return 'needs_reconciliation';
+        }
+
         if ($transactionStatus === 'partial_refund') {
             $deltaRefund = round($cumulativeAmount - $alreadyRefunded, 2);
 
@@ -653,22 +734,81 @@ class MidtransController extends Controller
     }
 
     /**
-     * Jurnal pembalik uang refund/chargeback proporsional (Debit Pendapatan 4101 + Debit PPN 2102, Kredit Bank 1102).
+     * Jurnal pembalik uang refund/chargeback proporsional:
+     * Debit Pendapatan (4101) + Debit PPN (2102), Kredit Bank (1102) + Kredit Diskon (5103).
+     * Dijamin seimbang Debit === Kredit hingga sen terakhir.
      */
     protected function postGatewayRefundMoneyJournals(Sale $sale, float $refundAmount, string $label): void
     {
+        $refundAmount = round($refundAmount, 2);
+        if ($refundAmount <= 0) {
+            return;
+        }
+
         $storeId = $sale->store_id;
         $bankAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1102')->first()
             ?? Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1101')->firstOrFail();
         $revenueAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '4101')->firstOrFail();
+        $discountAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5103')->first();
         $taxAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '2102')->first();
 
         $saleFinal = (float) $sale->final_amount;
         $saleTax = (float) ($sale->tax_amount ?? 0);
-        $taxPortion = ($saleTax > 0 && $saleFinal > 0 && $taxAccount)
-            ? round($refundAmount * ($saleTax / $saleFinal), 2)
-            : 0.0;
-        $revenuePortion = round($refundAmount - $taxPortion, 2);
+        $saleDiscount = (float) ($sale->discount_amount ?? 0);
+
+        $priorReturnIds = $sale->returns()->withoutGlobalScopes()->pluck('id')->all();
+
+        $discountPortion = 0.0;
+        if ($saleDiscount > 0 && $saleFinal > 0 && $discountAccount) {
+            $alreadyReversedDiscount = (float) JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('account_id', $discountAccount->id)
+                ->where(function ($q) use ($sale, $priorReturnIds) {
+                    $q->where(function ($sq) use ($sale) {
+                        $sq->where('journalable_type', Sale::class)
+                            ->where('journalable_id', $sale->id);
+                    });
+                    if (!empty($priorReturnIds)) {
+                        $q->orWhere(function ($sq) use ($priorReturnIds) {
+                            $sq->where('journalable_type', \App\Models\SaleReturn::class)
+                                ->whereIn('journalable_id', $priorReturnIds);
+                        });
+                    }
+                })
+                ->sum('credit');
+            $remainingDiscount = max(0.0, round($saleDiscount - $alreadyReversedDiscount, 2));
+            if ($remainingDiscount > 0) {
+                $discountPortion = min($remainingDiscount, round($refundAmount * ($saleDiscount / $saleFinal), 2));
+            }
+        }
+
+        $grossReversal = round($refundAmount + $discountPortion, 2);
+
+        $taxPortion = 0.0;
+        if ($saleTax > 0 && $saleFinal > 0 && $taxAccount) {
+            $alreadyReversedTax = (float) JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('account_id', $taxAccount->id)
+                ->where(function ($q) use ($sale, $priorReturnIds) {
+                    $q->where(function ($sq) use ($sale) {
+                        $sq->where('journalable_type', Sale::class)
+                            ->where('journalable_id', $sale->id);
+                    });
+                    if (!empty($priorReturnIds)) {
+                        $q->orWhere(function ($sq) use ($priorReturnIds) {
+                            $sq->where('journalable_type', \App\Models\SaleReturn::class)
+                                ->whereIn('journalable_id', $priorReturnIds);
+                        });
+                    }
+                })
+                ->sum('debit');
+            $remainingTax = max(0.0, round($saleTax - $alreadyReversedTax, 2));
+            if ($remainingTax > 0) {
+                $taxPortion = min($remainingTax, round($refundAmount * ($saleTax / $saleFinal), 2), $grossReversal);
+            }
+        }
+
+        $revenuePortion = round($grossReversal - $taxPortion, 2);
 
         if ($revenuePortion > 0) {
             JournalEntry::create([
@@ -696,6 +836,19 @@ class MidtransController extends Controller
             ]);
         }
 
+        if ($discountPortion > 0 && $discountAccount) {
+            JournalEntry::create([
+                'store_id' => $storeId,
+                'account_id' => $discountAccount->id,
+                'date' => now(),
+                'debit' => 0,
+                'credit' => $discountPortion,
+                'description' => "Pembalikan Diskon {$label} Sale #{$sale->id}",
+                'journalable_id' => $sale->id,
+                'journalable_type' => Sale::class,
+            ]);
+        }
+
         JournalEntry::create([
             'store_id' => $storeId,
             'account_id' => $bankAccount->id,
@@ -709,7 +862,25 @@ class MidtransController extends Controller
     }
 
     /**
-     * Balik HPP & Persediaan sekali saja saat refund penuh (barang kembali ke stok).
+     * Ambil total kuantitas yang sudah diretur manual lewat SaleReturn per product_id untuk suatu Sale.
+     *
+     * @return array<int, int>
+     */
+    protected function getAlreadyReturnedQtyByProduct(Sale $sale): array
+    {
+        return DB::table('sale_return_details')
+            ->join('sale_returns', 'sale_return_details.sale_return_id', '=', 'sale_returns.id')
+            ->where('sale_returns.sale_id', $sale->id)
+            ->selectRaw('sale_return_details.product_id, COALESCE(SUM(sale_return_details.quantity), 0) as total_returned')
+            ->groupBy('sale_return_details.product_id')
+            ->pluck('total_returned', 'sale_return_details.product_id')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+    }
+
+    /**
+     * Balik HPP & Persediaan sekali saja saat refund penuh (barang kembali ke stok),
+     * dikurangi unit yang sudah lebih dulu diretur secara manual lewat POS agar tidak double-reverse.
      */
     protected function postGatewayRefundCogsJournals(Sale $sale): void
     {
@@ -721,13 +892,25 @@ class MidtransController extends Controller
             return;
         }
 
+        $returnedRemaining = $this->getAlreadyReturnedQtyByProduct($sale);
         $totalCost = 0.0;
         $details = $sale->details()->with(['product' => fn ($q) => $q->withoutGlobalScopes()])->get();
         foreach ($details as $detail) {
-            $unitCost = ($detail->cost_per_unit !== null && (float) $detail->cost_per_unit > 0)
+            $detailQty = (int) $detail->quantity;
+            $alreadyRet = (int) ($returnedRemaining[$detail->product_id] ?? 0);
+            $skipQty = min($detailQty, $alreadyRet);
+            $returnedRemaining[$detail->product_id] = max(0, $alreadyRet - $skipQty);
+            $netQty = max(0, $detailQty - $skipQty);
+
+            if ($netQty <= 0) {
+                continue;
+            }
+
+            // Hormati cost_per_unit === 0 yang sah (cek !== null, bukan > 0)
+            $unitCost = ($detail->cost_per_unit !== null)
                 ? (float) $detail->cost_per_unit
                 : (float) ($detail->product?->cost ?? 0);
-            $totalCost += $unitCost * (int) $detail->quantity;
+            $totalCost += $unitCost * $netQty;
         }
         $totalCost = round($totalCost, 2);
 
@@ -785,11 +968,12 @@ class MidtransController extends Controller
         $details = $sale->details()->with(['product' => fn($q) => $q->withoutGlobalScopes()])->get();
         foreach ($details as $detail) {
             $product = $detail->product;
-            $unitCost = ($detail->cost_per_unit !== null && (float) $detail->cost_per_unit > 0)
+            $unitCost = ($detail->cost_per_unit !== null)
                 ? (float) $detail->cost_per_unit
                 : (float) ($product?->cost ?? 0);
             $totalCost += $unitCost * $detail->quantity;
         }
+        $totalCost = round($totalCost, 2);
 
         // Hitung & simpan snapshot biaya MDR / Platform Fee SEKALI via PlatformFeeCalculator (sumber tunggal)
         $feeSnapshot = app(PlatformFeeCalculator::class)->snapshotForSale($sale);
@@ -828,17 +1012,19 @@ class MidtransController extends Controller
                 'journalable_type' => Sale::class
             ]);
         } else {
-            // 1. Debit Bank/Midtrans (1102) penuh
-            JournalEntry::create([
-                'store_id' => $storeId,
-                'account_id' => $bankAccount->id,
-                'date' => now(),
-                'debit' => $sale->final_amount,
-                'credit' => 0,
-                'description' => "Penjualan QRIS/Midtrans #{$sale->id}",
-                'journalable_id' => $sale->id,
-                'journalable_type' => Sale::class
-            ]);
+            // 1. Debit Bank/Midtrans (1102) penuh (skip bila final_amount 0)
+            if ((float) $sale->final_amount > 0) {
+                JournalEntry::create([
+                    'store_id' => $storeId,
+                    'account_id' => $bankAccount->id,
+                    'date' => now(),
+                    'debit' => $sale->final_amount,
+                    'credit' => 0,
+                    'description' => "Penjualan QRIS/Midtrans #{$sale->id}",
+                    'journalable_id' => $sale->id,
+                    'journalable_type' => Sale::class
+                ]);
+            }
         }
 
         // 2. Debit Diskon jika ada
@@ -856,16 +1042,18 @@ class MidtransController extends Controller
         }
 
         // 3. Kredit Pendapatan Penjualan
-        JournalEntry::create([
-            'store_id' => $storeId,
-            'account_id' => $revenueAccount->id,
-            'date' => now(),
-            'debit' => 0,
-            'credit' => $grossRevenue,
-            'description' => "Penjualan QRIS/Midtrans #{$sale->id}",
-            'journalable_id' => $sale->id,
-            'journalable_type' => Sale::class
-        ]);
+        if ($grossRevenue > 0) {
+            JournalEntry::create([
+                'store_id' => $storeId,
+                'account_id' => $revenueAccount->id,
+                'date' => now(),
+                'debit' => 0,
+                'credit' => $grossRevenue,
+                'description' => "Penjualan QRIS/Midtrans #{$sale->id}",
+                'journalable_id' => $sale->id,
+                'journalable_type' => Sale::class
+            ]);
+        }
 
         // 4. Kredit PPN
         if ($sale->tax_amount > 0) {
@@ -1016,9 +1204,11 @@ class MidtransController extends Controller
             return false;
         }
 
+        $alreadyReturnedByProduct = $this->getAlreadyReturnedQtyByProduct($lockedSale);
         $restored = false;
         foreach ($outByProduct as $productId => $qtyRaw) {
-            $qty = (int) $qtyRaw;
+            $alreadyRetQty = (int) ($alreadyReturnedByProduct[$productId] ?? 0);
+            $qty = max(0, (int) $qtyRaw - $alreadyRetQty);
             if ($qty <= 0) {
                 continue;
             }
@@ -1190,11 +1380,21 @@ class MidtransController extends Controller
             }
 
             if ($action === 'accept_payment') {
+                $alreadyGatewayRefunded = (float) ($lockedSale->gateway_refunded_amount ?? 0);
+                $saleFinalAmount = (float) $lockedSale->final_amount;
+                if ($saleFinalAmount > 0 && $alreadyGatewayRefunded >= ($saleFinalAmount - 0.01)) {
+                    abort(422, 'Transaksi ini sudah menerima refund penuh di Midtrans sehingga tidak dapat diterima sebagai lunas (accept_payment). Gunakan tindakan mark_refunded.');
+                }
+
                 $lockedSale->payment_status = 'paid';
                 $lockedSale->save();
 
                 $this->deductStock($lockedSale);
                 $this->createAccountingJournals($lockedSale);
+
+                if ($alreadyGatewayRefunded > 0.009) {
+                    $this->postGatewayRefundMoneyJournals($lockedSale, $alreadyGatewayRefunded, 'Refund Parsial Midtrans (Rekonsiliasi)');
+                }
 
                 $events = [
                     [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'paid', $lockedSale->id],

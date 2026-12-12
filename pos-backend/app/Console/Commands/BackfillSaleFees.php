@@ -18,9 +18,16 @@ class BackfillSaleFees extends Command
         $settings = $calculator->getSettings();
 
         $query = Sale::withoutGlobalScopes()
-            ->whereIn('payment_status', ['paid', 'completed'])
+            ->where(function ($q) {
+                $q->whereIn('payment_status', ['paid', 'completed'])
+                  ->orWhere(function ($rq) {
+                      $rq->whereIn('payment_status', ['refunded', 'chargeback'])
+                         ->whereHas('journalEntries');
+                  });
+            })
             ->whereNotNull('midtrans_transaction_id')
             ->where('midtrans_transaction_id', '!=', '')
+            ->whereHas('paymentMethod', fn ($pm) => $pm->withoutGlobalScopes()->where('is_gateway', true))
             ->where(function ($q) {
                 $q->whereNull('mdr_fee_amount')
                   ->orWhereNull('platform_fee_amount');

@@ -179,14 +179,18 @@ class SaleController extends Controller
                 $baseAmount = $finalAmount;
             }
 
-            $activeSession = \App\Models\CashierSession::where('user_id', $request->user()->id)->where('status', 'open')->first();
+            $activeSession = \App\Models\CashierSession::where('user_id', $request->user()->id)
+                ->where('status', 'open')
+                ->lockForUpdate()
+                ->first();
             if (!$activeSession) {
                 abort(403, 'Anda belum membuka sesi kasir.');
             }
 
             $paymentMethod = \App\Models\PaymentMethod::findOrFail($validatedData['payment_method_id']);
-            // Deteksi payment gateway HANYA berdasarkan flag eksplisit is_gateway (bukan nama metode)
-            $isMidtrans = $paymentMethod->isGateway();
+            // Deteksi payment gateway HANYA berdasarkan flag eksplisit is_gateway, DAN nominal tagihan > 0
+            // (jika diskon/voucher 100% sehingga final_amount == 0, selesaikan langsung sebagai paid tanpa memanggil Midtrans Snap)
+            $isMidtrans = $paymentMethod->isGateway() && $finalAmount > 0;
             $paymentStatus = $isMidtrans ? 'pending' : 'paid';
 
             $sale = Sale::create([
@@ -259,18 +263,22 @@ class SaleController extends Controller
 
                 $grossRevenue = $totalAmount - $taxAmount;
 
-                JournalEntry::create([
-                    'account_id' => $assetAccount->id,
-                    'date' => now(),
-                    'debit' => $finalAmount,
-                    'credit' => 0,
-                    'description' => "Penjualan #{$sale->id}",
-                    'journalable_id' => $sale->id,
-                    'journalable_type' => Sale::class
-                ]);
+                if ($finalAmount > 0) {
+                    JournalEntry::create([
+                        'store_id' => $currentStoreId,
+                        'account_id' => $assetAccount->id,
+                        'date' => now(),
+                        'debit' => $finalAmount,
+                        'credit' => 0,
+                        'description' => "Penjualan #{$sale->id}",
+                        'journalable_id' => $sale->id,
+                        'journalable_type' => Sale::class
+                    ]);
+                }
 
                 if ($discountAmount > 0) {
                     JournalEntry::create([
+                        'store_id' => $currentStoreId,
                         'account_id' => $discountAccount->id,
                         'date' => now(),
                         'debit' => $discountAmount,
@@ -281,18 +289,22 @@ class SaleController extends Controller
                     ]);
                 }
 
-                JournalEntry::create([
-                    'account_id' => $revenueAccount->id,
-                    'date' => now(),
-                    'debit' => 0,
-                    'credit' => $grossRevenue,
-                    'description' => "Penjualan #{$sale->id}",
-                    'journalable_id' => $sale->id,
-                    'journalable_type' => Sale::class
-                ]);
+                if ($grossRevenue > 0) {
+                    JournalEntry::create([
+                        'store_id' => $currentStoreId,
+                        'account_id' => $revenueAccount->id,
+                        'date' => now(),
+                        'debit' => 0,
+                        'credit' => $grossRevenue,
+                        'description' => "Penjualan #{$sale->id}",
+                        'journalable_id' => $sale->id,
+                        'journalable_type' => Sale::class
+                    ]);
+                }
 
                 if ($taxAmount > 0) {
                     JournalEntry::create([
+                        'store_id' => $currentStoreId,
                         'account_id' => $taxAccount->id,
                         'date' => now(),
                         'debit' => 0,
@@ -305,6 +317,7 @@ class SaleController extends Controller
 
                 if ($totalCost > 0) {
                     JournalEntry::create([
+                        'store_id' => $currentStoreId,
                         'account_id' => $cogsAccount->id,
                         'date' => now(),
                         'debit' => $totalCost,
@@ -315,6 +328,7 @@ class SaleController extends Controller
                     ]);
 
                     JournalEntry::create([
+                        'store_id' => $currentStoreId,
                         'account_id' => $stockAccount->id,
                         'date' => now(),
                         'debit' => 0,

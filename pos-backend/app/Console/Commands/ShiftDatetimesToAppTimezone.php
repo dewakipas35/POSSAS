@@ -2,9 +2,11 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Account;
 use App\Models\Setting;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -42,7 +44,8 @@ class ShiftDatetimesToAppTimezone extends Command
                             {--before= : Cutover UTC (format "Y-m-d H:i:s"). WAJIB untuk --confirm agar data baru pasca-WIB tidak bergeser dua kali}
                             {--dry-run : Simulasikan pergeseran waktu tanpa menulis perubahan ke database}
                             {--confirm : Konfirmasi eksekusi permanen setelah backup database dan maintenance mode}
-                            {--allow-live : Izinkan eksekusi di luar maintenance mode (HANYA untuk pengujian/staging terkontrol)}';
+                            {--allow-live : Izinkan eksekusi di luar maintenance mode (HANYA untuk pengujian/staging terkontrol)}
+                            {--force-mysql-tz : Lewati proteksi session timezone MySQL (HANYA bila Anda yakin kolom TIMESTAMP tidak akan bergeser ganda)}';
 
     protected $description = 'Geser data kolom datetime/timestamp lama dari UTC ke APP_TIMEZONE secara aman dengan cutover --before, pengecualian kolom lokal, dan marker sekali-jalan.';
 
@@ -65,6 +68,7 @@ class ShiftDatetimesToAppTimezone extends Command
         $dryRun = (bool) $this->option('dry-run');
         $confirm = (bool) $this->option('confirm');
         $allowLive = (bool) $this->option('allow-live');
+        $forceMysqlTz = (bool) $this->option('force-mysql-tz');
         $beforeRaw = $this->option('before');
         $before = is_string($beforeRaw) ? trim($beforeRaw) : null;
         if ($before === '') {
@@ -82,11 +86,11 @@ class ShiftDatetimesToAppTimezone extends Command
             return self::FAILURE;
         }
 
-        // Validasi format --before bila diisi
+        // Validasi format --before (eksplisit dalam UTC) bila diisi
         if ($before !== null) {
             $parsedBefore = null;
             try {
-                $parsedBefore = Carbon::createFromFormat('Y-m-d H:i:s', $before);
+                $parsedBefore = Carbon::createFromFormat('Y-m-d H:i:s', $before, 'UTC');
             } catch (\Throwable) {
                 $parsedBefore = null;
             }
@@ -98,7 +102,7 @@ class ShiftDatetimesToAppTimezone extends Command
             $this->line("Cutover (--before UTC): {$before}");
         }
 
-        // Cek marker sekali-jalan
+        // Cek marker sekali-jalan (fast-fail sebelum mengambil lock)
         $existingMarker = Setting::withoutGlobalScopes()
             ->whereNull('store_id')
             ->where('key', self::MARKER_KEY)
@@ -134,10 +138,40 @@ class ShiftDatetimesToAppTimezone extends Command
         }
 
         $driver = DB::getDriverName();
+
+        // Proteksi MySQL/MariaDB TIMESTAMP double-shift (+14 jam):
+        // Kolom bertipe TIMESTAMP disimpan sebagai epoch UTC dan dikonversi otomatis oleh session time_zone MySQL.
+        // Bila session MySQL tidak di +00:00 (mis. sudah +07:00), DATE_ADD(+7h) akan menggeser TIMESTAMP menjadi +14 jam!
+        if (in_array($driver, ['mysql', 'mariadb'], true) && !$forceMysqlTz) {
+            $tzDiffRow = DB::selectOne("SELECT TIMEDIFF(NOW(), UTC_TIMESTAMP()) AS tz_diff");
+            $tzDiff = trim((string) ($tzDiffRow->tz_diff ?? '00:00:00'));
+            if ($tzDiff !== '00:00:00' && $tzDiff !== '-00:00:00') {
+                $msg = "MySQL/MariaDB session timezone bukan UTC (TIMEDIFF = {$tzDiff}). Menggeser kolom TIMESTAMP saat session non-UTC berisiko menyebabkan pergeseran ganda (+14 jam). Set DB_TIMEZONE='+00:00' saat menjalankan migrasi ini, atau gunakan --force-mysql-tz hanya bila Anda yakin.";
+                if (!$dryRun) {
+                    $this->error("DITOLAK: {$msg}");
+                    return self::FAILURE;
+                }
+                $this->warn("PERINGATAN DRY-RUN: {$msg}");
+            }
+        }
+
         $tables = Schema::getTables();
         $summaryRows = [];
+        $alreadyShiftedInsideTx = false;
 
-        $work = function () use ($tables, $driver, $offsetMinutes, $dryRun, $before, $targetTz, &$summaryRows) {
+        $work = function () use ($tables, $driver, $offsetMinutes, $dryRun, $before, $targetTz, &$summaryRows, &$alreadyShiftedInsideTx) {
+            if (!$dryRun) {
+                $lockedMarker = DB::table('settings')
+                    ->whereNull('store_id')
+                    ->where('key', self::MARKER_KEY)
+                    ->lockForUpdate()
+                    ->first();
+                if ($lockedMarker) {
+                    $alreadyShiftedInsideTx = true;
+                    return;
+                }
+            }
+
             foreach ($tables as $tableInfo) {
                 $tableName = is_array($tableInfo) ? ($tableInfo['name'] ?? '') : (string) $tableInfo;
                 if ($tableName === '' || in_array($tableName, $this->excludedTables, true)) {
@@ -145,6 +179,7 @@ class ShiftDatetimesToAppTimezone extends Command
                 }
 
                 $columns = Schema::getColumns($tableName);
+                /** @var array<string, bool> $datetimeCols column => isTimestamp */
                 $datetimeCols = [];
                 $pureDateCols = [];
                 $hasCreatedAt = false;
@@ -168,7 +203,8 @@ class ShiftDatetimesToAppTimezone extends Command
                         || str_contains($fullType, 'datetime')
                         || str_contains($fullType, 'timestamp')
                     ) {
-                        $datetimeCols[] = $colName;
+                        $isTimestamp = ($typeName === 'timestamp' || str_contains($fullType, 'timestamp'));
+                        $datetimeCols[$colName] = $isTimestamp;
                     } elseif (
                         ($typeName === 'date' || $fullType === 'date')
                         && in_array($qualified, self::PURE_DATE_WHITELIST, true)
@@ -201,20 +237,20 @@ class ShiftDatetimesToAppTimezone extends Command
 
                 // 2. Geser seluruh kolom datetime KECUALI created_at terlebih dahulu
                 //    (updated_at pada tabel yang punya created_at difilter berdasarkan created_at asli < cutover)
-                $hasCreatedAtInList = in_array('created_at', $datetimeCols, true);
-                foreach ($datetimeCols as $colName) {
+                $hasCreatedAtInList = array_key_exists('created_at', $datetimeCols);
+                foreach ($datetimeCols as $colName => $isTimestamp) {
                     if ($colName === 'created_at') {
                         continue;
                     }
 
                     $filterByCreatedAt = ($colName === 'updated_at' && $hasCreatedAt);
-                    $count = $this->countEligibleDatetimeRows($tableName, $colName, $before, $filterByCreatedAt);
+                    $count = $this->countEligibleDatetimeRows($tableName, $colName, $before, $filterByCreatedAt, $driver, $isTimestamp);
                     if ($count === 0) {
                         continue;
                     }
 
                     if (!$dryRun) {
-                        $this->shiftDatetimeColumn($tableName, $colName, $driver, $offsetMinutes, $before, $filterByCreatedAt);
+                        $this->shiftDatetimeColumn($tableName, $colName, $driver, $offsetMinutes, $before, $filterByCreatedAt, $isTimestamp);
                     }
 
                     $summaryRows[] = [$tableName, $colName, "datetime (+{$offsetMinutes}m)", (string) $count];
@@ -222,10 +258,11 @@ class ShiftDatetimesToAppTimezone extends Command
 
                 // 3. Geser created_at paling akhir agar seluruh filter sebelumnya membaca created_at UTC asli
                 if ($hasCreatedAtInList) {
-                    $count = $this->countEligibleDatetimeRows($tableName, 'created_at', $before, false);
+                    $createdIsTimestamp = (bool) $datetimeCols['created_at'];
+                    $count = $this->countEligibleDatetimeRows($tableName, 'created_at', $before, false, $driver, $createdIsTimestamp);
                     if ($count > 0) {
                         if (!$dryRun) {
-                            $this->shiftDatetimeColumn($tableName, 'created_at', $driver, $offsetMinutes, $before, false);
+                            $this->shiftDatetimeColumn($tableName, 'created_at', $driver, $offsetMinutes, $before, false, $createdIsTimestamp);
                         }
 
                         $summaryRows[] = [$tableName, 'created_at', "datetime (+{$offsetMinutes}m)", (string) $count];
@@ -234,17 +271,36 @@ class ShiftDatetimesToAppTimezone extends Command
             }
 
             if (!$dryRun) {
-                Setting::withoutGlobalScopes()->updateOrCreate(
-                    ['store_id' => null, 'key' => self::MARKER_KEY],
-                    ['value' => now()->toIso8601String() . "|tz={$targetTz}|offset={$offsetMinutes}m|before={$before}"]
-                );
+                $markerValue = now()->toIso8601String() . "|tz={$targetTz}|offset={$offsetMinutes}m|before={$before}";
+                DB::table('settings')->insert([
+                    'store_id' => null,
+                    'key' => self::MARKER_KEY,
+                    'value' => $markerValue,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
             }
         };
 
         if ($dryRun) {
             $work();
         } else {
-            DB::transaction($work);
+            $lock = Cache::lock('app_timezone_shift_lock', 600);
+            if (!$lock->get()) {
+                $this->error('DITOLAK: Proses pergeseran timezone lain sedang berjalan. Tunggu hingga selesai.');
+                return self::FAILURE;
+            }
+
+            try {
+                DB::transaction($work);
+            } finally {
+                $lock->release();
+            }
+
+            if ($alreadyShiftedInsideTx) {
+                $this->error('DITOLAK: Pergeseran timezone sudah tercatat oleh proses lain.');
+                return self::FAILURE;
+            }
         }
 
         $mode = $dryRun ? '[DRY-RUN]' : '[APPLIED]';
@@ -258,15 +314,28 @@ class ShiftDatetimesToAppTimezone extends Command
         return self::SUCCESS;
     }
 
-    protected function countEligibleDatetimeRows(string $table, string $column, ?string $before, bool $filterByCreatedAt): int
-    {
+    protected function countEligibleDatetimeRows(
+        string $table,
+        string $column,
+        ?string $before,
+        bool $filterByCreatedAt,
+        string $driver = 'sqlite',
+        bool $isTimestamp = false
+    ): int {
         $query = DB::table($table)->whereNotNull($column);
 
         if ($before !== null) {
             $query->where($column, '<', $before);
             if ($filterByCreatedAt) {
-                $query->whereNotNull('created_at')->where('created_at', '<', $before);
+                $query->where(function ($q) use ($before) {
+                    $q->where('created_at', '<', $before)
+                        ->orWhereNull('created_at');
+                });
             }
+        }
+
+        if ($isTimestamp && in_array($driver, ['mysql', 'mariadb'], true)) {
+            $query->where($column, '<', '2038-01-19 00:00:00');
         }
 
         return $query->count();
@@ -278,14 +347,22 @@ class ShiftDatetimesToAppTimezone extends Command
         string $driver,
         int $offsetMinutes,
         ?string $before,
-        bool $filterByCreatedAt
+        bool $filterByCreatedAt,
+        bool $isTimestamp = false
     ): void {
         $baseQuery = DB::table($table)->whereNotNull($column);
         if ($before !== null) {
             $baseQuery->where($column, '<', $before);
             if ($filterByCreatedAt) {
-                $baseQuery->whereNotNull('created_at')->where('created_at', '<', $before);
+                $baseQuery->where(function ($q) use ($before) {
+                    $q->where('created_at', '<', $before)
+                        ->orWhereNull('created_at');
+                });
             }
+        }
+
+        if ($isTimestamp && in_array($driver, ['mysql', 'mariadb'], true)) {
+            $baseQuery->where($column, '<', '2038-01-19 00:00:00');
         }
 
         if ($driver === 'sqlite') {
@@ -335,17 +412,27 @@ class ShiftDatetimesToAppTimezone extends Command
             return [0, 0];
         }
 
+        $eligible = clone $base;
+        if ($table === 'journal_entries') {
+            // Entri manual yang journalable_type-nya Account::class (mis. setoran pajak manual TaxPaymentController)
+            // memiliki tanggal yang dipilih langsung oleh pengguna dan tidak boleh dihitung ulang.
+            $eligible->where(function ($q) {
+                $q->whereNull('journalable_type')
+                    ->orWhere('journalable_type', '!=', Account::class);
+            });
+        }
+
         if ($driver === 'sqlite') {
-            $recomputed = (clone $base)
+            $recomputed = (clone $eligible)
                 ->whereRaw("substr(\"{$column}\", 1, 10) = substr(\"created_at\", 1, 10)")
                 ->count();
         } elseif (in_array($driver, ['mysql', 'mariadb'], true)) {
-            $recomputed = (clone $base)
+            $recomputed = (clone $eligible)
                 ->whereRaw("`{$column}` = DATE(`created_at`)")
                 ->count();
         } else {
             $recomputed = 0;
-            (clone $base)->select(['id', $column, 'created_at'])->orderBy('id')->chunkById(200, function ($rows) use ($column, &$recomputed) {
+            (clone $eligible)->select(['id', $column, 'created_at'])->orderBy('id')->chunkById(200, function ($rows) use ($column, &$recomputed) {
                 foreach ($rows as $row) {
                     if (substr((string) $row->{$column}, 0, 10) === substr((string) $row->created_at, 0, 10)) {
                         $recomputed++;
@@ -374,6 +461,13 @@ class ShiftDatetimesToAppTimezone extends Command
 
         if ($before !== null) {
             $base->where('created_at', '<', $before);
+        }
+
+        if ($table === 'journal_entries') {
+            $base->where(function ($q) {
+                $q->whereNull('journalable_type')
+                    ->orWhere('journalable_type', '!=', Account::class);
+            });
         }
 
         if ($driver === 'sqlite') {

@@ -185,21 +185,24 @@ class PayoutController extends Controller
 
         $alreadyCustomPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
+            ->whereNull('archived_at')
             ->where('payout_type', PayoutRequest::TYPE_STORE_CUSTOM)
             ->where('status', 'completed')
             ->sum('amount');
 
         $storeCustomNet = (float) floor(max(0, $storeCustomSalesGross - $storeCustomReturns - $alreadyCustomPayout));
 
-        // Total yang sudah ditarik atau sedang diproses/rekonsiliasi dari Platform Developer (berdasarkan payout_type eksplisit)
+        // Total yang sudah ditarik atau sedang diproses/rekonsiliasi dari Platform Developer (abaikan payout arsip pra-reset)
         $pendingPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
+            ->whereNull('archived_at')
             ->where('payout_type', PayoutRequest::TYPE_PLATFORM_DEVELOPER)
             ->whereIn('status', ['pending', 'processing', 'needs_reconciliation'])
             ->sum('amount');
 
         $completedPayout = (float) PayoutRequest::withoutGlobalScopes()
             ->where('store_id', $store->id)
+            ->whereNull('archived_at')
             ->where('payout_type', PayoutRequest::TYPE_PLATFORM_DEVELOPER)
             ->where('status', 'completed')
             ->sum('amount');
@@ -328,6 +331,7 @@ class PayoutController extends Controller
 
             $allocatedPayout = (float) PayoutRequest::withoutGlobalScopes()
                 ->where('store_id', $lockedStore->id)
+                ->whereNull('archived_at')
                 ->where('payout_type', PayoutRequest::TYPE_PLATFORM_DEVELOPER)
                 ->whereIn('status', ['pending', 'processing', 'completed', 'needs_reconciliation'])
                 ->sum('amount');
@@ -836,33 +840,34 @@ class PayoutController extends Controller
             throw new \RuntimeException("Akun Saldo Digital / Bank (1102) tidak ditemukan untuk toko #{$storeId}.");
         }
 
-        $grossAmount = (float) $payout->amount;
-        $feeAmount = (float) ($payout->fee_amount ?? 0);
-        $netAmount = (float) ($payout->net_amount > 0 ? $payout->net_amount : ($grossAmount - $feeAmount));
+        $grossAmount = round((float) $payout->amount, 2);
+        $feeAmount = round((float) ($payout->fee_amount ?? 0), 2);
+        $netAmount = round($grossAmount - $feeAmount, 2);
 
-        // Hitung sisa Laba Ditahan toko saat ini secara Net
-        $retainedEarnings = 0;
+        // Hitung sisa Laba Ditahan toko saat ini secara Net (memperhitungkan beban biaya admin pencairan ini agar 3102 tidak menjadi negatif)
+        $retainedEarnings = 0.0;
         if ($retainedEarningsAccount) {
-            $netRevenue = JournalEntry::withoutGlobalScopes()
+            $netRevenue = (float) (JournalEntry::withoutGlobalScopes()
                 ->where('store_id', $storeId)
                 ->whereHas('account', fn($q) => $q->withoutGlobalScopes()->where('type', 'Pendapatan'))
                 ->selectRaw('COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0) as net')
-                ->value('net') ?? 0;
-            $netExpense = JournalEntry::withoutGlobalScopes()
+                ->value('net') ?? 0);
+            $netExpense = (float) (JournalEntry::withoutGlobalScopes()
                 ->where('store_id', $storeId)
                 ->whereHas('account', fn($q) => $q->withoutGlobalScopes()->where('type', 'Biaya'))
                 ->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as net')
-                ->value('net') ?? 0;
-            $priorAllocations = JournalEntry::withoutGlobalScopes()
+                ->value('net') ?? 0);
+            $priorAllocations = (float) (JournalEntry::withoutGlobalScopes()
                 ->where('store_id', $storeId)
                 ->where('account_id', $retainedEarningsAccount->id)
                 ->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as net')
-                ->value('net') ?? 0;
-            $retainedEarnings = ($netRevenue - $netExpense) - $priorAllocations;
+                ->value('net') ?? 0);
+            $retainedEarnings = round(($netRevenue - $netExpense) - $priorAllocations, 2);
         }
 
-        $fromRetained = $retainedEarningsAccount ? min(max(0, $retainedEarnings), $netAmount) : 0.0;
-        $fromEquity = $netAmount - $fromRetained;
+        $availableRetainedAfterFee = max(0.0, round($retainedEarnings - $feeAmount, 2));
+        $fromRetained = $retainedEarningsAccount ? round(min($availableRetainedAfterFee, $netAmount), 2) : 0.0;
+        $fromEquity = round($netAmount - $fromRetained, 2);
 
         // Pastikan seluruh akun yang diperlukan tersedia agar jurnal selalu seimbang (Debit === Kredit)
         if ($fromRetained > 0 && !$retainedEarningsAccount) {
@@ -982,6 +987,7 @@ class PayoutController extends Controller
                 ->whereHas('sale', function ($q) use ($lockedStore) {
                     $q->withoutGlobalScopes()
                         ->where('store_id', $lockedStore->id)
+                        ->whereIn('payment_status', ['completed', 'paid'])
                         ->where('gateway_type', 'store_custom');
                     $this->applyGatewaySaleFilter($q);
                 })
@@ -989,6 +995,7 @@ class PayoutController extends Controller
 
             $alreadyCustomPayout = (float) PayoutRequest::withoutGlobalScopes()
                 ->where('store_id', $lockedStore->id)
+                ->whereNull('archived_at')
                 ->where('payout_type', PayoutRequest::TYPE_STORE_CUSTOM)
                 ->where('status', 'completed')
                 ->sum('amount');

@@ -36,6 +36,7 @@ class SettingController extends Controller
         'midtrans_client_key',
         'midtrans_is_production',
         'midtrans_merchant_id',
+        'clear_custom_midtrans_keys',
     ];
 
     /**
@@ -103,6 +104,22 @@ class SettingController extends Controller
                 $settings['tax_rate_percent'] = (string) $store->tax_rate_percent;
                 $settings['ppn_percentage'] = (string) $store->tax_rate_percent;
             }
+
+            // Kembalikan metadata non-rahasia status Midtrans mandiri toko tanpa membocorkan server/client key
+            $midtransMeta = Setting::withoutGlobalScopes()
+                ->where('store_id', $store->id)
+                ->whereIn('key', [
+                    'midtrans_server_key',
+                    'midtrans_client_key',
+                    'midtrans_is_production',
+                    'midtrans_merchant_id',
+                ])
+                ->pluck('value', 'key');
+
+            $settings['has_custom_midtrans_key'] = trim((string) ($midtransMeta['midtrans_server_key'] ?? '')) !== '';
+            $settings['has_custom_midtrans_client_key'] = trim((string) ($midtransMeta['midtrans_client_key'] ?? '')) !== '';
+            $settings['midtrans_is_production'] = filter_var($midtransMeta['midtrans_is_production'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $settings['midtrans_merchant_id'] = (string) ($midtransMeta['midtrans_merchant_id'] ?? '');
         } else {
             // Guest / belum login: HANYA kembalikan branding publik dari global setting (store_id IS NULL)
             $settings = Setting::withoutGlobalScopes()
@@ -177,15 +194,49 @@ class SettingController extends Controller
             );
         }
 
+        // Tangani penghapusan eksplisit kredensial Midtrans mandiri toko (kembali ke Gateway Platform)
+        $clearCustomMidtrans = filter_var(
+            $normalizedSettings['clear_custom_midtrans_keys'] ?? $request->input('clear_custom_midtrans_keys', false),
+            FILTER_VALIDATE_BOOLEAN
+        );
+        unset($normalizedSettings['clear_custom_midtrans_keys']);
+
+        if ($clearCustomMidtrans && $storeId) {
+            Setting::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->whereIn('key', [
+                    'midtrans_server_key',
+                    'midtrans_client_key',
+                    'midtrans_is_production',
+                    'midtrans_merchant_id',
+                ])
+                ->delete();
+
+            unset(
+                $normalizedSettings['midtrans_server_key'],
+                $normalizedSettings['midtrans_client_key'],
+                $normalizedSettings['midtrans_is_production'],
+                $normalizedSettings['midtrans_merchant_id']
+            );
+        } else {
+            // Jangan pernah menimpa / menghapus kredensial Midtrans yang sudah tersimpan dengan string kosong saat simpan pengaturan umum
+            foreach (['midtrans_server_key', 'midtrans_client_key'] as $secretKey) {
+                if (array_key_exists($secretKey, $normalizedSettings) && trim((string) $normalizedSettings[$secretKey]) === '') {
+                    unset($normalizedSettings[$secretKey]);
+                }
+            }
+        }
+
         // Simpan setiap setting ke tabel settings
         foreach ($normalizedSettings as $key => $val) {
+            $storedValue = is_bool($val) ? ($val ? 'true' : 'false') : (string) $val;
             Setting::withoutGlobalScopes()->updateOrCreate(
                 [
                     'store_id' => $storeId,
                     'key' => $key,
                 ],
                 [
-                    'value' => (string) $val,
+                    'value' => $storedValue,
                 ]
             );
         }
@@ -351,7 +402,15 @@ class SettingController extends Controller
             // Hapus expenses sebelum cashier_sessions agar FK expenses.cashier_session_id tidak dilanggar
             DB::table('expenses')->where('store_id', $storeId)->delete();
             DB::table('cashier_sessions')->where('store_id', $storeId)->delete();
-            // payout_requests sengaja dipertahankan demi jejak audit keuangan platform
+            // payout_requests tetap dipertahankan demi jejak audit keuangan platform,
+            // tetapi payout terminal sebelum reset diarsipkan (archived_at) agar tidak mengunci saldo QRIS pasca-reset.
+            if (Schema::hasColumn('payout_requests', 'archived_at')) {
+                DB::table('payout_requests')
+                    ->where('store_id', $storeId)
+                    ->whereIn('status', ['completed', 'rejected'])
+                    ->whereNull('archived_at')
+                    ->update(['archived_at' => now()]);
+            }
             DB::table('capital_deposits')->where('store_id', $storeId)->delete();
             DB::table('journal_entries')->where('store_id', $storeId)->delete();
             DB::table('stock_adjustments')->where('store_id', $storeId)->delete();

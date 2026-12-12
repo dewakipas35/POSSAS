@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Account;
 use App\Models\JournalEntry;
+use App\Models\Sale;
 use App\Models\SaleReturn;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
@@ -39,14 +40,17 @@ class TaxPaymentController extends Controller
             ]);
         }
 
-        // Filter untuk membedakan penyetoran pajak resmi ke negara dari jurnal retur PPN pelanggan
+        // Filter untuk membedakan penyetoran pajak resmi ke negara dari retur PPN pelanggan & pembalikan PPN refund Midtrans
         $officialTaxPaymentScope = function ($query) {
             $query->where(function ($q) {
                 $q->whereNull('journalable_type')
-                  ->orWhere('journalable_type', '!=', SaleReturn::class);
+                  ->orWhereNotIn('journalable_type', [SaleReturn::class, Sale::class]);
             })->where(function ($q) {
                 $q->whereNull('description')
-                  ->orWhere('description', 'NOT LIKE', 'Retur%');
+                  ->orWhere(function ($dq) {
+                      $dq->where('description', 'NOT LIKE', 'Retur%')
+                         ->where('description', 'NOT LIKE', 'Pembalikan PPN%');
+                  });
             });
         };
 

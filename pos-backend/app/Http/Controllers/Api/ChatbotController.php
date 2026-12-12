@@ -20,16 +20,23 @@ class ChatbotController extends Controller
 
         $user = Auth::user();
         $storeId = $user?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Asisten AI hanya tersedia untuk akun toko.');
+        }
+
         $question = strtolower($validated['message']);
 
         // ==========================================
         // 1. INFORMASI & PENGATURAN TOKO
         // ==========================================
+        $store = $user->store;
         $settings = \App\Models\Setting::all()->pluck('value', 'key');
-        $storeName = $settings['store_name'] ?? 'Toko POS';
-        $storeAddress = $settings['store_address'] ?? '-';
-        $storePhone = $settings['store_phone'] ?? '-';
-        $taxRate = $settings['tax_rate'] ?? 0;
+        $storeName = $settings['store_name'] ?? $store?->name ?? 'Toko POS';
+        $storeAddress = $settings['store_address'] ?? $store?->address ?? '-';
+        $storePhone = $settings['store_phone'] ?? $store?->phone ?? '-';
+        $taxRate = ($store && $store->tax_rate_percent !== null)
+            ? (float) $store->tax_rate_percent
+            : (float) ($settings['tax_rate'] ?? 0);
 
         // ==========================================
         // 2. BUKU BESAR & LAPORAN LABA RUGI OPERASIONAL
@@ -70,10 +77,10 @@ class ChatbotController extends Controller
 
         foreach ($allSessions as $s) {
             $sales = $s->sales()->whereIn('payment_status', ['paid', 'completed'])->with('paymentMethod')->get();
-            $totalSales = (float) $sales->sum('final_amount');
+            $totalSales = (float) $sales->sum(fn ($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
             $totalCashSales = (float) $sales->filter(function ($sale) {
                 return $sale->paymentMethod?->isCash() ?? false;
-            })->sum('final_amount');
+            })->sum(fn ($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
             $totalNonCashSales = (float) ($totalSales - $totalCashSales);
             $totalExpenses = (float) $s->expenses()->whereHas('account', fn($q) => $q->where('code', '1101'))->sum('amount');
             $totalReturns = (float) \App\Models\SaleReturn::where('user_id', $s->user_id)
@@ -83,6 +90,7 @@ class ChatbotController extends Controller
                         $q->where('created_at', '<=', $s->closed_at);
                     }
                 })
+                ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
                 ->sum('total_refund_amount');
             $expectedCash = (float) ($s->opening_balance + $totalCashSales - $totalExpenses - $totalReturns);
             
@@ -94,14 +102,17 @@ class ChatbotController extends Controller
                    "  * Kasir: {$kasirName} (Dibuka: {$openedTime})\n" .
                    "  * Modal Awal di Laci: Rp " . number_format($s->opening_balance, 0, ',', '.') . "\n" .
                    "  * Total Penjualan di Sesi: Rp " . number_format($totalSales, 0, ',', '.') . " ({$sales->count()} trx | Tunai: Rp " . number_format($totalCashSales, 0, ',', '.') . ", Non-Tunai: Rp " . number_format($totalNonCashSales, 0, ',', '.') . ")\n" .
-                   "  * Total Retur (Refund Kasir): Rp " . number_format($totalReturns, 0, ',', '.') . "\n" .
+                   "  * Total Retur (Refund Kasir Tunai): Rp " . number_format($totalReturns, 0, ',', '.') . "\n" .
                    "  * Total Pengeluaran Kasir: Rp " . number_format($totalExpenses, 0, ',', '.') . "\n" .
-                   "  * 👉 UANG DIHARAPKAN DI LACI KASIR (Expected Cash): Rp " . number_format($expectedCash, 0, ',', '.') . " (Rumus: Modal Awal + Penjualan Tunai - Retur - Pengeluaran Kasir)";
+                   "  * 👉 UANG DIHARAPKAN DI LACI KASIR (Expected Cash): Rp " . number_format($expectedCash, 0, ',', '.') . " (Rumus: Modal Awal + Penjualan Tunai - Retur Tunai - Pengeluaran Kasir)";
                    
             if ($s->status === 'closed') {
-                $closingFmt = number_format($s->closing_balance, 0, ',', '.');
-                $diff = $s->difference ?? 0;
-                $diffText = $diff == 0 ? "Pas (Rp 0)" : ($diff < 0 ? "Kurang Rp " . number_format(abs($diff), 0, ',', '.') : "Lebih Rp " . number_format($diff, 0, ',', '.'));
+                $closingFmt = number_format((float) ($s->closing_balance ?? 0), 0, ',', '.');
+                $diff = $s->closing_balance !== null ? round((float) $s->closing_balance - $expectedCash, 2) : 0.0;
+                if (abs($diff) < 0.01) {
+                    $diff = 0.0;
+                }
+                $diffText = $diff == 0.0 ? "Pas (Rp 0)" : ($diff < 0 ? "Kurang Rp " . number_format(abs($diff), 0, ',', '.') : "Lebih Rp " . number_format($diff, 0, ',', '.'));
                 $str .= "\n  * Uang Fisik Aktual Saat Tutup: Rp {$closingFmt} | Status Selisih: {$diffText}";
             }
             
@@ -133,10 +144,11 @@ class ChatbotController extends Controller
         // ==========================================
         // 5. HISTORI SUNTIK & TARIK MODAL PEMILIK
         // ==========================================
-        $totalCapitalInjected = (float) \App\Models\CapitalDeposit::where('amount', '>', 0)->sum('amount');
-        $totalCapitalWithdrawn = (float) abs(\App\Models\CapitalDeposit::where('amount', '<', 0)->sum('amount'));
+        $capitalScope = fn($q) => $q->where('type', 'capital')->orWhereNull('type');
+        $totalCapitalInjected = (float) \App\Models\CapitalDeposit::where($capitalScope)->where('amount', '>', 0)->sum('amount');
+        $totalCapitalWithdrawn = (float) abs(\App\Models\CapitalDeposit::where($capitalScope)->where('amount', '<', 0)->sum('amount'));
         $capitalHistoryList = "- Belum ada catatan suntik/tarik modal.";
-        $caps = \App\Models\CapitalDeposit::orderBy('id', 'asc')->get();
+        $caps = \App\Models\CapitalDeposit::where($capitalScope)->orderBy('id', 'asc')->get();
         if ($caps->count() > 0) {
             $capitalHistoryList = $caps->map(function($cd) {
                 $type = $cd->amount < 0 ? "PENARIKAN MODAL" : "SUNTIK/SETORAN MODAL";
@@ -201,9 +213,9 @@ class ChatbotController extends Controller
             return "- PO #{$p->planning_number} ({$date}) | Supplier: {$sup} | Total: Rp {$amt} | Status Barang: {$p->status} | Pembayaran: {$p->payment_status}";
         })->implode("\n") : "- Belum ada data rencana pembelian (PO).";
 
-        $productions = \App\Models\Production::with(['product', 'targetProduct'])->latest()->limit(5)->get();
+        $productions = \App\Models\Production::with(['product'])->latest()->limit(5)->get();
         $productionList = $productions->count() > 0 ? $productions->map(function($pr) {
-            $prodName = $pr->product->name ?? ($pr->targetProduct->name ?? 'Produk');
+            $prodName = $pr->product->name ?? 'Produk';
             $cost = number_format($pr->total_cost, 0, ',', '.');
             return "- Produksi #{$pr->id}: {$prodName} (Target: {$pr->quantity_target} unit) | Biaya: Rp {$cost} | Status: {$pr->status}";
         })->implode("\n") : "- Belum ada aktivitas rencana produksi.";
@@ -218,16 +230,26 @@ class ChatbotController extends Controller
             $ref = number_format($r->total_refund_amount, 0, ',', '.');
             $date = $r->created_at ? $r->created_at->format('d/m/Y H:i') : '-';
             $items = $r->details->map(fn($d) => ($d->product->name ?? 'Item') . " (" . $d->quantity . " pcs)")->implode(', ');
-            return "- ({$date}) Retur TRX #{$r->sale_id} | Refund: Rp {$ref} | Barang: {$items} | Alasan: {$r->reason}";
+            $reason = $r->notes ?: '-';
+            return "- ({$date}) Retur TRX #{$r->sale_id} | Refund: Rp {$ref} | Barang: {$items} | Alasan: {$reason}";
         })->implode("\n") : "- Belum ada riwayat retur penjualan.";
 
         // ==========================================
         // 10. VOUCHER PROMOSI & DISKON
         // ==========================================
         $vouchers = \App\Models\Voucher::all();
-        $voucherList = $vouchers->count() > 0 ? $vouchers->map(function($v) {
+        $voucherCodes = $vouchers->pluck('code')->filter()->values()->all();
+        $voucherUsageMap = empty($voucherCodes)
+            ? collect()
+            : \App\Models\Sale::whereIn('voucher_code', $voucherCodes)
+                ->whereNotIn('payment_status', ['expired', 'cancelled'])
+                ->selectRaw('voucher_code, COUNT(*) as used_count')
+                ->groupBy('voucher_code')
+                ->pluck('used_count', 'voucher_code');
+        $voucherList = $vouchers->count() > 0 ? $vouchers->map(function($v) use ($voucherUsageMap) {
             $val = $v->type === 'percent' ? "{$v->value}%" : "Rp " . number_format($v->value, 0, ',', '.');
-            $quota = $v->max_uses ? "{$v->used_count}/{$v->max_uses}" : "{$v->used_count}/Tak Terbatas";
+            $usedCount = (int) ($voucherUsageMap->get($v->code, 0));
+            $quota = $v->max_uses ? "{$usedCount}/{$v->max_uses}" : "{$usedCount}/Tak Terbatas";
             $status = $v->is_active ? "Aktif" : "Nonaktif";
             return "- Kode: {$v->code} (Potongan: {$val}) | Penggunaan: {$quota} | Status: {$status}";
         })->implode("\n") : "- Belum ada voucher diskon yang dibuat.";
@@ -388,7 +410,7 @@ KNOWLEDGE BASE MENYELURUH TOKO '{$storeName}' (REAL-TIME DATABASE):
    - Nilai Fisik Persediaan Stok di Rak/Gudang (1103): Rp {$fmtStock}
    - Hutang Titipan PPN (2102): Rp {$fmtPpn}
    - Modal Pemilik (3101): Rp {$fmtModal}
-   - Laba Ditahan / Keuntungan Bersih (3102): Rp {$fmtNetProfit}
+   - Laba Ditahan / Sisa Keuntungan Tersimpan (3102): Rp {$fmtRetainedEarnings}
    Daftar Saldo Seluruh Akun Buku Besar:
 {$accountList}
 

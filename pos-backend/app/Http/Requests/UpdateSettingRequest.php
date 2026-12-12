@@ -97,6 +97,7 @@ class UpdateSettingRequest extends FormRequest
             'settings.midtrans_client_key' => 'nullable|string|max:255',
             'settings.midtrans_is_production' => 'nullable',
             'settings.midtrans_merchant_id' => 'nullable|string|max:100',
+            'settings.clear_custom_midtrans_keys' => 'nullable|boolean',
             'settings.payout_bank_name' => [
                 'nullable',
                 'string',

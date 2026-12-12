@@ -96,15 +96,16 @@ class DeveloperController extends Controller
         $totalStores = Store::count();
         $totalCashiers = User::role('Kasir')->count();
 
-        // Cari transaksi QRIS / Midtrans (hanya QRIS / Midtrans, bukan EDC offline)
+        // Cari transaksi QRIS / Midtrans menggunakan penanda eksplisit (midtrans_transaction_id non-kosong atau is_gateway = true)
         $qrisSalesQuery = Sale::withoutGlobalScopes()
-            ->where('payment_status', 'paid')
+            ->whereIn('payment_status', ['paid', 'completed'])
             ->where(function ($q) {
-                $q->whereNotNull('midtrans_transaction_id')
-                  ->orWhereHas('paymentMethod', function ($sq) {
-                      $sq->where('name', 'like', '%Midtrans%')
-                         ->orWhere('name', 'like', '%QRIS%');
-                  });
+                $q->where(function ($sub) {
+                    $sub->whereNotNull('midtrans_transaction_id')
+                        ->where('midtrans_transaction_id', '!=', '');
+                })->orWhereHas('paymentMethod', function ($sq) {
+                    $sq->withoutGlobalScopes()->where('is_gateway', true);
+                });
             });
 
         $totalQrisTransactions = (clone $qrisSalesQuery)->count();
@@ -113,24 +114,68 @@ class DeveloperController extends Controller
         $totalQrisReturns = (float) (DB::table('sale_returns')
             ->join('sales', 'sale_returns.sale_id', '=', 'sales.id')
             ->leftJoin('payment_methods', 'sales.payment_method_id', '=', 'payment_methods.id')
-            ->where('sales.payment_status', 'paid')
+            ->whereIn('sales.payment_status', ['paid', 'completed'])
             ->where(function ($q) {
-                $q->whereNotNull('sales.midtrans_transaction_id')
-                  ->orWhere('payment_methods.name', 'like', '%Midtrans%')
-                  ->orWhere('payment_methods.name', 'like', '%QRIS%');
+                $q->where(function ($sub) {
+                    $sub->whereNotNull('sales.midtrans_transaction_id')
+                        ->where('sales.midtrans_transaction_id', '!=', '');
+                })->orWhere('payment_methods.is_gateway', true);
             })
             ->sum('sale_returns.total_refund_amount') ?? 0) + $totalQrisGatewayRefunds;
-        $totalQrisVolume = max(0.0, $totalQrisGrossVolume - $totalQrisReturns);
+        $totalQrisVolume = max(0.0, round($totalQrisGrossVolume - $totalQrisReturns, 2));
 
-        // Hitung estimasi pendapatan platform dari fee komisi QRIS + Biaya Admin Penarikan
-        $feePercent = (float) (Setting::withoutGlobalScopes()->whereNull('store_id')->where('key', 'platform_fee_percent')->value('value') ?? 0.3);
-        $totalQrisCommission = ($totalQrisVolume * $feePercent) / 100;
-        
+        // Hitung pendapatan platform dari snapshot platform_fee_amount KHUSUS transaksi gateway platform_developer
+        // (bukan store_custom), termasuk transaksi settled yang di-refund penuh/chargeback karena MDR & platform fee tetap menjadi hak platform.
+        $feeCalculator = app(\App\Services\PlatformFeeCalculator::class);
+        $feeSettings = $feeCalculator->getSettings();
+        $feePercent = (float) $feeSettings['platform_fee_percent'];
+
+        $platformCommissionQuery = Sale::withoutGlobalScopes()
+            ->where(function ($q) {
+                $q->whereNull('gateway_type')
+                  ->orWhere('gateway_type', 'platform_developer');
+            })
+            ->where(function ($q) {
+                $q->where(function ($sub) {
+                    $sub->whereNotNull('midtrans_transaction_id')
+                        ->where('midtrans_transaction_id', '!=', '');
+                })->orWhereHas('paymentMethod', function ($sq) {
+                    $sq->withoutGlobalScopes()->where('is_gateway', true);
+                });
+            })
+            ->where(function ($q) {
+                $q->whereIn('payment_status', ['paid', 'completed'])
+                  ->orWhere(function ($rq) {
+                      $rq->whereIn('payment_status', ['refunded', 'chargeback'])
+                         ->where(function ($settled) {
+                             $settled->where('platform_fee_amount', '>', 0)
+                                 ->orWhereHas('journalEntries', fn($jq) => $jq->withoutGlobalScopes());
+                         });
+                  });
+            });
+
+        $snapshottedCommission = (float) ((clone $platformCommissionQuery)
+            ->whereNotNull('platform_fee_amount')
+            ->sum('platform_fee_amount') ?? 0);
+
+        $legacyCommission = 0.0;
+        (clone $platformCommissionQuery)
+            ->whereNull('platform_fee_amount')
+            ->select(['id', 'final_amount', 'gateway_type'])
+            ->chunkById(500, function ($sales) use (&$legacyCommission, $feeCalculator, $feeSettings) {
+                foreach ($sales as $sale) {
+                    $calc = $feeCalculator->calculate((float) $sale->final_amount, $sale->gateway_type ?? 'platform_developer', $feeSettings);
+                    $legacyCommission += (float) $calc['platform_fee_amount'];
+                }
+            });
+
+        $totalQrisCommission = round($snapshottedCommission + $legacyCommission, 2);
+
         $totalPayoutAdminFees = (float) \App\Models\PayoutRequest::withoutGlobalScopes()
             ->where('status', 'completed')
             ->sum('fee_amount');
 
-        $totalPlatformRevenue = $totalQrisCommission + $totalPayoutAdminFees;
+        $totalPlatformRevenue = round($totalQrisCommission + $totalPayoutAdminFees, 2);
 
         $recentQrisSales = (clone $qrisSalesQuery)
             ->with(['user:id,name', 'paymentMethod:id,name'])
@@ -164,8 +209,8 @@ class DeveloperController extends Controller
             ? collect()
             : DB::table('sales')
                 ->whereIn('store_id', $storeIds)
-                ->where('payment_status', 'paid')
-                ->selectRaw('store_id, COUNT(*) as sales_count, COALESCE(SUM(final_amount), 0) as gross_volume')
+                ->whereIn('payment_status', ['paid', 'completed'])
+                ->selectRaw('store_id, COUNT(*) as sales_count, COALESCE(SUM(final_amount), 0) as gross_volume, COALESCE(SUM(COALESCE(gateway_refunded_amount, 0)), 0) as gateway_refunds')
                 ->groupBy('store_id')
                 ->get()
                 ->keyBy('store_id');
@@ -175,6 +220,7 @@ class DeveloperController extends Controller
             : DB::table('sale_returns')
                 ->join('sales', 'sale_returns.sale_id', '=', 'sales.id')
                 ->whereIn('sales.store_id', $storeIds)
+                ->whereIn('sales.payment_status', ['paid', 'completed'])
                 ->selectRaw('sales.store_id, COALESCE(SUM(sale_returns.total_refund_amount), 0) as total_returns')
                 ->groupBy('sales.store_id')
                 ->pluck('total_returns', 'store_id');
@@ -184,15 +230,16 @@ class DeveloperController extends Controller
             : DB::table('sales')
                 ->leftJoin('payment_methods', 'sales.payment_method_id', '=', 'payment_methods.id')
                 ->whereIn('sales.store_id', $storeIds)
-                ->where('sales.payment_status', 'paid')
+                ->whereIn('sales.payment_status', ['paid', 'completed'])
                 ->where(function ($q) {
-                    $q->whereNotNull('sales.midtrans_transaction_id')
-                      ->orWhere('payment_methods.name', 'like', '%QRIS%')
-                      ->orWhere('payment_methods.name', 'like', '%Midtrans%');
+                    $q->where(function ($sub) {
+                        $sub->whereNotNull('sales.midtrans_transaction_id')
+                            ->where('sales.midtrans_transaction_id', '!=', '');
+                    })->orWhere('payment_methods.is_gateway', true);
                 })
-                ->selectRaw('sales.store_id, COALESCE(SUM(sales.final_amount), 0) as qris_gross')
+                ->selectRaw('sales.store_id, COALESCE(SUM(sales.final_amount - COALESCE(sales.gateway_refunded_amount, 0)), 0) as qris_net_before_returns')
                 ->groupBy('sales.store_id')
-                ->pluck('qris_gross', 'store_id');
+                ->pluck('qris_net_before_returns', 'store_id');
 
         $qrisReturnsByStore = empty($storeIds)
             ? collect()
@@ -200,10 +247,12 @@ class DeveloperController extends Controller
                 ->join('sales', 'sale_returns.sale_id', '=', 'sales.id')
                 ->leftJoin('payment_methods', 'sales.payment_method_id', '=', 'payment_methods.id')
                 ->whereIn('sales.store_id', $storeIds)
+                ->whereIn('sales.payment_status', ['paid', 'completed'])
                 ->where(function ($q) {
-                    $q->whereNotNull('sales.midtrans_transaction_id')
-                      ->orWhere('payment_methods.name', 'like', '%QRIS%')
-                      ->orWhere('payment_methods.name', 'like', '%Midtrans%');
+                    $q->where(function ($sub) {
+                        $sub->whereNotNull('sales.midtrans_transaction_id')
+                            ->where('sales.midtrans_transaction_id', '!=', '');
+                    })->orWhere('payment_methods.is_gateway', true);
                 })
                 ->selectRaw('sales.store_id, COALESCE(SUM(sale_returns.total_refund_amount), 0) as qris_returns')
                 ->groupBy('sales.store_id')
@@ -214,12 +263,14 @@ class DeveloperController extends Controller
             $stat = $salesStats->get($store->id);
             $salesCount = (int) ($stat->sales_count ?? 0);
             $grossSalesVolume = (float) ($stat->gross_volume ?? 0);
-            $totalReturns = (float) ($returnsByStore->get($store->id, 0));
-            $netSalesVolume = max(0, $grossSalesVolume - $totalReturns);
+            $gatewayRefunds = (float) ($stat->gateway_refunds ?? 0);
+            $manualReturns = (float) ($returnsByStore->get($store->id, 0));
+            $totalReturns = round($manualReturns + $gatewayRefunds, 2);
+            $netSalesVolume = max(0.0, round($grossSalesVolume - $totalReturns, 2));
 
-            $qrisGross = (float) ($qrisGrossByStore->get($store->id, 0));
+            $qrisGrossAfterGatewayRefund = (float) ($qrisGrossByStore->get($store->id, 0));
             $qrisReturns = (float) ($qrisReturnsByStore->get($store->id, 0));
-            $netQrisVolume = max(0, $qrisGross - $qrisReturns);
+            $netQrisVolume = max(0.0, round($qrisGrossAfterGatewayRefund - $qrisReturns, 2));
 
             return [
                 'id' => $store->id,

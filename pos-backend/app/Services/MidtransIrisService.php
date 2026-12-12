@@ -25,24 +25,20 @@ class MidtransIrisService
 
     public function __construct()
     {
-        // Wajib hanya membaca pengaturan global platform (store_id IS NULL), bukan setting milik tenant
+        // Wajib hanya membaca pengaturan global platform (store_id IS NULL), khusus key IRIS (DILARANG fallback ke midtrans_server_key Snap)
         $settings = Setting::withoutGlobalScopes()
             ->whereNull('store_id')
             ->whereIn('key', [
                 'midtrans_iris_api_key',
-                'midtrans_server_key',
                 'midtrans_is_production',
             ])
             ->pluck('value', 'key');
 
         $irisKey = trim((string) ($settings['midtrans_iris_api_key'] ?? ''));
-        $serverKey = trim((string) ($settings['midtrans_server_key'] ?? ''));
 
         $this->apiKey = $irisKey !== ''
             ? $irisKey
-            : ($serverKey !== ''
-                ? $serverKey
-                : (trim((string) config('midtrans.iris_api_key', '')) ?: trim((string) config('midtrans.server_key', ''))));
+            : trim((string) config('midtrans.iris_api_key', ''));
 
         $isProdSetting = $settings->get('midtrans_is_production');
         $this->isProduction = ($isProdSetting !== null && $isProdSetting !== '')
@@ -55,13 +51,13 @@ class MidtransIrisService
     }
 
     /**
-     * Cek apakah key yang terpasang kosong atau key sandbox/test.
+     * Cek apakah key IRIS yang terpasang kosong atau key test/demo eksplisit.
      */
     protected function isInvalidOrTestKey(): bool
     {
         return empty($this->apiKey)
             || str_contains($this->apiKey, 'TEST')
-            || str_contains($this->apiKey, 'SB-Mid-server');
+            || str_contains($this->apiKey, 'DEMO');
     }
 
     /**

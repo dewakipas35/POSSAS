@@ -187,11 +187,19 @@ class ReportController extends Controller
             $query->where('created_at', '<=', $validated['end_date'] . ' 23:59:59');
         }
 
-        // Ringkasan omzet & jumlah transaksi sukses HANYA menghitung transaksi paid/completed (dikurangi refund gateway parsial)
-        $summaryRow = (clone $query)
-            ->whereIn('payment_status', ['paid', 'completed'])
-            ->selectRaw('COUNT(*) as paid_transactions, COALESCE(SUM(final_amount - COALESCE(gateway_refunded_amount, 0)), 0) as total_revenue')
+        // Ringkasan omzet & jumlah transaksi sukses HANYA menghitung transaksi paid/completed
+        // (dikurangi refund gateway parsial dan retur manual POS pada transaksi-transaksi tersebut)
+        $paidSalesQuery = (clone $query)->whereIn('payment_status', ['paid', 'completed']);
+        $summaryRow = (clone $paidSalesQuery)
+            ->selectRaw('COUNT(*) as paid_transactions, COALESCE(SUM(final_amount - COALESCE(gateway_refunded_amount, 0)), 0) as net_gateway_revenue')
             ->first();
+
+        $manualReturnsTotal = (float) (\App\Models\SaleReturn::whereIn(
+            'sale_id',
+            (clone $paidSalesQuery)->select('id')
+        )->sum('total_refund_amount') ?? 0);
+
+        $netTotalRevenue = max(0.0, round((float) ($summaryRow->net_gateway_revenue ?? 0) - $manualReturnsTotal, 2));
 
         // Perbaikan: Menggunakan paginate dengan batas maksimum 100 untuk konsistensi dan performa
         $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
@@ -199,8 +207,9 @@ class ReportController extends Controller
 
         $response = $sales->toArray();
         $response['summary'] = [
-            'total_revenue' => (float) ($summaryRow->total_revenue ?? 0),
-            'total_sales' => (float) ($summaryRow->total_revenue ?? 0),
+            'total_revenue' => $netTotalRevenue,
+            'total_sales' => $netTotalRevenue,
+            'total_returns' => $manualReturnsTotal,
             'paid_transactions' => (int) ($summaryRow->paid_transactions ?? 0),
         ];
 
@@ -279,8 +288,8 @@ class ReportController extends Controller
             ? collect()
             : Sale::whereIn('cashier_session_id', $sessionIds)
                 ->whereIn('payment_status', ['paid', 'completed'])
-                ->with('paymentMethod:id,name,type')
-                ->get(['id', 'cashier_session_id', 'payment_method_id', 'final_amount'])
+                ->with('paymentMethod:id,name,type,is_system,system_code,is_gateway')
+                ->get(['id', 'cashier_session_id', 'payment_method_id', 'final_amount', 'gateway_refunded_amount'])
                 ->groupBy('cashier_session_id');
 
         $expensesBySession = empty($sessionIds)
@@ -302,13 +311,10 @@ class ReportController extends Controller
 
         $activeCashiers = $openSessions->map(function ($session) use ($salesBySession, $expensesBySession, $returnsByUser) {
             $sales = $salesBySession->get($session->id, collect());
-            $totalSales = (float) $sales->sum('final_amount');
+            $totalSales = (float) $sales->sum(fn($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
             $totalTransactions = $sales->count();
-            $totalCashSales = (float) $sales->filter(function($sale) {
-                $type = $sale->paymentMethod->type ?? '';
-                $name = strtolower($sale->paymentMethod->name ?? '');
-                return $type === 'cash' || str_contains($name, 'cash') || str_contains($name, 'tunai');
-            })->sum('final_amount');
+            $totalCashSales = (float) $sales->filter(fn($sale) => $sale->paymentMethod?->isCash() ?? false)
+                ->sum(fn($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
             $totalExpenses = (float) ($expensesBySession->get($session->id, 0));
             $totalReturns = (float) $returnsByUser->get($session->user_id, collect())
                 ->filter(fn($ret) => !$session->opened_at || $ret->created_at >= $session->opened_at)
@@ -350,17 +356,8 @@ class ReportController extends Controller
             ]),
         ]);
 
-        // Cari semua ID akun Aset kas, bank, QRIS, maupun e-wallet custom (kecuali Persediaan 1103 & akun non-kas)
-        $cashAccountIds = Account::whereIn('type', ['Aset', 'asset'])
-            ->where('code', '!=', '1103')
-            ->where(function ($query) {
-                $query->whereIn('code', ['1101', '1102'])
-                    ->orWhere(function ($q) {
-                        $q->where('name', 'not like', '%Persediaan%')
-                          ->where('name', 'not like', '%Stok%')
-                          ->where('name', 'not like', '%Piutang%');
-                    });
-            })->pluck('id');
+        // Ambil seluruh akun kas/bank/e-wallet likuid menggunakan flag eksplisit is_cash_account
+        $cashAccountIds = Account::liquidCashOrBank()->pluck('id');
 
         // Ambil semua entri jurnal untuk akun-akun tersebut
         $transactionsQuery = JournalEntry::whereIn('account_id', $cashAccountIds)

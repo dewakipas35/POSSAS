@@ -2,6 +2,8 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -67,6 +69,45 @@ return new class extends Migration
             }
 
             if (!$hasCompositeUnique) {
+                // Deduplikasi defensif sebelum membuat composite unique index agar migrasi di DB produksi lama
+                // tidak gagal dengan MySQL 1062 Duplicate entry apabila ada baris duplikat historis pada store yang sama.
+                $duplicateGroups = DB::table($tableName)
+                    ->select('store_id', $column)
+                    ->whereNotNull($column)
+                    ->groupBy('store_id', $column)
+                    ->havingRaw('COUNT(*) > 1')
+                    ->get();
+
+                foreach ($duplicateGroups as $group) {
+                    $rows = DB::table($tableName)
+                        ->where(function ($q) use ($group) {
+                            if ($group->store_id === null) {
+                                $q->whereNull('store_id');
+                            } else {
+                                $q->where('store_id', $group->store_id);
+                            }
+                        })
+                        ->where($column, $group->{$column})
+                        ->orderBy('id')
+                        ->get(['id', $column]);
+
+                    // Pertahankan baris tertua (id terkecil), beri suffix pada baris duplikat yang lebih baru
+                    foreach ($rows->slice(1) as $dupRow) {
+                        $newVal = mb_substr((string) $dupRow->{$column}, 0, 220) . '-dup-' . $dupRow->id;
+                        DB::table($tableName)
+                            ->where('id', $dupRow->id)
+                            ->update([$column => $newVal]);
+
+                        Log::warning("Migrasi composite unique {$tableName}.({$column}): nilai duplikat di-rename otomatis.", [
+                            'table' => $tableName,
+                            'store_id' => $group->store_id,
+                            'row_id' => $dupRow->id,
+                            'old_value' => $dupRow->{$column},
+                            'new_value' => $newVal,
+                        ]);
+                    }
+                }
+
                 Schema::table($tableName, function (Blueprint $table) use ($column, $compositeIndexName) {
                     $table->unique(['store_id', $column], $compositeIndexName);
                 });

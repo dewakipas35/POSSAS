@@ -216,10 +216,11 @@ class MidtransService
         if (!$response->successful()) {
             Log::warning('Midtrans Snap API Notice: ' . $response->body());
 
-            // Fallback token demo HANYA diizinkan di local/testing non-production dengan key sandbox/kosong
+            // Fallback token demo HANYA diizinkan di local/testing non-production dengan key kosong atau eksplisit TEST/DEMO
+            // (Key Sandbox nyata SB-Mid-server-* TIDAK boleh menelan error menjadi token demo palsu)
             $isDemoKey = empty($this->serverKey)
                 || str_contains($this->serverKey, 'TEST')
-                || str_contains($this->serverKey, 'SB-Mid-server');
+                || str_contains($this->serverKey, 'DEMO');
 
             if (!$this->isProduction && app()->environment(['local', 'testing']) && $isDemoKey) {
                 return [
@@ -269,12 +270,20 @@ class MidtransService
     }
 
     /**
-     * Check transaction status directly from Midtrans API
+     * Check transaction status directly from Midtrans API with structured error distinction
+     * (404 not_found vs transient 5xx/timeout/network failure).
+     *
+     * @return array{ok: bool, not_found: bool, http_status: int, data: ?array}
      */
-    public function checkStatus(string $orderId): ?array
+    public function checkStatusDetailed(string $orderId): array
     {
         if (empty($this->serverKey) || str_starts_with($orderId, 'DEMO-')) {
-            return null;
+            return [
+                'ok' => false,
+                'not_found' => false,
+                'http_status' => 0,
+                'data' => null,
+            ];
         }
 
         $url = "{$this->getApiBaseUrl()}/{$orderId}/status";
@@ -283,14 +292,52 @@ class MidtransService
                 ->timeout(4)
                 ->get($url);
 
-            if ($response->successful()) {
-                return $response->json();
+            $httpStatus = $response->status();
+            $body = $response->json();
+            $bodyStatusCode = is_array($body) ? (string) ($body['status_code'] ?? '') : '';
+
+            if ($httpStatus === 404 || $bodyStatusCode === '404') {
+                return [
+                    'ok' => false,
+                    'not_found' => true,
+                    'http_status' => 404,
+                    'data' => is_array($body) ? $body : null,
+                ];
             }
+
+            if ($response->successful() && is_array($body)) {
+                return [
+                    'ok' => true,
+                    'not_found' => false,
+                    'http_status' => $httpStatus,
+                    'data' => $body,
+                ];
+            }
+
+            return [
+                'ok' => false,
+                'not_found' => false,
+                'http_status' => $httpStatus,
+                'data' => null,
+            ];
         } catch (\Throwable $e) {
             Log::warning("Midtrans checkStatus network/timeout notice: " . $e->getMessage());
+            return [
+                'ok' => false,
+                'not_found' => false,
+                'http_status' => 0,
+                'data' => null,
+            ];
         }
+    }
 
-        return null;
+    /**
+     * Check transaction status directly from Midtrans API
+     */
+    public function checkStatus(string $orderId): ?array
+    {
+        $res = $this->checkStatusDetailed($orderId);
+        return $res['ok'] ? $res['data'] : null;
     }
 
     /**

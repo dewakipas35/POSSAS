@@ -29,6 +29,7 @@ class PayoutRequest extends Model
         'reference_note',
         'processed_by',
         'processed_at',
+        'archived_at',
     ];
 
     protected $casts = [
@@ -36,6 +37,7 @@ class PayoutRequest extends Model
         'fee_amount' => 'decimal:2',
         'net_amount' => 'decimal:2',
         'processed_at' => 'datetime',
+        'archived_at' => 'datetime',
     ];
 
     public function user()
