@@ -20,6 +20,7 @@ use App\Models\User;
 use App\Services\StoreInitializerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -318,6 +319,17 @@ class ComprehensiveAuditHardeningTest extends TestCase
             'cost_per_unit' => 8000,
         ]);
         $oversoldSig = hash('sha512', 'POS-OVERSOLD-003' . '200' . '100000.00' . $serverKey);
+
+        Http::fake([
+            'https://api.sandbox.midtrans.com/v2/POS-OVERSOLD-003/status' => Http::response([
+                'status_code' => '200',
+                'order_id' => 'POS-OVERSOLD-003',
+                'gross_amount' => '100000.00',
+                'transaction_status' => 'settlement',
+                'transaction_id' => 'TRX-OVERSOLD-3',
+                'payment_type' => 'qris',
+            ], 200),
+        ]);
 
         $this->postJson('/api/v1/midtrans/callback', [
             'order_id' => 'POS-OVERSOLD-003',

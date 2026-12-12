@@ -23,7 +23,6 @@ class MidtransController extends Controller
     public function handleCallback(Request $request, MidtransService $midtransService)
     {
         $payload = $request->all();
-        Log::info('Midtrans Webhook Received: ', $payload);
 
         $orderId = $payload['order_id'] ?? null;
         $statusCode = $payload['status_code'] ?? null;
@@ -34,32 +33,99 @@ class MidtransController extends Controller
         $fraudStatus = $payload['fraud_status'] ?? null;
         $transactionId = $payload['transaction_id'] ?? null;
 
+        // Jangan log seluruh payload sebelum signature terverifikasi (cukup order_id + status)
+        Log::info('Midtrans Webhook Received', [
+            'order_id' => $orderId,
+            'transaction_status' => $transactionStatus,
+        ]);
+
         if (!$orderId || !$statusCode || !isset($payload['gross_amount']) || $payload['gross_amount'] === '' || !$signatureKey) {
             return response()->json(['message' => 'Invalid webhook payload'], 400);
         }
 
-        // 1. Cari transaksi Sale terkait terlebih dahulu agar tahu toko pemilik transaksi
-        $sale = Sale::withoutGlobalScopes()->where('midtrans_order_id', $orderId)->first();
+        // 1. Cari transaksi Sale HANYA dengan kecocokan persis midtrans_order_id (tanpa fallback regex)
+        $sale = Sale::withoutGlobalScopes()->where('midtrans_order_id', (string) $orderId)->first();
 
-        if (!$sale) {
-            // Coba ekstrak ID dari prefix POS-{id}-{timestamp}
-            if (preg_match('/^POS-(\d+)-/', $orderId, $matches)) {
-                $sale = Sale::withoutGlobalScopes()->find($matches[1]);
-            }
-        }
-
-        if (!$sale) {
-            Log::error("Midtrans Callback: Sale not found for Order ID {$orderId}");
+        if (!$sale || $sale->midtrans_order_id !== (string) $orderId) {
+            Log::warning("Midtrans Callback: Sale not found or order_id mismatch for Order ID {$orderId}");
             return response()->json(['message' => 'Sale not found'], 404);
         }
 
-        // Terapkan server key toko yang sesuai untuk verifikasi signature
-        $midtransService->forStore($sale->store_id);
+        // Terapkan server key sesuai gateway_type transaksi Sale (platform_developer -> global, store_custom -> toko)
+        $midtransService->forSale($sale);
 
         // 2. Verifikasi Keamanan Signature Hash
         if (!$midtransService->verifySignature((string) $orderId, (string) $statusCode, (string) $grossAmount, (string) $signatureKey)) {
-            Log::warning('Midtrans Webhook Signature Mismatch: ' . json_encode($payload));
+            Log::warning('Midtrans Webhook Signature Mismatch', [
+                'sale_id' => $sale->id,
+                'store_id' => $sale->store_id,
+                'gateway_type' => $sale->gateway_type,
+                'order_id' => $orderId,
+                'transaction_status' => $transactionStatus,
+            ]);
             return response()->json(['message' => 'Invalid signature hash'], 403);
+        }
+
+        // 2b. Untuk penjualan platform_developer (atau null/legacy), konfirmasi ke Status API Midtrans
+        // sebelum menandai transaksi menjadi paid.
+        $incomingIsSuccess = ($transactionStatus === 'settlement')
+            || ($transactionStatus === 'capture' && $fraudStatus === 'accept');
+        $isPlatformSale = ($sale->gateway_type ?? 'platform_developer') !== 'store_custom';
+
+        if (
+            $isPlatformSale
+            && $incomingIsSuccess
+            && !in_array($sale->payment_status, ['paid', 'cancelled', 'expired', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)
+        ) {
+            // Validasi cepat gross_amount payload sebelum memanggil API eksternal
+            if (!is_numeric($grossAmount) || abs((float) $grossAmount - (float) $sale->final_amount) > 0.01) {
+                Log::warning('Midtrans Webhook gross_amount mismatch rejected before status confirmation', [
+                    'sale_id' => $sale->id,
+                    'store_id' => $sale->store_id,
+                    'order_id' => $orderId,
+                    'webhook_gross_amount' => $grossAmount,
+                    'sale_final_amount' => $sale->final_amount,
+                ]);
+                return response()->json([
+                    'message' => 'Nominal gross_amount tidak sesuai dengan total transaksi.',
+                ], 422);
+            }
+
+            $remoteStatus = $midtransService->checkStatus((string) $orderId);
+            if ($remoteStatus === null) {
+                Log::warning('Midtrans Status API unreachable during platform webhook verification; returning 503 for retry', [
+                    'sale_id' => $sale->id,
+                    'store_id' => $sale->store_id,
+                    'order_id' => $orderId,
+                ]);
+                return response()->json([
+                    'message' => 'Gagal mengonfirmasi status pembayaran ke Midtrans. Silakan coba lagi.',
+                ], 503);
+            }
+
+            $remoteTxStatus = $remoteStatus['transaction_status'] ?? null;
+            $remoteFraudStatus = $remoteStatus['fraud_status'] ?? null;
+            $remoteGrossAmount = $remoteStatus['gross_amount'] ?? null;
+
+            $remoteIsSuccess = ($remoteTxStatus === 'settlement')
+                || ($remoteTxStatus === 'capture' && $remoteFraudStatus === 'accept');
+            $remoteGrossValid = is_numeric($remoteGrossAmount)
+                && abs((float) $remoteGrossAmount - (float) $sale->final_amount) <= 0.01;
+
+            if (!$remoteIsSuccess || !$remoteGrossValid) {
+                Log::warning('Midtrans Status API confirmation mismatch; rejecting platform settlement', [
+                    'sale_id' => $sale->id,
+                    'store_id' => $sale->store_id,
+                    'order_id' => $orderId,
+                    'remote_transaction_status' => $remoteTxStatus,
+                    'remote_fraud_status' => $remoteFraudStatus,
+                    'remote_gross_amount' => $remoteGrossAmount,
+                    'sale_final_amount' => $sale->final_amount,
+                ]);
+                return response()->json([
+                    'message' => 'Status atau nominal transaksi tidak terkonfirmasi oleh Midtrans Status API.',
+                ], 422);
+            }
         }
 
         // 3. Proses Status Pembayaran + Validasi gross_amount
@@ -260,7 +326,7 @@ class MidtransController extends Controller
 
         // 3. Hanya hubungi API Midtrans untuk transaksi real yang masih pending
         if ($sale->midtrans_order_id) {
-            $midtransService->forStore($sale->store_id);
+            $midtransService->forSale($sale);
             $midtransStatus = $midtransService->checkStatus($sale->midtrans_order_id);
 
             if ($midtransStatus) {
@@ -803,7 +869,7 @@ class MidtransController extends Controller
 
         // Untuk transaksi real yang masih pending, batalkan terlebih dahulu di sisi Midtrans
         if (!$isDemo && !empty($sale->midtrans_order_id) && !in_array($sale->payment_status, ['expired', 'cancelled'], true)) {
-            $midtransService->forStore($sale->store_id);
+            $midtransService->forSale($sale);
             $cancelResult = $midtransService->cancelTransaction($sale->midtrans_order_id);
 
             if (!empty($cancelResult['already_paid'])) {

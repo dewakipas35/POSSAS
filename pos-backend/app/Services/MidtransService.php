@@ -19,24 +19,10 @@ class MidtransService
         $this->forStore(auth('sanctum')->user()?->store_id ?? auth()->user()?->store_id);
     }
 
-    public function forStore(?int $storeId): self
+    public function forGlobal(): self
     {
-        if ($storeId) {
-            $serverKeySetting = Setting::withoutGlobalScopes()->where('store_id', $storeId)->where('key', 'midtrans_server_key')->first();
-            $clientKeySetting = Setting::withoutGlobalScopes()->where('store_id', $storeId)->where('key', 'midtrans_client_key')->first();
-            $isProdSetting = Setting::withoutGlobalScopes()->where('store_id', $storeId)->where('key', 'midtrans_is_production')->first();
-
-            if (!empty($serverKeySetting?->value)) {
-                $this->isCustomStore = true;
-                $this->serverKey = $serverKeySetting->value;
-                $this->clientKey = $clientKeySetting?->value ?: '';
-                $this->isProduction = filter_var($isProdSetting?->value ?? false, FILTER_VALIDATE_BOOLEAN);
-                return $this;
-            }
-        }
-
-        // Fallback ke master developer setting global (store_id IS NULL) atau config('midtrans.*')
-        // JANGAN pernah mengambil credential milik store lain (misalnya store_id = 1).
+        // Gunakan HANYA master developer setting global (store_id IS NULL) atau config('midtrans.*')
+        // JANGAN pernah mengambil credential milik store manapun.
         $serverKeySetting = Setting::withoutGlobalScopes()
             ->whereNull('store_id')
             ->where('key', 'midtrans_server_key')
@@ -58,6 +44,53 @@ class MidtransService
             : (bool) config('midtrans.is_production', false);
 
         return $this;
+    }
+
+    public function forCustomStore(int $storeId): self
+    {
+        $serverKeySetting = Setting::withoutGlobalScopes()->where('store_id', $storeId)->where('key', 'midtrans_server_key')->first();
+        $clientKeySetting = Setting::withoutGlobalScopes()->where('store_id', $storeId)->where('key', 'midtrans_client_key')->first();
+        $isProdSetting = Setting::withoutGlobalScopes()->where('store_id', $storeId)->where('key', 'midtrans_is_production')->first();
+
+        $this->isCustomStore = true;
+        $this->serverKey = (string) ($serverKeySetting?->value ?? '');
+        $this->clientKey = (string) ($clientKeySetting?->value ?? '');
+        $this->isProduction = filter_var($isProdSetting?->value ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        return $this;
+    }
+
+    /**
+     * Pilih kredensial Midtrans secara ketat berdasarkan gateway_type milik transaksi Sale:
+     * - 'store_custom' -> HANYA key milik toko (tanpa fallback ke key global)
+     * - 'platform_developer' / null / legacy -> HANYA key global platform
+     */
+    public function forSale(Sale $sale): self
+    {
+        if ($sale->gateway_type === 'store_custom') {
+            return $this->forCustomStore((int) $sale->store_id);
+        }
+
+        return $this->forGlobal();
+    }
+
+    public function forStore(?int $storeId): self
+    {
+        if ($storeId) {
+            $serverKeySetting = Setting::withoutGlobalScopes()->where('store_id', $storeId)->where('key', 'midtrans_server_key')->first();
+            $clientKeySetting = Setting::withoutGlobalScopes()->where('store_id', $storeId)->where('key', 'midtrans_client_key')->first();
+            $isProdSetting = Setting::withoutGlobalScopes()->where('store_id', $storeId)->where('key', 'midtrans_is_production')->first();
+
+            if (!empty($serverKeySetting?->value)) {
+                $this->isCustomStore = true;
+                $this->serverKey = $serverKeySetting->value;
+                $this->clientKey = $clientKeySetting?->value ?: '';
+                $this->isProduction = filter_var($isProdSetting?->value ?? false, FILTER_VALIDATE_BOOLEAN);
+                return $this;
+            }
+        }
+
+        return $this->forGlobal();
     }
 
     public function isCustomStore(): bool
