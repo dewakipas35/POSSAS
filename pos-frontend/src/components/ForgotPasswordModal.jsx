@@ -99,7 +99,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
     setIsLoading(true);
     try {
       await api.post('/auth/verify-reset-otp', {
-        ...(resetToken ? { reset_token: resetToken } : { email: userEmail }),
+        reset_token: resetToken,
         otp: otp.trim()
       });
       setStep(3);
@@ -116,7 +116,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
   const handleResetPassword = async (e) => {
     e.preventDefault();
     if (newPassword.length < 6) {
-      toast.error('Password minimal 6 karakter.');
+      toast.error('Password minimal 6 karakter (minimal 8 karakter untuk Superadmin/Developer).');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -127,7 +127,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
     setIsLoading(true);
     try {
       await api.post('/auth/reset-password', {
-        ...(resetToken ? { reset_token: resetToken } : { email: userEmail }),
+        reset_token: resetToken,
         otp: otp.trim(),
         password: newPassword,
         password_confirmation: confirmPassword

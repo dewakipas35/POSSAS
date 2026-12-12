@@ -41,6 +41,15 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        RateLimiter::for('otp-verify', function (Request $request) {
+            $token = trim((string) $request->input('reset_token', ''));
+            $ip = (string) $request->ip();
+            return [
+                Limit::perMinute(10)->by('otp_tok|' . ($token !== '' ? $token : 'missing') . '|' . $ip),
+                Limit::perMinute(60)->by('otp_ip|' . $ip),
+            ];
+        });
+
         // Log hanya slow queries (>= 100ms) agar tidak membebani I/O disk pada setiap request.
         // Set DB_QUERY_LOGGING=true di .env bila ingin mengaktifkan log penuh untuk debugging.
         if ($this->app->environment('local')) {

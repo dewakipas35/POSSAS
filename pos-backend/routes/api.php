@@ -40,9 +40,9 @@ Route::post('/register-store/check-availability', [StoreRegistrationController::
 Route::post('/register-store/request-otp', [StoreRegistrationController::class, 'requestOtp'])->middleware('throttle:5,1');
 Route::post('/register-store/resend-otp', [StoreRegistrationController::class, 'resendOtp'])->middleware('throttle:5,1');
 Route::post('/register-store/verify-otp', [StoreRegistrationController::class, 'verifyAndRegister'])->middleware('throttle:5,1');
-Route::post('/auth/forgot-password', [AuthController::class, 'sendResetOtp'])->middleware('throttle:5,1');
-Route::post('/auth/verify-reset-otp', [AuthController::class, 'verifyResetOtp'])->middleware('throttle:5,1');
-Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:5,1');
+Route::post('/auth/forgot-password', [AuthController::class, 'sendResetOtp'])->middleware('throttle:10,1');
+Route::post('/auth/verify-reset-otp', [AuthController::class, 'verifyResetOtp'])->middleware('throttle:otp-verify');
+Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:otp-verify');
 Route::get('/settings', [SettingController::class, 'index']);
 Route::post('/midtrans/callback', [MidtransController::class, 'handleCallback']);
 

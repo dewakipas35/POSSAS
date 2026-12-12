@@ -153,6 +153,12 @@ class OtpVerificationService
 
         if (filter_var($contact, FILTER_VALIDATE_EMAIL)) {
             $maskedEmail = $this->maskTarget($contact, 'email');
+            $defaultMailer = strtolower((string) config('mail.default', 'log'));
+            if (!app()->environment(['local', 'testing']) && in_array($defaultMailer, ['log', 'array'], true)) {
+                Log::warning("OTP Email ({$purpose}) tidak terkirim ke {$maskedEmail}: MAIL_MAILER masih menggunakan '{$defaultMailer}' di lingkungan non-local.");
+                return false;
+            }
+
             $subject = "Kode OTP {$purpose} - POS System";
             $body = "Halo {$greetingName},\n\n"
                 . "Kode verifikasi OTP Anda untuk {$purpose} adalah: {$otp}\n\n"
