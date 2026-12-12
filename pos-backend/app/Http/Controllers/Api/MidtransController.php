@@ -514,6 +514,7 @@ class MidtransController extends Controller
         ?string $paymentType,
         array $payload
     ): string {
+        $previousStatus = (string) $lockedSale->payment_status;
         $saleFinal = (float) $lockedSale->final_amount;
         $alreadyRefunded = (float) ($lockedSale->gateway_refunded_amount ?? 0);
 
@@ -524,19 +525,67 @@ class MidtransController extends Controller
             $lockedSale->midtrans_payment_type = $paymentType;
         }
 
+        // Jangan ubah status terminal refunded/chargeback oleh notifikasi susulan
+        if (in_array($previousStatus, ['refunded', 'chargeback'], true)) {
+            $lockedSale->save();
+            return $previousStatus;
+        }
+
+        $hasOriginalJournal = $lockedSale->journalEntries()->withoutGlobalScopes()->exists();
+        $wasBookedPaid = in_array($previousStatus, ['paid', 'partial_refund'], true);
+
         if ($transactionStatus === 'partial_refund') {
-            // Jangan ubah status terminal refunded/chargeback
-            if (in_array($lockedSale->payment_status, ['refunded', 'chargeback'], true)) {
-                return $lockedSale->payment_status;
+            $rawRefund = $payload['refund_amount'] ?? ($payload['refunds'][0]['refund_amount'] ?? 0);
+            $cumulativeAmount = min($saleFinal, max($alreadyRefunded, round((float) $rawRefund, 2)));
+        } elseif ($transactionStatus === 'refund') {
+            $cumulativeAmount = $saleFinal;
+        } else {
+            $rawChargeback = ($transactionStatus === 'partial_chargeback' && isset($payload['refund_amount']))
+                ? (float) $payload['refund_amount']
+                : $saleFinal;
+            $cumulativeAmount = min($saleFinal, max($alreadyRefunded, round($rawChargeback, 2)));
+        }
+
+        // Penjaga status (R2):
+        // Jurnal pembalik uang/HPP hanya boleh dibuat bila Sale punya jurnal penjualan asli
+        // DAN status sebelumnya paid atau partial_refund. Jika sebelumnya needs_reconciliation/pending/cancelled/expired,
+        // jangan buat jurnal pembalik dan jangan ubah status menjadi paid (biarkan alur resolve T4 menutup needs_reconciliation).
+        if (!$wasBookedPaid || !$hasOriginalJournal) {
+            $lockedSale->gateway_refunded_amount = $cumulativeAmount;
+            $lockedSale->save();
+
+            Log::critical('[MIDTRANS_REFUND_ON_UNBOOKED_SALE] Webhook refund/chargeback diterima untuk transaksi tanpa status paid berjurnal. Jurnal pembalik dilewati dan status tidak diubah menjadi paid.', [
+                'sale_id' => $lockedSale->id,
+                'store_id' => $lockedSale->store_id,
+                'order_id' => $lockedSale->midtrans_order_id,
+                'transaction_id' => $transactionId,
+                'transaction_status' => $transactionStatus,
+                'previous_payment_status' => $previousStatus,
+                'has_original_journal' => $hasOriginalJournal,
+                'gateway_refunded_amount' => $cumulativeAmount,
+            ]);
+
+            if (function_exists('activity')) {
+                activity('Sale')
+                    ->performedOn($lockedSale)
+                    ->withProperties([
+                        'transaction_status' => $transactionStatus,
+                        'previous_payment_status' => $previousStatus,
+                        'has_original_journal' => $hasOriginalJournal,
+                        'gateway_refunded_amount' => $cumulativeAmount,
+                    ])
+                    ->log("Webhook Midtrans ({$transactionStatus}) diterima saat status '{$previousStatus}' tanpa jurnal penjualan asli; gateway_refunded_amount={$cumulativeAmount} dicatat tanpa jurnal pembalik.");
             }
 
-            $rawRefund = $payload['refund_amount'] ?? ($payload['refunds'][0]['refund_amount'] ?? 0);
-            $cumulativeRefund = min($saleFinal, max($alreadyRefunded, round((float) $rawRefund, 2)));
-            $deltaRefund = round($cumulativeRefund - $alreadyRefunded, 2);
+            return $previousStatus;
+        }
 
-            // Sale TETAP paid agar sisa penjualan tetap masuk laporan & saldo payout
+        if ($transactionStatus === 'partial_refund') {
+            $deltaRefund = round($cumulativeAmount - $alreadyRefunded, 2);
+
+            // Sale TETAP paid hanya karena status sebelumnya paid/partial_refund berjurnal
             $lockedSale->payment_status = 'paid';
-            $lockedSale->gateway_refunded_amount = $cumulativeRefund;
+            $lockedSale->gateway_refunded_amount = $cumulativeAmount;
             $lockedSale->save();
 
             if ($deltaRefund > 0.009) {
@@ -547,7 +596,7 @@ class MidtransController extends Controller
                 'sale_id' => $lockedSale->id,
                 'store_id' => $lockedSale->store_id,
                 'delta_refund' => $deltaRefund,
-                'cumulative_refund' => $cumulativeRefund,
+                'cumulative_refund' => $cumulativeAmount,
             ]);
 
             return 'partial_refund';
@@ -580,14 +629,10 @@ class MidtransController extends Controller
         }
 
         // chargeback / partial_chargeback -> balik uang TANPA mengembalikan stok + Log::critical
-        $rawChargeback = ($transactionStatus === 'partial_chargeback' && isset($payload['refund_amount']))
-            ? (float) $payload['refund_amount']
-            : $saleFinal;
-        $cumulativeChargeback = min($saleFinal, max($alreadyRefunded, round($rawChargeback, 2)));
-        $deltaChargeback = round($cumulativeChargeback - $alreadyRefunded, 2);
+        $deltaChargeback = round($cumulativeAmount - $alreadyRefunded, 2);
 
         $lockedSale->payment_status = 'chargeback';
-        $lockedSale->gateway_refunded_amount = $cumulativeChargeback;
+        $lockedSale->gateway_refunded_amount = $cumulativeAmount;
         $lockedSale->save();
 
         if ($deltaChargeback > 0.009) {
@@ -601,7 +646,7 @@ class MidtransController extends Controller
             'transaction_id' => $transactionId,
             'transaction_status' => $transactionStatus,
             'delta_chargeback' => $deltaChargeback,
-            'cumulative_chargeback' => $cumulativeChargeback,
+            'cumulative_chargeback' => $cumulativeAmount,
         ]);
 
         return 'chargeback';
