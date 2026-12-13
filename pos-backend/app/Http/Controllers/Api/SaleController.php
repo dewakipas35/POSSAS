@@ -64,6 +64,7 @@ class SaleController extends Controller
         $perPage = min(max((int) ($validated['per_page'] ?? 20), 1), 100);
         $sales = $query->paginate($perPage);
         $this->attachReturnedQuantities($sales->getCollection());
+        Sale::attachReconciliationMetadata($sales->getCollection());
 
         return SaleResource::collection($sales);
     }
@@ -72,6 +73,7 @@ class SaleController extends Controller
     {
         $sale->load('details.product');
         $this->attachReturnedQuantities(collect([$sale]));
+        Sale::attachReconciliationMetadata([$sale]);
 
         return new SaleResource($sale);
     }

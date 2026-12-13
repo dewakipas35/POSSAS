@@ -1592,6 +1592,10 @@ class MidtransController extends Controller
                 : 'Transaksi ditandai telah direfund (refunded) tanpa pemotongan stok.';
         }
 
+        if ($result['sale'] instanceof Sale) {
+            Sale::attachReconciliationMetadata([$result['sale']]);
+        }
+
         return response()->json([
             'message' => $msg,
             'data' => $result['sale'],

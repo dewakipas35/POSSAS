@@ -204,6 +204,7 @@ class ReportController extends Controller
         // Perbaikan: Menggunakan paginate dengan batas maksimum 100 untuk konsistensi dan performa
         $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
         $sales = $query->latest()->paginate($perPage);
+        Sale::attachReconciliationMetadata($sales->getCollection());
 
         $response = $sales->toArray();
         $response['summary'] = [

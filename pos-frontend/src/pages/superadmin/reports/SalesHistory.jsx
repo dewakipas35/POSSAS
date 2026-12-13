@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, User, CreditCard, FileText, ShieldCheck, X, Check, Loader2 } from 'lucide-react';
+import { Calendar, User, CreditCard, FileText, ShieldCheck, X, Check, Loader2, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../../api';
 import DatePicker from 'react-datepicker';
@@ -49,15 +49,34 @@ const SalesHistory = () => {
     return map[s] || { label: status, variant: 'neutral' };
   };
 
+  const isBookedReconSale = (sale) => String(sale?.origin || '').toLowerCase() === 'booked';
+
+  const isFullGatewayRefundSale = (sale) => {
+    if (!sale) return false;
+    const finalAmount = Number(sale.final_amount ?? sale.total_amount ?? 0);
+    const gatewayRefunded = Number(sale.gateway_refunded_amount ?? 0);
+    return finalAmount > 0 && gatewayRefunded >= finalAmount - 0.01;
+  };
+
+  const isAcceptPaymentBlocked = (sale) => isBookedReconSale(sale) || isFullGatewayRefundSale(sale);
+
   const handleOpenReconModal = (sale) => {
     setReconSale(sale);
-    setReconAction('accept_payment');
+    setReconAction(isAcceptPaymentBlocked(sale) ? 'mark_refunded' : 'accept_payment');
     setReconNote('');
   };
 
   const handleResolveSaleRecon = async (e) => {
     e.preventDefault();
     if (!reconSale) return;
+    if (reconAction === 'accept_payment' && isAcceptPaymentBlocked(reconSale)) {
+      toast.error(
+        isBookedReconSale(reconSale)
+          ? 'Refund melebihi sisa nilai transaksi; gunakan mark_refunded.'
+          : 'Transaksi ini sudah menerima refund penuh di Midtrans; gunakan mark_refunded.'
+      );
+      return;
+    }
     if (!reconNote.trim() || reconNote.trim().length < 3) {
       toast.error('Catatan rekonsiliasi wajib diisi (minimal 3 karakter).');
       return;
@@ -436,20 +455,68 @@ const SalesHistory = () => {
             </div>
 
             <form onSubmit={handleResolveSaleRecon} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ padding: '0.85rem 1rem', borderRadius: '10px', background: 'var(--bg-subtle)', border: '1px solid var(--border)', fontSize: '13px' }}>
+              <div style={{ padding: '0.85rem 1rem', borderRadius: '10px', background: 'var(--bg-subtle)', border: '1px solid var(--border)', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                 <div>Total: <strong>{formatCurrency(reconSale.final_amount ?? reconSale.total_amount ?? 0)}</strong></div>
-                <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>Order ID: {reconSale.midtrans_order_id || '-'}</div>
+                <div style={{ color: 'var(--text-muted)' }}>Order ID: {reconSale.midtrans_order_id || '-'}</div>
+                <div style={{ color: 'var(--text-muted)' }}>
+                  Asal: <strong>{isBookedReconSale(reconSale) ? 'BOOKED (Sudah Dijurnal & Potong Stok)' : 'UNBOOKED (Belum Dijurnal / Late Settlement)'}</strong>
+                </div>
+                {reconSale.unbooked_gateway_refund !== undefined && (
+                  <div style={{ color: 'var(--text-muted)' }}>
+                    Refund Gateway Belum Dijurnal: <strong>{formatCurrency(Number(reconSale.unbooked_gateway_refund || 0))}</strong>
+                  </div>
+                )}
+                {reconSale.remaining_reversible !== undefined && (
+                  <div style={{ color: 'var(--text-muted)' }}>
+                    Sisa Nilai Dapat Dibalik: <strong>{formatCurrency(Number(reconSale.remaining_reversible || 0))}</strong>
+                  </div>
+                )}
               </div>
+
+              {isAcceptPaymentBlocked(reconSale) && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '8px',
+                    padding: '0.75rem 0.9rem',
+                    borderRadius: '10px',
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                    color: 'var(--warning)',
+                    fontSize: '12.5px',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '1px' }} />
+                  <span>
+                    {isBookedReconSale(reconSale)
+                      ? 'Opsi accept_payment dinonaktifkan: refund melebihi sisa nilai transaksi; gunakan mark_refunded.'
+                      : 'Opsi accept_payment dinonaktifkan: transaksi ini sudah menerima refund penuh di Midtrans; gunakan mark_refunded.'}
+                  </span>
+                </div>
+              )}
 
               <div>
                 <label style={{ display: 'block', marginBottom: '6px', fontSize: '12.5px', fontWeight: 600 }}>Tindakan *</label>
                 <CustomSelect
                   value={reconAction}
                   onChange={(e) => setReconAction(e.target.value)}
-                  options={[
-                    { value: 'accept_payment', label: 'Terima Pembayaran (Lunas + Potong Stok + Jurnal)' },
-                    { value: 'mark_refunded', label: 'Tandai Direfund (Refunded Tanpa Potong Stok)' },
-                  ]}
+                  options={
+                    isAcceptPaymentBlocked(reconSale)
+                      ? [
+                          {
+                            value: 'mark_refunded',
+                            label: isBookedReconSale(reconSale)
+                              ? 'Tandai Direfund (Balik Sisa Jurnal & Kembalikan Sisa Stok)'
+                              : 'Tandai Direfund (Refunded Tanpa Potong Stok)',
+                          },
+                        ]
+                      : [
+                          { value: 'accept_payment', label: 'Terima Pembayaran (Lunas + Potong Stok + Jurnal)' },
+                          { value: 'mark_refunded', label: 'Tandai Direfund (Refunded Tanpa Potong Stok)' },
+                        ]
+                  }
                 />
               </div>
 

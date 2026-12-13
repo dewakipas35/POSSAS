@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Sale;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -14,6 +15,13 @@ class SaleResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        if (
+            $this->resource instanceof Sale
+            && !array_key_exists('origin', $this->resource->getAttributes())
+        ) {
+            Sale::attachReconciliationMetadata([$this->resource]);
+        }
+
         return [
             'id' => $this->id,
             'payment_status' => $this->payment_status,
@@ -22,6 +30,11 @@ class SaleResource extends JsonResource
             'voucher_code' => $this->voucher_code,          // <-- Tambah
             'discount_amount' => (float) $this->discount_amount, // <-- Tambah
             'final_amount' => (float) $this->final_amount,    // <-- Tambah
+            'gateway_refunded_amount' => (float) ($this->gateway_refunded_amount ?? 0),
+            'gateway_refund_journaled_amount' => (float) ($this->gateway_refund_journaled_amount ?? 0),
+            'origin' => $this->origin ?? 'unbooked',
+            'unbooked_gateway_refund' => (float) ($this->unbooked_gateway_refund ?? 0),
+            'remaining_reversible' => (float) ($this->remaining_reversible ?? 0),
             'transaction_time' => $this->created_at->toDateTimeString(),
             'details' => SaleDetailResource::collection($this->whenLoaded('details')),
         ];

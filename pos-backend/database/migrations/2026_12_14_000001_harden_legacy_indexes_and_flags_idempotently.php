@@ -38,7 +38,7 @@ return new class extends Migration
         $this->dropStaleGlobalUniqueIndexes();
         $this->hardenCompositeUniqueIndexes();
         $this->hardenPaymentMethodFlags();
-        $this->hardenLiquidCashAccountFlags();
+        $this->logUnflaggedAsset11xxAccounts();
     }
 
     /**
@@ -177,7 +177,7 @@ return new class extends Migration
             return;
         }
 
-        $methods = DB::table('payment_methods')->get(['id', 'name', 'type', 'is_gateway', 'is_system', 'system_code']);
+        $methods = DB::table('payment_methods')->get(['id', 'store_id', 'name', 'type', 'is_gateway', 'is_system', 'system_code']);
         foreach ($methods as $method) {
             $nameLower = strtolower(trim((string) ($method->name ?? '')));
             $typeLower = strtolower(trim((string) ($method->type ?? '')));
@@ -187,6 +187,17 @@ return new class extends Migration
                 || str_contains($nameLower, 'manual')
                 || str_contains($nameLower, 'offline');
 
+            $before = [
+                'is_gateway' => (bool) $method->is_gateway,
+                'is_system' => (bool) $method->is_system,
+                'system_code' => $method->system_code,
+            ];
+            $after = [
+                'is_gateway' => false,
+                'is_system' => false,
+                'system_code' => null,
+            ];
+
             // 1. Metode kas kustom (mis. "Kas Kecil") dengan type='cash' bukan system method (hanya Tunai/Cash)
             if (
                 $typeLower === 'cash'
@@ -195,11 +206,15 @@ return new class extends Migration
             ) {
                 DB::table('payment_methods')
                     ->where('id', $method->id)
-                    ->update([
-                        'is_gateway' => false,
-                        'is_system' => false,
-                        'system_code' => null,
-                    ]);
+                    ->update($after);
+
+                Log::warning('Migrasi hardening payment_methods: flag metode kas kustom dinormalisasi.', [
+                    'id' => $method->id,
+                    'store_id' => $method->store_id,
+                    'name' => $method->name,
+                    'before' => $before,
+                    'after' => $after,
+                ]);
                 continue;
             }
 
@@ -210,63 +225,51 @@ return new class extends Migration
             ) {
                 DB::table('payment_methods')
                     ->where('id', $method->id)
-                    ->update([
-                        'is_gateway' => false,
-                        'is_system' => false,
-                        'system_code' => null,
-                    ]);
+                    ->update($after);
+
+                Log::warning('Migrasi hardening payment_methods: flag metode QRIS statis/manual/offline dinormalisasi.', [
+                    'id' => $method->id,
+                    'store_id' => $method->store_id,
+                    'name' => $method->name,
+                    'before' => $before,
+                    'after' => $after,
+                ]);
             }
         }
     }
 
-    private function hardenLiquidCashAccountFlags(): void
+    /**
+     * Aturan akhir is_cash_account HANYA diatur oleh 2026_12_12_000004:
+     * 1101 & 1102 = true; akun Aset (bukan 1103) dengan account_number terisi = true; 1103 = false; sisanya false.
+     * Migrasi ini TIDAK mengubah is_cash_account secara otomatis, melainkan mencatat daftar akun Aset 11xx
+     * yang masih is_cash_account=false lewat Log::info agar ditinjau Superadmin.
+     */
+    private function logUnflaggedAsset11xxAccounts(): void
     {
         if (!Schema::hasTable('accounts') || !Schema::hasColumn('accounts', 'is_cash_account')) {
             return;
         }
 
-        // Backfill idempoten akun Aset 11xx / akun kas/bank/e-wallet likuid tanpa account_number -> true
-        // (tetap mengecualikan 1103 & akun non-kas seperti Persediaan/Stok/Piutang/Aset Tetap/Peralatan)
-        DB::table('accounts')
+        $unflagged = DB::table('accounts')
             ->whereIn('type', ['Aset', 'asset'])
-            ->where('code', '!=', '1103')
+            ->where('code', 'like', '11%')
+            ->whereNotIn('code', ['1101', '1102', '1103'])
             ->where('is_cash_account', false)
-            ->where(function ($q) {
-                $q->where('code', 'like', '11%')
-                    ->orWhere('name', 'like', '%Kas%')
-                    ->orWhere('name', 'like', '%Cash%')
-                    ->orWhere('name', 'like', '%Bank%')
-                    ->orWhere('name', 'like', '%BCA%')
-                    ->orWhere('name', 'like', '%BRI%')
-                    ->orWhere('name', 'like', '%BNI%')
-                    ->orWhere('name', 'like', '%Mandiri%')
-                    ->orWhere('name', 'like', '%QRIS%')
-                    ->orWhere('name', 'like', '%GoPay%')
-                    ->orWhere('name', 'like', '%OVO%')
-                    ->orWhere('name', 'like', '%DANA%')
-                    ->orWhere('name', 'like', '%ShopeePay%')
-                    ->orWhere('name', 'like', '%Wallet%')
-                    ->orWhere('name', 'like', '%Rekening%');
-            })
-            ->where(function ($q) {
-                $q->where('name', 'not like', '%Persediaan%')
-                    ->where('name', 'not like', '%Stok%')
-                    ->where('name', 'not like', '%Inventory%')
-                    ->where('name', 'not like', '%Piutang%')
-                    ->where('name', 'not like', '%Peralatan%')
-                    ->where('name', 'not like', '%Kendaraan%')
-                    ->where('name', 'not like', '%Bangunan%')
-                    ->where('name', 'not like', '%Inventaris%')
-                    ->where('name', 'not like', '%Aset Tetap%')
-                    ->where('name', 'not like', '%Tanah%')
-                    ->where('name', 'not like', '%Mesin%')
-                    ->where('name', 'not like', '%Akumulasi%');
-            })
-            ->update(['is_cash_account' => true]);
+            ->orderBy('store_id')
+            ->orderBy('code')
+            ->get(['id', 'store_id', 'code', 'name']);
 
-        DB::table('accounts')
-            ->where('code', '1103')
-            ->update(['is_cash_account' => false]);
+        if ($unflagged->isNotEmpty()) {
+            Log::info('Migrasi hardening: akun Aset 11xx dengan is_cash_account=false berikut perlu ditinjau Superadmin (tidak diubah otomatis).', [
+                'count' => $unflagged->count(),
+                'accounts' => $unflagged->map(fn ($row) => [
+                    'id' => $row->id,
+                    'store_id' => $row->store_id,
+                    'code' => $row->code,
+                    'name' => $row->name,
+                ])->all(),
+            ]);
+        }
     }
 
     public function down(): void

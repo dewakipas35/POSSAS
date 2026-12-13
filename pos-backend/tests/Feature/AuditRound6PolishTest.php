@@ -68,15 +68,16 @@ class AuditRound6PolishTest extends TestCase
         $this->assertSame('STORE-A-KEY', Setting::withoutGlobalScopes()->where('store_id', $storeA->id)->where('key', 'midtrans_server_key')->value('value'));
         $this->assertSame('STORE-B-KEY', Setting::withoutGlobalScopes()->where('store_id', $storeB->id)->where('key', 'midtrans_server_key')->value('value'));
 
-        // 2. Simulasikan data legacy sebelum migrasi baru:
-        //    - Akun Aset 11xx likuid tanpa account_number yang is_cash_account masih false
-        //    - Akun Aset non-kas (Piutang Usaha) tetap false
-        //    - Akun 1103 yang keliru true -> harus dikembalikan false
-        $liquidLegacyId = DB::table('accounts')->insertGetId([
+        // 2. Simulasikan data legacy sebelum migrasi hardening:
+        //    - Akun Aset 11xx tanpa account_number (Kas Kecil Cabang, Piutang Usaha) tetap is_cash_account=false (hanya dicatat lewat Log::info untuk ditinjau Superadmin)
+        //    - Akun Aset ber-account_number tetap is_cash_account=true
+        //    - Akun 1103 tetap is_cash_account=false
+        $unflaggedAsset11xxId = DB::table('accounts')->insertGetId([
             'store_id' => $storeA->id,
             'code' => '1105',
             'name' => 'Kas Kecil Cabang',
             'type' => 'Aset',
+            'account_number' => null,
             'is_cash_account' => false,
             'created_at' => now(),
             'updated_at' => now(),
@@ -86,14 +87,21 @@ class AuditRound6PolishTest extends TestCase
             'code' => '1106',
             'name' => 'Piutang Usaha',
             'type' => 'Aset',
+            'account_number' => null,
             'is_cash_account' => false,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-        DB::table('accounts')
-            ->where('store_id', $storeA->id)
-            ->where('code', '1103')
-            ->update(['is_cash_account' => true]);
+        $bankWithAccNumberId = DB::table('accounts')->insertGetId([
+            'store_id' => $storeA->id,
+            'code' => '1107',
+            'name' => 'Bank BCA Operasional',
+            'type' => 'Aset',
+            'account_number' => '1234567890',
+            'is_cash_account' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         //    - Metode kas kustom ("Kas Kecil") yang keliru tertandai is_system=true, system_code='cash'
         //    - Metode QRIS Statis yang keliru tertandai is_gateway=true, is_system=true, system_code='qris_midtrans'
@@ -148,9 +156,10 @@ class AuditRound6PolishTest extends TestCase
         // Harus idempoten saat dijalankan kedua kali tanpa error
         $migration->up();
 
-        // Verifikasi backfill akun kas/bank likuid
-        $this->assertTrue((bool) DB::table('accounts')->where('id', $liquidLegacyId)->value('is_cash_account'));
+        // Verifikasi is_cash_account TIDAK diubah otomatis oleh migrasi hardening (R13)
+        $this->assertFalse((bool) DB::table('accounts')->where('id', $unflaggedAsset11xxId)->value('is_cash_account'));
         $this->assertFalse((bool) DB::table('accounts')->where('id', $receivableId)->value('is_cash_account'));
+        $this->assertTrue((bool) DB::table('accounts')->where('id', $bankWithAccNumberId)->value('is_cash_account'));
         $this->assertFalse((bool) DB::table('accounts')->where('store_id', $storeA->id)->where('code', '1103')->value('is_cash_account'));
 
         // Verifikasi koreksi flag payment_methods
