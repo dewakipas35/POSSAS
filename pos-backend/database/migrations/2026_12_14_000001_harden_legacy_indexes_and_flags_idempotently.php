@@ -242,7 +242,8 @@ return new class extends Migration
      * Aturan akhir is_cash_account HANYA diatur oleh 2026_12_12_000004:
      * 1101 & 1102 = true; akun Aset (bukan 1103) dengan account_number terisi = true; 1103 = false; sisanya false.
      * Migrasi ini TIDAK mengubah is_cash_account secara otomatis, melainkan mencatat daftar akun Aset 11xx
-     * yang masih is_cash_account=false lewat Log::info agar ditinjau Superadmin.
+     * yang masih is_cash_account=false lewat Log::warning agar tetap tercatat di produksi (LOG_LEVEL=warning)
+     * dan dapat ditinjau Superadmin.
      */
     private function logUnflaggedAsset11xxAccounts(): void
     {
@@ -260,7 +261,7 @@ return new class extends Migration
             ->get(['id', 'store_id', 'code', 'name']);
 
         if ($unflagged->isNotEmpty()) {
-            Log::info('Migrasi hardening: akun Aset 11xx dengan is_cash_account=false berikut perlu ditinjau Superadmin (tidak diubah otomatis).', [
+            Log::warning('Migrasi hardening: akun Aset 11xx dengan is_cash_account=false berikut perlu ditinjau Superadmin (tidak diubah otomatis).', [
                 'count' => $unflagged->count(),
                 'accounts' => $unflagged->map(fn ($row) => [
                     'id' => $row->id,

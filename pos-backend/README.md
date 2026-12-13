@@ -150,6 +150,8 @@ Urutan wajib saat deploy ke server staging/production yang sudah memiliki data l
        });
        ```
      - Setelah koreksi selesai, jalankan ulang query pemeriksaan #1 dan #2 di atas untuk memastikan `gateway_method_count` setiap toko sudah sesuai dan anomali bernilai `0` baris.
+10. **Checklist Audit Akun Aset 11xx (`is_cash_account`) pasca-migrasi**:
+    - Setelah migrate, periksa log 'akun Aset 11xx ... perlu ditinjau' dan aktifkan is_cash_account manual untuk akun kas/e-wallet kustom.
 
 ---
 

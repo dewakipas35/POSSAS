@@ -461,14 +461,14 @@ const SalesHistory = () => {
                 <div style={{ color: 'var(--text-muted)' }}>
                   Asal: <strong>{isBookedReconSale(reconSale) ? 'BOOKED (Sudah Dijurnal & Potong Stok)' : 'UNBOOKED (Belum Dijurnal / Late Settlement)'}</strong>
                 </div>
-                {reconSale.unbooked_gateway_refund !== undefined && (
+                {Number(reconSale.unbooked_gateway_refund) > 0 && (
                   <div style={{ color: 'var(--text-muted)' }}>
-                    Refund Gateway Belum Dijurnal: <strong>{formatCurrency(Number(reconSale.unbooked_gateway_refund || 0))}</strong>
+                    Refund Gateway Belum Dijurnal: <strong>{formatCurrency(Number(reconSale.unbooked_gateway_refund))}</strong>
                   </div>
                 )}
-                {reconSale.remaining_reversible !== undefined && (
+                {isBookedReconSale(reconSale) && reconSale.remaining_reversible !== null && reconSale.remaining_reversible !== undefined && (
                   <div style={{ color: 'var(--text-muted)' }}>
-                    Sisa Nilai Dapat Dibalik: <strong>{formatCurrency(Number(reconSale.remaining_reversible || 0))}</strong>
+                    Sisa Nilai Dapat Dibalik: <strong>{formatCurrency(Number(reconSale.remaining_reversible))}</strong>
                   </div>
                 )}
               </div>

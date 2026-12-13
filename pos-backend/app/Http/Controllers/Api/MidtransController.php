@@ -1593,7 +1593,7 @@ class MidtransController extends Controller
         }
 
         if ($result['sale'] instanceof Sale) {
-            Sale::attachReconciliationMetadata([$result['sale']]);
+            Sale::attachReconciliationMetadata([$result['sale']], true);
         }
 
         return response()->json([

@@ -333,7 +333,7 @@ class AuditRound6PolishTest extends TestCase
     }
 
     #[Test]
-    public function resolve_sale_reconciliation_rejects_accept_payment_whenever_gateway_refunded_amount_is_positive(): void
+    public function resolve_sale_reconciliation_accepts_unbooked_partial_refund_and_rejects_full_refund(): void
     {
         Role::firstOrCreate(['name' => 'Superadmin', 'guard_name' => 'web']);
 

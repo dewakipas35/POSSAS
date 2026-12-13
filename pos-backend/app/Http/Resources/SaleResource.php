@@ -17,7 +17,8 @@ class SaleResource extends JsonResource
     {
         if (
             $this->resource instanceof Sale
-            && !array_key_exists('origin', $this->resource->getAttributes())
+            && $this->resource->payment_status === 'needs_reconciliation'
+            && $this->resource->reconciliationMeta === null
         ) {
             Sale::attachReconciliationMetadata([$this->resource]);
         }
@@ -32,9 +33,9 @@ class SaleResource extends JsonResource
             'final_amount' => (float) $this->final_amount,    // <-- Tambah
             'gateway_refunded_amount' => (float) ($this->gateway_refunded_amount ?? 0),
             'gateway_refund_journaled_amount' => (float) ($this->gateway_refund_journaled_amount ?? 0),
-            'origin' => $this->origin ?? 'unbooked',
-            'unbooked_gateway_refund' => (float) ($this->unbooked_gateway_refund ?? 0),
-            'remaining_reversible' => (float) ($this->remaining_reversible ?? 0),
+            'origin' => $this->origin,
+            'unbooked_gateway_refund' => $this->unbooked_gateway_refund,
+            'remaining_reversible' => $this->remaining_reversible,
             'transaction_time' => $this->created_at->toDateTimeString(),
             'details' => SaleDetailResource::collection($this->whenLoaded('details')),
         ];

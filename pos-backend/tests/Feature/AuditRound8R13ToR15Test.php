@@ -105,8 +105,8 @@ class AuditRound8R13ToR15Test extends TestCase
             );
         }
 
-        // Pastikan migrasi 2026_12_14_000001 mencatat daftar akun 11xx yang is_cash_account=false lewat Log::info
-        Log::shouldHaveReceived('info')->withArgs(function (string $message, array $context = []) use ($store, $nonCashIds) {
+        // Pastikan migrasi 2026_12_14_000001 mencatat daftar akun 11xx yang is_cash_account=false lewat Log::warning (R17)
+        Log::shouldHaveReceived('warning')->withArgs(function (string $message, array $context = []) use ($store, $nonCashIds) {
             if (!isset($context['accounts']) || !is_array($context['accounts'])) {
                 return false;
             }
