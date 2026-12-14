@@ -615,7 +615,21 @@ const Payouts = () => {
                 </div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--success)', marginTop: '6px', fontWeight: 600, display: 'flex', alignItems: 'flex-start', gap: '5px' }}>
                   <Info size={13} style={{ flexShrink: 0, marginTop: '2px' }} />
-                  <span>Dana masuk ke rekening pribadi Anda & otomatis memotong Laba Ditahan toko (Dividen).</span>
+                  <span>Dana masuk ke rekening pribadi Anda &amp; otomatis memotong Total Keuntungan Bersih (3102).</span>
+                </div>
+                <div
+                  style={{
+                    marginTop: '8px',
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    background: 'rgba(245, 158, 11, 0.08)',
+                    border: '1px solid rgba(245, 158, 11, 0.25)',
+                    fontSize: '0.72rem',
+                    color: 'var(--text-muted)',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <strong style={{ color: 'var(--warning)' }}>Catatan Pembukuan:</strong> Jika nominal penarikan melebihi keuntungan bersih (mis. ikut mencairkan uang modal barang/HPP atau titipan PPN), selisihnya otomatis dicatat sebagai pengurangan <strong style={{ color: 'var(--text-main)' }}>Modal Awal Pemilik / Prive (3101)</strong>.
                 </div>
               </div>
 
@@ -730,7 +744,21 @@ const Payouts = () => {
                 </div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--success)', marginTop: '6px', fontWeight: 600, display: 'flex', alignItems: 'flex-start', gap: '5px' }}>
                   <Info size={13} style={{ flexShrink: 0, marginTop: '2px' }} />
-                  <span>Dana masuk ke rekening pribadi Anda & otomatis memotong Laba Ditahan toko (Dividen).</span>
+                  <span>Dana masuk ke rekening pribadi Anda &amp; otomatis memotong Total Keuntungan Bersih (3102).</span>
+                </div>
+                <div
+                  style={{
+                    marginTop: '8px',
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    background: 'rgba(245, 158, 11, 0.08)',
+                    border: '1px solid rgba(245, 158, 11, 0.25)',
+                    fontSize: '0.72rem',
+                    color: 'var(--text-muted)',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <strong style={{ color: 'var(--warning)' }}>Catatan Pembukuan:</strong> Jika nominal penarikan melebihi keuntungan bersih (mis. ikut mencairkan uang modal barang/HPP atau titipan PPN), selisihnya otomatis dicatat sebagai pengurangan <strong style={{ color: 'var(--text-main)' }}>Modal Awal Pemilik / Prive (3101)</strong>.
                 </div>
               </div>
 

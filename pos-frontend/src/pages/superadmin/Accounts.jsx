@@ -9,6 +9,7 @@ import {
     BookOpen, Plus, Search, Edit2, Trash2, FileText, X, Lock, Info,
     Calendar, TrendingUp, TrendingDown, Loader2, Wallet, RotateCcw,
     Landmark, Receipt, Package, Scale, ChevronDown, ChevronUp, Layers,
+    HelpCircle, ArrowRight,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
@@ -56,6 +57,7 @@ const Accounts = () => {
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [isDeleting, setIsDeleting] = useState(false);
     const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
+    const [dismissedNegativeHint, setDismissedNegativeHint] = useState(false);
 
     // State untuk Modal Histori / Mutasi Saldo Akun
     const [selectedAccountLedger, setSelectedAccountLedger] = useState(null);
@@ -105,7 +107,7 @@ const Accounts = () => {
         '1103': 'Nilai modal dari persediaan barang jadi/produk di toko. Bertambah saat produksi, berkurang saat terjual.',
         '2101': 'Kewajiban atau tagihan dari supplier yang belum dibayar lunas.',
         '2102': 'Pajak PPN dari pelanggan yang nantinya harus disetorkan ke negara.',
-        '3101': 'Modal awal atau tambahan suntikan dana dari pemilik bisnis.',
+        '3101': 'Modal disetor pemilik dikurangi penarikan pribadi (prive). Jika minus, total penarikan melebihi modal & laba bersih.',
         '3102': 'Akumulasi keuntungan bersih bisnis yang ditahan/belum ditarik pemilik.',
         '4101': 'Omzet kotor dari penjualan ke pelanggan, sebelum dikurangi modal/HPP.',
         '4102': 'Pendapatan tambahan dari sumber lain di luar penjualan produk utama.',
@@ -307,7 +309,7 @@ const Accounts = () => {
         '1103': 'Total nilai modal persediaan barang dagang di toko & gudang',
         '2101': 'Tagihan pembelian barang/bahan dari supplier yang belum lunas',
         '2102': 'Titipan pajak PPN 11% dari pembeli kasir (wajib disetor ke DJP)',
-        '3101': 'Total modal awal & suntikan dana tambahan dari pemilik toko',
+        '3101': 'Modal disetor dikurangi penarikan pribadi (prive) pemilik. Minus = penarikan melebihi modal & laba',
         '3102': 'Akumulasi laba bersih penjualan yang belum ditarik pemilik',
         '4101': 'Omzet kotor dari transaksi penjualan produk ke pelanggan',
         '4102': 'Pendapatan tambahan di luar transaksi penjualan produk utama',
@@ -326,6 +328,10 @@ const Accounts = () => {
     const totalInventory = inventoryAccounts.reduce((sum, a) => sum + (Number(a.calculated_balance !== undefined ? a.calculated_balance : a.balance) || 0), 0);
     const totalLiabilities = liabilityAccounts.reduce((sum, a) => sum + (Number(a.calculated_balance !== undefined ? a.calculated_balance : a.balance) || 0), 0);
     const totalEquity = equityAccounts.reduce((sum, a) => sum + (Number(a.calculated_balance !== undefined ? a.calculated_balance : a.balance) || 0), 0);
+    const equity3101Account = accounts.find(acc => String(acc.code) === '3101');
+    const equity3101Balance = equity3101Account
+        ? (Number(equity3101Account.calculated_balance !== undefined ? equity3101Account.calculated_balance : equity3101Account.balance) || 0)
+        : 0;
 
     const filteredAccounts = accounts.filter(acc => {
         // 1. Filter Tab Kategori
@@ -545,6 +551,101 @@ const Accounts = () => {
                 </button>
             </div>
 
+            {/* Contextual UX Helper: Penjelasan saat Modal Awal Pemilik (3101) minus */}
+            {!isLoading && equity3101Account && equity3101Balance < 0 && !dismissedNegativeHint && (
+                <div
+                    className="animate-fade-in"
+                    style={{
+                        marginBottom: '1.25rem',
+                        padding: '14px 18px',
+                        borderRadius: '14px',
+                        background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.06) 0%, rgba(245, 158, 11, 0.05) 100%)',
+                        border: '1px solid rgba(239, 68, 68, 0.22)',
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        justifyContent: 'space-between',
+                        gap: '14px',
+                        flexWrap: 'wrap',
+                    }}
+                >
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', flex: '1 1 360px', minWidth: 0 }}>
+                        <div
+                            style={{
+                                width: '36px',
+                                height: '36px',
+                                borderRadius: '10px',
+                                background: 'rgba(239, 68, 68, 0.12)',
+                                border: '1px solid rgba(239, 68, 68, 0.22)',
+                                color: 'var(--danger)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                                marginTop: '1px',
+                            }}
+                        >
+                            <HelpCircle size={18} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <span>Kenapa Modal Awal Pemilik (3101) bertanda minus?</span>
+                                <span
+                                    className="tabular-nums"
+                                    style={{
+                                        fontSize: '0.78rem',
+                                        fontWeight: 700,
+                                        padding: '2px 8px',
+                                        borderRadius: '9999px',
+                                        background: 'rgba(239, 68, 68, 0.12)',
+                                        color: 'var(--danger)',
+                                    }}
+                                >
+                                    {formatCurrency(equity3101Balance)}
+                                </span>
+                            </div>
+                            <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                                Ini <strong style={{ color: 'var(--text-main)' }}>bukan error pembukuan</strong>. Saldo minus berarti total penarikan pribadi (termasuk pencairan saldo QRIS) melebihi modal disetor + laba bersih sebesar{' '}
+                                <strong className="tabular-nums" style={{ color: 'var(--danger)' }}>
+                                    {formatCurrency(Math.abs(equity3101Balance))}
+                                </strong>
+                                , misalnya karena ikut mencairkan uang modal barang (HPP) atau titipan PPN.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0, alignSelf: 'center' }}>
+                        <button
+                            type="button"
+                            onClick={() => handleOpenLedger(equity3101Account)}
+                            className="dt-action-btn primary"
+                            style={{ height: '32px', padding: '0 12px', fontSize: '12px' }}
+                        >
+                            <BookOpen size={13} />
+                            <span>Lihat Mutasi 3101</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/superadmin/capital-deposits')}
+                            className="dt-action-btn"
+                            style={{ height: '32px', padding: '0 12px', fontSize: '12px' }}
+                        >
+                            <span>Suntik Modal</span>
+                            <ArrowRight size={13} />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setDismissedNegativeHint(true)}
+                            className="dt-action-btn icon-only"
+                            style={{ width: '30px', height: '30px' }}
+                            title="Sembunyikan penjelasan ini"
+                            aria-label="Sembunyikan penjelasan"
+                        >
+                            <X size={14} />
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* Tabel Akun & Saldo (tablecn DataTable Card) */}
             <div className="dt-card">
                 {/* Toolbar Utama: Search + Filter Kategori + Filter Periode */}
@@ -755,7 +856,63 @@ const Accounts = () => {
                                             </td>
                                             <td>{renderAccountTypeBadge(account)}</td>
                                             <td className={balClass}>
-                                                {formatCurrency(currentBal)}
+                                                <div>{formatCurrency(currentBal)}</div>
+                                                {String(account.code) === '3101' && currentBal < 0 && (
+                                                    <div style={{ marginTop: '4px', display: 'flex', justifyContent: 'flex-end' }}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                handleOpenLedger(account);
+                                                            }}
+                                                            title="Total penarikan pribadi / pencairan QRIS melebihi modal disetor + laba bersih. Klik untuk melihat rincian mutasi."
+                                                            style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '4px',
+                                                                padding: '2px 8px',
+                                                                borderRadius: '9999px',
+                                                                fontSize: '10.5px',
+                                                                fontWeight: 600,
+                                                                background: 'rgba(239, 68, 68, 0.1)',
+                                                                color: 'var(--danger)',
+                                                                border: '1px solid rgba(239, 68, 68, 0.24)',
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            <HelpCircle size={11} />
+                                                            <span>Penarikan &gt; Modal</span>
+                                                        </button>
+                                                    </div>
+                                                )}
+                                                {Boolean(account.is_cash_account) && currentBal < 0 && (
+                                                    <div style={{ marginTop: '4px', display: 'flex', justifyContent: 'flex-end' }}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                handleOpenLedger(account);
+                                                            }}
+                                                            title="Pengeluaran atau penarikan tercatat lebih besar daripada dana masuk di akun ini. Klik untuk cek mutasi."
+                                                            style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '4px',
+                                                                padding: '2px 8px',
+                                                                borderRadius: '9999px',
+                                                                fontSize: '10.5px',
+                                                                fontWeight: 600,
+                                                                background: 'rgba(245, 158, 11, 0.12)',
+                                                                color: 'var(--warning)',
+                                                                border: '1px solid rgba(245, 158, 11, 0.3)',
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            <HelpCircle size={11} />
+                                                            <span>Saldo Kurang</span>
+                                                        </button>
+                                                    </div>
+                                                )}
                                             </td>
                                             <td style={{ textAlign: 'right' }}>
                                                 <div className="dt-actions">
@@ -1292,33 +1449,123 @@ const Accounts = () => {
                                                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>Tarik Laba Bersih</div>
                                             </div>
                                         </div>
+                                    ) : selectedAccountLedger?.code === '3101' ? (
+                                        /* Khusus Akun 3101: Modal Disetor vs Penarikan / Prive */
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
+                                                <div
+                                                    style={{
+                                                        background: Number(ledgerData.account.balance || 0) < 0
+                                                            ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.1) 0%, rgba(220, 38, 38, 0.04) 100%)'
+                                                            : 'linear-gradient(135deg, rgba(124, 58, 237, 0.1) 0%, rgba(99, 102, 241, 0.05) 100%)',
+                                                        border: Number(ledgerData.account.balance || 0) < 0
+                                                            ? '1px solid rgba(239, 68, 68, 0.3)'
+                                                            : '1px solid rgba(124, 58, 237, 0.3)',
+                                                        borderRadius: '14px',
+                                                        padding: '14px',
+                                                    }}
+                                                >
+                                                    <div style={{ fontSize: '0.75rem', color: Number(ledgerData.account.balance || 0) < 0 ? 'var(--danger)' : 'var(--purple)', fontWeight: '700' }}>
+                                                        Posisi Modal Bersih
+                                                    </div>
+                                                    <div className="tabular-nums" style={{ fontSize: '1.45rem', fontWeight: '900', color: Number(ledgerData.account.balance || 0) < 0 ? 'var(--danger)' : 'var(--purple)', marginTop: '2px' }}>
+                                                        {formatCurrency(ledgerData.account.balance || 0)}
+                                                    </div>
+                                                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                                        {Number(ledgerData.account.balance || 0) < 0
+                                                            ? 'Defisit Modal / Penarikan > Modal'
+                                                            : 'Sisa Modal Pemilik di Toko'}
+                                                    </div>
+                                                </div>
+
+                                                <div style={{ background: 'rgba(16, 185, 129, 0.06)', border: '1px solid rgba(16, 185, 129, 0.22)', borderRadius: '14px', padding: '14px' }}>
+                                                    <div style={{ fontSize: '0.75rem', color: '#059669', fontWeight: '700' }}>Total Modal Disetor (+)</div>
+                                                    <div className="tabular-nums" style={{ fontSize: '1.3rem', fontWeight: '800', color: '#059669', marginTop: '2px' }}>
+                                                        {formatCurrency(ledgerData.summary.total_credit || 0)}
+                                                    </div>
+                                                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                                        Suntikan modal awal &amp; tambahan (Kredit)
+                                                    </div>
+                                                </div>
+
+                                                <div style={{ background: 'rgba(239, 68, 68, 0.06)', border: '1px solid rgba(239, 68, 68, 0.22)', borderRadius: '14px', padding: '14px' }}>
+                                                    <div style={{ fontSize: '0.75rem', color: '#dc2626', fontWeight: '700' }}>Total Ditarik / Prive (-)</div>
+                                                    <div className="tabular-nums" style={{ fontSize: '1.3rem', fontWeight: '800', color: '#dc2626', marginTop: '2px' }}>
+                                                        {formatCurrency(ledgerData.summary.total_debit || 0)}
+                                                    </div>
+                                                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                                        Penarikan pribadi &amp; pencairan di atas laba (Debit)
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {Number(ledgerData.account.balance || 0) < 0 && (
+                                                <div
+                                                    style={{
+                                                        display: 'flex',
+                                                        alignItems: 'flex-start',
+                                                        gap: '10px',
+                                                        padding: '12px 14px',
+                                                        borderRadius: '12px',
+                                                        background: 'rgba(245, 158, 11, 0.08)',
+                                                        border: '1px solid rgba(245, 158, 11, 0.28)',
+                                                        fontSize: '0.79rem',
+                                                        color: 'var(--text-main)',
+                                                        lineHeight: 1.5,
+                                                    }}
+                                                >
+                                                    <Info size={16} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '2px' }} />
+                                                    <div>
+                                                        <strong>Kenapa saldo minus?</strong> Total modal disetor{' '}
+                                                        <strong className="tabular-nums">{formatCurrency(ledgerData.summary.total_credit || 0)}</strong> dikurangi total penarikan/prive{' '}
+                                                        <strong className="tabular-nums">{formatCurrency(ledgerData.summary.total_debit || 0)}</strong> menghasilkan selisih{' '}
+                                                        <strong className="tabular-nums" style={{ color: 'var(--danger)' }}>{formatCurrency(ledgerData.account.balance || 0)}</strong>.
+                                                        {' '}Ini pencatatan akuntansi yang normal ketika pencairan QRIS / penarikan dana melebihi laba bersih (ikut menarik uang modal barang/HPP atau titipan PPN). Saldo akan kembali positif saat Anda menyetor modal atau menahan laba berikutnya.
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
                                     ) : (
-                                        /* Akun Standar */
+                                        /* Akun Standar — warna hijau selalu menandakan Penambahan (+) dan merah menandakan Pengurangan (-) */
                                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
                                             <div style={{ background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.1) 0%, rgba(37, 99, 235, 0.05) 100%)', border: '1px solid rgba(59, 130, 246, 0.3)', borderRadius: '14px', padding: '14px' }}>
                                                 <div style={{ fontSize: '0.75rem', color: 'var(--accent)', fontWeight: '700' }}>Saldo Akun Saat Ini</div>
-                                                <div style={{ fontSize: '1.5rem', fontWeight: '900', color: ledgerData.account.balance < 0 ? 'var(--danger)' : 'var(--accent)', marginTop: '2px' }}>
-                                                    Rp {Number(ledgerData.account.balance || 0).toLocaleString('id-ID')}
+                                                <div className="tabular-nums" style={{ fontSize: '1.5rem', fontWeight: '900', color: ledgerData.account.balance < 0 ? 'var(--danger)' : 'var(--accent)', marginTop: '2px' }}>
+                                                    {formatCurrency(ledgerData.account.balance || 0)}
                                                 </div>
                                                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                                                     {ledgerData.summary.normal_balance_side}
                                                 </div>
                                             </div>
 
-                                            <div style={{ background: 'rgba(16, 185, 129, 0.06)', border: '1px solid rgba(16, 185, 129, 0.2)', borderRadius: '14px', padding: '14px' }}>
-                                                <div style={{ fontSize: '0.75rem', color: '#059669', fontWeight: '600' }}>Total Debit (Sisi Kiri)</div>
-                                                <div style={{ fontSize: '1.3rem', fontWeight: '800', color: '#059669', marginTop: '2px' }}>
-                                                    Rp {Number(ledgerData.summary.total_debit || 0).toLocaleString('id-ID')}
+                                            <div
+                                                style={{
+                                                    background: ledgerData.account.is_debit_normal ? 'rgba(16, 185, 129, 0.06)' : 'rgba(239, 68, 68, 0.06)',
+                                                    border: ledgerData.account.is_debit_normal ? '1px solid rgba(16, 185, 129, 0.2)' : '1px solid rgba(239, 68, 68, 0.2)',
+                                                    borderRadius: '14px',
+                                                    padding: '14px',
+                                                }}
+                                            >
+                                                <div style={{ fontSize: '0.75rem', color: ledgerData.account.is_debit_normal ? '#059669' : '#dc2626', fontWeight: '600' }}>Total Debit (Sisi Kiri)</div>
+                                                <div className="tabular-nums" style={{ fontSize: '1.3rem', fontWeight: '800', color: ledgerData.account.is_debit_normal ? '#059669' : '#dc2626', marginTop: '2px' }}>
+                                                    {formatCurrency(ledgerData.summary.total_debit || 0)}
                                                 </div>
                                                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                                                     {ledgerData.account.is_debit_normal ? 'Penambahan Saldo (+)' : 'Pengurangan Saldo (-)'}
                                                 </div>
                                             </div>
 
-                                            <div style={{ background: 'rgba(239, 68, 68, 0.06)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: '14px', padding: '14px' }}>
-                                                <div style={{ fontSize: '0.75rem', color: '#dc2626', fontWeight: '600' }}>Total Kredit (Sisi Kanan)</div>
-                                                <div style={{ fontSize: '1.3rem', fontWeight: '800', color: '#dc2626', marginTop: '2px' }}>
-                                                    Rp {Number(ledgerData.summary.total_credit || 0).toLocaleString('id-ID')}
+                                            <div
+                                                style={{
+                                                    background: ledgerData.account.is_debit_normal ? 'rgba(239, 68, 68, 0.06)' : 'rgba(16, 185, 129, 0.06)',
+                                                    border: ledgerData.account.is_debit_normal ? '1px solid rgba(239, 68, 68, 0.2)' : '1px solid rgba(16, 185, 129, 0.2)',
+                                                    borderRadius: '14px',
+                                                    padding: '14px',
+                                                }}
+                                            >
+                                                <div style={{ fontSize: '0.75rem', color: ledgerData.account.is_debit_normal ? '#dc2626' : '#059669', fontWeight: '600' }}>Total Kredit (Sisi Kanan)</div>
+                                                <div className="tabular-nums" style={{ fontSize: '1.3rem', fontWeight: '800', color: ledgerData.account.is_debit_normal ? '#dc2626' : '#059669', marginTop: '2px' }}>
+                                                    {formatCurrency(ledgerData.summary.total_credit || 0)}
                                                 </div>
                                                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                                                     {ledgerData.account.is_debit_normal ? 'Pengurangan Saldo (-)' : 'Penambahan Saldo (+)'}
