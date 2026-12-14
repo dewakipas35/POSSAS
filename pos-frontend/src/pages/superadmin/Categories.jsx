@@ -23,7 +23,7 @@ const Categories = () => {
       const res = await api.get('/categories');
       setCategories(res.data.data || res.data || []);
     } catch (error) {
-      toast.error('Gagal mengambil data kategori');
+      if (!silent) toast.error('Gagal mengambil data kategori');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -44,9 +44,14 @@ const Categories = () => {
     setIsModalOpen(true);
   };
 
-  const handleCloseModal = () => {
+  const resetAndCloseModal = () => {
     setIsModalOpen(false);
     setFormData({ id: null, name: '', description: '' });
+  };
+
+  const handleCloseModal = () => {
+    if (isSubmitting) return;
+    resetAndCloseModal();
   };
 
   const handleSubmit = async (e) => {
@@ -68,7 +73,7 @@ const Categories = () => {
         await api.post('/categories', payload);
         toast.success('Kategori berhasil ditambahkan!');
       }
-      handleCloseModal();
+      resetAndCloseModal();
       fetchCategories();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal menyimpan kategori');
@@ -209,7 +214,7 @@ const Categories = () => {
       {isModalOpen && (
         <div className="modal-overlay" onClick={handleCloseModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
           <div className="modal-content animate-slide-up ui-card" onClick={(e) => e.stopPropagation()} style={{ padding: '1.5rem', borderRadius: '14px', width: '100%', maxWidth: '450px', position: 'relative' }}>
-            <button type="button" onClick={handleCloseModal} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup">
+            <button type="button" onClick={handleCloseModal} disabled={isSubmitting} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px', opacity: isSubmitting ? 0.5 : 1 }} aria-label="Tutup">
               <X size={16} />
             </button>
             <h2 style={{ margin: '0 0 1.25rem 0', fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-main)' }}>
@@ -220,6 +225,7 @@ const Categories = () => {
                 <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Nama Kategori <span style={{color: 'var(--danger)'}}>*</span></label>
                 <input
                   type="text"
+                  maxLength={255}
                   value={formData.name}
                   onChange={e => setFormData({...formData, name: e.target.value})}
                   className="premium-input"
@@ -231,6 +237,7 @@ const Categories = () => {
               <div>
                 <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Deskripsi</label>
                 <textarea
+                  maxLength={2000}
                   value={formData.description}
                   onChange={e => setFormData({...formData, description: e.target.value})}
                   className="premium-input"

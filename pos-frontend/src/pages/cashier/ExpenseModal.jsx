@@ -51,7 +51,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (loading) return;
-    const expenseAmount = parseFloat(amount);
+    const expenseAmount = Number(amount);
 
     if (!accountId) {
       return toast.error('Pilih akun pembayaran terlebih dahulu');
@@ -59,11 +59,27 @@ const ExpenseModal = ({ isOpen, onClose }) => {
     if (!categoryId) {
       return toast.error('Pilih kategori biaya terlebih dahulu');
     }
-    if (isNaN(expenseAmount) || expenseAmount <= 0) {
-      return toast.error('Nominal biaya harus lebih besar dari 0');
+    if (!amount || !Number.isFinite(expenseAmount) || expenseAmount < 1 || expenseAmount > 999999999999) {
+      return toast.error('Nominal biaya harus antara Rp 1 hingga Rp 999.999.999.999');
     }
-    if (!description.trim()) {
+    const trimmedDesc = description.trim();
+    if (!trimmedDesc) {
       return toast.error('Keterangan / catatan biaya wajib diisi');
+    }
+    if (trimmedDesc.length > 255) {
+      return toast.error('Keterangan / catatan biaya maksimal 255 karakter');
+    }
+
+    const selectedAccount = accounts.find((a) => String(a.id) === String(accountId));
+    if (
+      selectedAccount &&
+      selectedAccount.balance !== undefined &&
+      selectedAccount.balance !== null &&
+      Number(selectedAccount.balance) < expenseAmount
+    ) {
+      return toast.error(
+        `Saldo akun "${selectedAccount.name}" tidak mencukupi (tersedia Rp ${Number(selectedAccount.balance || 0).toLocaleString('id-ID')}).`
+      );
     }
 
     setIsConfirmOpen(true);
@@ -122,7 +138,6 @@ const ExpenseModal = ({ isOpen, onClose }) => {
           background: 'var(--bg-panel)',
           border: '1px solid var(--border)',
           boxShadow: 'var(--shadow-xl)',
-          overflow: 'hidden',
         }}
       >
         {/* Header */}
@@ -133,6 +148,8 @@ const ExpenseModal = ({ isOpen, onClose }) => {
             alignItems: 'center',
             padding: '1.1rem 1.35rem',
             borderBottom: '1px solid var(--border)',
+            borderTopLeftRadius: '14px',
+            borderTopRightRadius: '14px',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
@@ -228,8 +245,8 @@ const ExpenseModal = ({ isOpen, onClose }) => {
                 <input
                   className="premium-input tabular-nums"
                   type="text"
-                  value={amount ? Number(amount).toLocaleString('id-ID') : ''}
-                  onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
+                  value={amount !== '' ? Number(amount).toLocaleString('id-ID') : ''}
+                  onChange={(e) => setAmount(e.target.value.replace(/\D/g, '').slice(0, 12))}
                   required
                   style={{ paddingLeft: '38px', fontSize: '1rem', fontWeight: 700 }}
                   placeholder="0"
@@ -246,6 +263,7 @@ const ExpenseModal = ({ isOpen, onClose }) => {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 rows="3"
+                maxLength={255}
                 required
                 placeholder="Contoh: Beli es batu, plastik kemasan..."
                 style={{ resize: 'none' }}
@@ -262,6 +280,8 @@ const ExpenseModal = ({ isOpen, onClose }) => {
               padding: '0.9rem 1.35rem',
               borderTop: '1px solid var(--border)',
               background: 'var(--bg-subtle)',
+              borderBottomLeftRadius: '14px',
+              borderBottomRightRadius: '14px',
             }}
           >
             <button

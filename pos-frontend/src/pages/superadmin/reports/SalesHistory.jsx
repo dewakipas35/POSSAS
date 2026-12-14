@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Calendar, User, CreditCard, FileText, ShieldCheck, X, Check, Loader2, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../../api';
@@ -15,6 +15,7 @@ import { getLocalDateString, getLocalToday, parseLocalDate } from '../../../util
 const SalesHistory = () => {
   const [sales, setSales] = useState([]);
   const [loading, setLoading] = useState(true);
+  const requestIdRef = useRef(0);
   const [itemsPerPage, setItemsPerPage] = useState(25);
   const [filters, setFilters] = useState(() => {
     const today = getLocalToday();
@@ -68,6 +69,7 @@ const SalesHistory = () => {
 
   const handleResolveSaleRecon = async (e) => {
     e.preventDefault();
+    if (isResolvingRecon) return;
     if (!reconSale) return;
     if (reconAction === 'accept_payment' && isAcceptPaymentBlocked(reconSale)) {
       toast.error(
@@ -77,15 +79,20 @@ const SalesHistory = () => {
       );
       return;
     }
-    if (!reconNote.trim() || reconNote.trim().length < 3) {
+    const trimmedNote = reconNote.trim();
+    if (!trimmedNote || trimmedNote.length < 3) {
       toast.error('Catatan rekonsiliasi wajib diisi (minimal 3 karakter).');
+      return;
+    }
+    if (trimmedNote.length > 500) {
+      toast.error('Catatan rekonsiliasi maksimal 500 karakter.');
       return;
     }
     setIsResolvingRecon(true);
     try {
       const res = await api.post(`/sales/${reconSale.id}/resolve-reconciliation`, {
         action: reconAction,
-        note: reconNote.trim(),
+        note: trimmedNote,
       });
       toast.success(res.data?.message || 'Rekonsiliasi transaksi berhasil diselesaikan.');
       setReconSale(null);
@@ -100,7 +107,7 @@ const SalesHistory = () => {
   const fetchUsers = async () => {
     try {
       const response = await api.get('/users');
-      setUsers(response.data.data || response.data);
+      setUsers(response.data?.data || response.data || []);
     } catch (error) {
       console.error('Error fetching users:', error);
     }
@@ -111,6 +118,7 @@ const SalesHistory = () => {
       if (!silent) toast.error('Tanggal Mulai tidak boleh lebih maju daripada Tanggal Akhir');
       return;
     }
+    const requestId = ++requestIdRef.current;
     if (!silent) setLoading(true);
     try {
       const params = {
@@ -122,17 +130,21 @@ const SalesHistory = () => {
       if (filters.user_id) params.user_id = filters.user_id;
 
       const response = await api.get('/reports/sales', { params });
-      setSales(response.data.data);
+      if (requestId !== requestIdRef.current) return;
+      setSales(response.data?.data || []);
       setPagination({
-        current_page: response.data.current_page,
-        last_page: response.data.last_page,
-        total: response.data.total
+        current_page: response.data?.current_page || 1,
+        last_page: response.data?.last_page || 1,
+        total: response.data?.total || 0
       });
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       if (!silent) toast.error(error.response?.data?.message || 'Gagal mengambil laporan penjualan');
       console.error(error);
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -156,15 +168,17 @@ const SalesHistory = () => {
       style: 'currency',
       currency: 'IDR',
       minimumFractionDigits: 0
-    }).format(amount);
+    }).format(amount || 0);
   };
 
   const formatDate = (dateString) => {
     if (!dateString) return '-';
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return '-';
     return new Intl.DateTimeFormat('id-ID', {
       day: '2-digit', month: 'short', year: 'numeric',
       hour: '2-digit', minute: '2-digit'
-    }).format(new Date(dateString));
+    }).format(date);
   };
 
   return (
@@ -192,7 +206,12 @@ const SalesHistory = () => {
                 <DatePicker
                   selected={parseLocalDate(filters.start_date)}
                   onChange={(date) => {
-                    setFilters(prev => ({ ...prev, start_date: date ? getLocalDateString(date) : '' }));
+                    const nextStart = date ? getLocalDateString(date) : '';
+                    if (nextStart && filters.end_date && nextStart > filters.end_date) {
+                      toast.error('Tanggal Mulai tidak boleh lebih maju daripada Tanggal Akhir');
+                      return;
+                    }
+                    setFilters(prev => ({ ...prev, start_date: nextStart }));
                   }}
                   dateFormat="dd/MM/yyyy"
                   locale={id}
@@ -214,7 +233,12 @@ const SalesHistory = () => {
                 <DatePicker
                   selected={parseLocalDate(filters.end_date)}
                   onChange={(date) => {
-                    setFilters(prev => ({ ...prev, end_date: date ? getLocalDateString(date) : '' }));
+                    const nextEnd = date ? getLocalDateString(date) : '';
+                    if (filters.start_date && nextEnd && filters.start_date > nextEnd) {
+                      toast.error('Tanggal Akhir tidak boleh lebih awal daripada Tanggal Mulai');
+                      return;
+                    }
+                    setFilters(prev => ({ ...prev, end_date: nextEnd }));
                   }}
                   dateFormat="dd/MM/yyyy"
                   locale={id}
@@ -446,6 +470,7 @@ const SalesHistory = () => {
               </h3>
               <button
                 type="button"
+                disabled={isResolvingRecon}
                 onClick={() => !isResolvingRecon && setReconSale(null)}
                 className="btn-icon"
                 style={{ width: '30px', height: '30px' }}
@@ -502,6 +527,7 @@ const SalesHistory = () => {
                 <CustomSelect
                   value={reconAction}
                   onChange={(e) => setReconAction(e.target.value)}
+                  disabled={isResolvingRecon}
                   options={
                     isAcceptPaymentBlocked(reconSale)
                       ? [
@@ -527,6 +553,8 @@ const SalesHistory = () => {
                   value={reconNote}
                   onChange={(e) => setReconNote(e.target.value)}
                   className="premium-input"
+                  maxLength={500}
+                  disabled={isResolvingRecon}
                   placeholder="Jelaskan hasil pengecekan Midtrans / tindak lanjut dengan pelanggan..."
                   required
                 />

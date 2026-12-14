@@ -1,5 +1,21 @@
 ﻿import React from 'react';
 
+const MAX_CURRENCY_DIGITS = 12;
+const MAX_CURRENCY_VALUE = 999999999999;
+
+const parseDigitsCapped = (digits) => {
+  const trimmed = String(digits || '').slice(0, MAX_CURRENCY_DIGITS);
+  if (!trimmed) return '';
+  const parsed = parseInt(trimmed, 10);
+  return Number.isNaN(parsed) ? '' : Math.min(MAX_CURRENCY_VALUE, Math.max(0, parsed));
+};
+
+const clampRoundedNumber = (parsed) => {
+  if (!Number.isFinite(parsed)) return '';
+  const rounded = Math.round(parsed);
+  return Math.min(MAX_CURRENCY_VALUE, Math.max(0, rounded));
+};
+
 const parseCurrencyValue = (raw, { isPaste = false, prevDisplay = '' } = {}) => {
   const cleaned = String(raw ?? '').trim().replace(/[^\d.,]/g, '');
   if (!cleaned) return '';
@@ -11,47 +27,40 @@ const parseCurrencyValue = (raw, { isPaste = false, prevDisplay = '' } = {}) => 
     if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
       // Indonesian format: 15.000,50
       const normalized = cleaned.replace(/\./g, '').replace(',', '.');
-      const parsed = parseFloat(normalized);
-      return Number.isNaN(parsed) ? '' : Math.round(parsed);
+      return clampRoundedNumber(parseFloat(normalized));
     }
     // US/English format: 15,000.50
     const normalized = cleaned.replace(/,/g, '');
-    const parsed = parseFloat(normalized);
-    return Number.isNaN(parsed) ? '' : Math.round(parsed);
+    return clampRoundedNumber(parseFloat(normalized));
   }
 
   if (hasComma) {
     if (/^\d{1,3}(,\d{3})+$/.test(cleaned)) {
-      const digits = cleaned.replace(/,/g, '');
-      return digits ? parseInt(digits, 10) : '';
+      return parseDigitsCapped(cleaned.replace(/,/g, ''));
     }
     if (/^\d+,\d{1,2}$/.test(cleaned)) {
-      const parsed = parseFloat(cleaned.replace(',', '.'));
-      return Number.isNaN(parsed) ? '' : Math.round(parsed);
+      return clampRoundedNumber(parseFloat(cleaned.replace(',', '.')));
     }
-    const digits = cleaned.replace(/,/g, '');
-    return digits ? parseInt(digits, 10) : '';
+    return parseDigitsCapped(cleaned.replace(/,/g, ''));
   }
 
   if (hasDot) {
     const dotCount = (cleaned.match(/\./g) || []).length;
     if (dotCount === 1) {
-      const [intPart, fracPart] = cleaned.split('.');
+      const [, fracPart] = cleaned.split('.');
       const isDecimal =
         fracPart.length > 0 &&
         fracPart.length <= 2 &&
-        (intPart.length > 3 || isPaste || prevDisplay === '');
+        (isPaste || prevDisplay === '');
 
       if (isDecimal) {
-        const parsed = parseFloat(cleaned);
-        return Number.isNaN(parsed) ? '' : Math.round(parsed);
+        return clampRoundedNumber(parseFloat(cleaned));
       }
     }
-    const digits = cleaned.replace(/\./g, '');
-    return digits ? parseInt(digits, 10) : '';
+    return parseDigitsCapped(cleaned.replace(/\./g, ''));
   }
 
-  return parseInt(cleaned, 10);
+  return parseDigitsCapped(cleaned);
 };
 
 const CurrencyInput = ({ value, onChange, placeholder = '0', className = 'premium-input', required = false, disabled = false, style = {} }) => {

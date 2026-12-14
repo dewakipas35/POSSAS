@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
 import CustomSelect from '../../components/CustomSelect';
@@ -17,6 +17,8 @@ import { formatLocalDate } from '../../utils/date';
 const ProductPlannings = () => {
   const [plannings, setPlannings] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingDeps, setLoadingDeps] = useState(true);
+  const requestIdRef = useRef(0);
   const [showModal, setShowModal] = useState(false);
   const [confirmConfig, setConfirmConfig] = useState({
     isOpen: false,
@@ -48,30 +50,47 @@ const ProductPlannings = () => {
   const [returnAccountId, setReturnAccountId] = useState('');
   const [returnSubmitting, setReturnSubmitting] = useState(false);
 
-  const [formData, setFormData] = useState({
+  const initialFormState = {
     supplier_id: '',
     notes: '',
     details: []
-  });
+  };
+  const [formData, setFormData] = useState(initialFormState);
+
+  const handleOpenCreateModal = () => {
+    setFormData(initialFormState);
+    setShowModal(true);
+  };
+
+  const handleCloseCreateModal = () => {
+    if (submitting) return;
+    setShowModal(false);
+    setFormData(initialFormState);
+  };
 
   const fetchPlannings = async (silent = false) => {
     if (startDate && endDate && startDate > endDate) return;
+    const requestId = ++requestIdRef.current;
     if (!silent) setLoading(true);
     try {
       const params = {};
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
       const response = await api.get('/product-plannings', { params });
+      if (requestId !== requestIdRef.current) return;
       setPlannings(response.data?.data || response.data || []);
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       if (!silent) toast.error('Gagal memuat daftar pembelian (PO)');
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const fetchDependencies = async (silent = false) => {
-    if (!silent) setLoading(true);
+    if (!silent) setLoadingDeps(true);
     try {
       const [suppRes, matRes, prodRes, accRes] = await Promise.all([
         api.get('/suppliers'),
@@ -86,7 +105,7 @@ const ProductPlannings = () => {
     } catch (error) {
       if (!silent) toast.error('Gagal memuat data referensi form');
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent) setLoadingDeps(false);
     }
   };
 
@@ -225,6 +244,7 @@ const ProductPlannings = () => {
   };
 
   const handleCloseReturnModal = () => {
+    if (returnSubmitting) return;
     setShowReturnModal(false);
     setReturnPo(null);
     setReturnItems([]);
@@ -234,26 +254,55 @@ const ProductPlannings = () => {
 
   const handleSubmitReturn = async (e) => {
     e.preventDefault();
-    const itemsToReturn = returnItems.filter(i => parseFloat(i.quantity) > 0);
+    if (returnSubmitting) return;
+
+    const itemsToReturn = returnItems.filter(i => i.quantity !== '' && Number(i.quantity) > 0);
     if (itemsToReturn.length === 0) {
       return toast.error('Masukkan jumlah retur minimal untuk satu item.');
     }
+
+    for (const item of itemsToReturn) {
+      const qty = Number(item.quantity);
+      const isProduct = Boolean(item.purchasable_type?.includes('Product'));
+      if (!Number.isFinite(qty) || qty > item.max_quantity) {
+        return toast.error(`Jumlah retur untuk ${item.name} melebihi batas maksimal (${item.max_quantity}).`);
+      }
+      if (isProduct) {
+        if (!Number.isInteger(qty) || qty < 1 || qty > 1000000) {
+          return toast.error(`Jumlah retur produk ${item.name} harus berupa bilangan bulat antara 1 hingga 1.000.000.`);
+        }
+      } else {
+        if (qty < 0.0001 || qty > 1000000) {
+          return toast.error(`Jumlah retur bahan ${item.name} harus antara 0,0001 hingga 1.000.000.`);
+        }
+      }
+    }
+
+    const trimmedReturnNotes = returnNotes.trim();
+    if (trimmedReturnNotes.length > 1000) {
+      return toast.error('Catatan retur maksimal 1000 karakter.');
+    }
+
     if (returnPo?.payment_status === 'paid' && !returnAccountId) {
       return toast.error('Pilih akun kas/bank penerima dana retur terlebih dahulu.');
     }
-    if (returnSubmitting) return;
+
     setReturnSubmitting(true);
     try {
       const payload = {
-        notes: returnNotes,
-        items: itemsToReturn.map(i => ({ detail_id: i.detail_id, quantity: parseFloat(i.quantity) })),
+        notes: trimmedReturnNotes,
+        items: itemsToReturn.map(i => ({ detail_id: i.detail_id, quantity: Number(i.quantity) })),
       };
       if (returnPo?.payment_status === 'paid' && returnAccountId) {
         payload.account_id = returnAccountId;
       }
       await api.post(`/product-plannings/${returnPo.id}/returns`, payload);
       toast.success('Retur pembelian berhasil dicatat!');
-      handleCloseReturnModal();
+      setShowReturnModal(false);
+      setReturnPo(null);
+      setReturnItems([]);
+      setReturnNotes('');
+      setReturnAccountId('');
       fetchPlannings();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal mencatat retur pembelian');
@@ -295,6 +344,7 @@ const ProductPlannings = () => {
   };
 
   const handleClosePayModal = () => {
+    if (submitting) return;
     setShowPayModal(false);
     setSelectedPo(null);
     setPayAccountId('');
@@ -302,6 +352,7 @@ const ProductPlannings = () => {
 
   const handlePay = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     if (!payAccountId) return toast.error('Pilih akun pembayaran');
 
     const selectedAccount = accounts.find(a => String(a.id) === String(payAccountId));
@@ -312,13 +363,13 @@ const ProductPlannings = () => {
       return toast.error(`Saldo ${selectedAccount.name} tidak mencukupi untuk melakukan pembayaran`);
     }
 
-    if (submitting) return;
-    
     setSubmitting(true);
     try {
       await api.post(`/payments/purchase/${selectedPo.id}`, { account_id: payAccountId });
       toast.success('Pembayaran PO berhasil dilunasi');
-      handleClosePayModal();
+      setShowPayModal(false);
+      setSelectedPo(null);
+      setPayAccountId('');
       fetchPlannings();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal melakukan pembayaran');
@@ -328,6 +379,7 @@ const ProductPlannings = () => {
   };
 
   const handleAddDetail = () => {
+    if (submitting) return;
     setFormData(prev => ({
       ...prev,
       details: [
@@ -338,6 +390,7 @@ const ProductPlannings = () => {
   };
 
   const handleDetailChange = (index, field, value) => {
+    if (submitting) return;
     const newDetails = formData.details.map((item) => ({ ...item }));
 
     if (field === 'item_id' && value !== '' && value !== null && value !== undefined) {
@@ -362,6 +415,7 @@ const ProductPlannings = () => {
   };
 
   const handleRemoveDetail = (index) => {
+    if (submitting) return;
     const newDetails = formData.details.filter((_, i) => i !== index);
     setFormData(prev => ({ ...prev, details: newDetails }));
   };
@@ -390,20 +444,37 @@ const ProductPlannings = () => {
       seenItems.add(itemKey);
 
       const qty = Number(d.quantity);
-      if (d.quantity === '' || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1) {
-        return toast.error(`Baris ke-${i + 1}: Jumlah beli harus berupa bilangan bulat minimal 1`);
+      if (d.quantity === '' || !Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1 || qty > 1000000) {
+        return toast.error(`Baris ke-${i + 1}: Jumlah beli harus berupa bilangan bulat antara 1 hingga 1.000.000`);
       }
-      if (d.price_per_unit === undefined || d.price_per_unit === '' || parseFloat(d.price_per_unit) < 0) {
-        return toast.error(`Baris ke-${i + 1}: Harga satuan tidak boleh kosong atau negatif`);
+      const price = Number(d.price_per_unit);
+      if (d.price_per_unit === undefined || d.price_per_unit === '' || !Number.isFinite(price) || price < 0 || price > 999999999999) {
+        return toast.error(`Baris ke-${i + 1}: Harga satuan harus antara Rp 0 hingga Rp 999.999.999.999`);
       }
     }
-    
+
+    const trimmedNotes = String(formData.notes || '').trim();
+    if (trimmedNotes.length > 1000) {
+      return toast.error('Catatan tambahan maksimal 1000 karakter');
+    }
+
+    const payload = {
+      supplier_id: formData.supplier_id,
+      notes: trimmedNotes,
+      details: formData.details.map((d) => ({
+        item_type: d.item_type,
+        item_id: d.item_id,
+        quantity: Number(d.quantity),
+        price_per_unit: Number(d.price_per_unit),
+      })),
+    };
+
     setSubmitting(true);
     try {
-      await api.post('/product-plannings', formData);
+      await api.post('/product-plannings', payload);
       toast.success('Purchase order berhasil dibuat');
       setShowModal(false);
-      setFormData({ supplier_id: '', notes: '', details: [] });
+      setFormData(initialFormState);
       fetchPlannings();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal membuat purchase order');
@@ -461,7 +532,7 @@ const ProductPlannings = () => {
         title="Pembelian (PO)"
         description="Kelola daftar pembelian barang dan bahan baku ke supplier."
         actions={
-          <button type="button" onClick={() => setShowModal(true)} className="btn-primary">
+          <button type="button" onClick={handleOpenCreateModal} className="btn-primary">
             <Plus size={16} />
             <span>Buat PO Baru</span>
           </button>
@@ -760,12 +831,12 @@ const ProductPlannings = () => {
       </div>
 
       {showModal && (
-        <div className="modal-overlay" onClick={() => { if (!submitting) setShowModal(false); }} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>
+        <div className="modal-overlay" onClick={handleCloseCreateModal} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>
           <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '800px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
             <button
               type="button"
               disabled={submitting}
-              onClick={() => { if (!submitting) setShowModal(false); }}
+              onClick={handleCloseCreateModal}
               className="btn-icon"
               style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px', opacity: submitting ? 0.5 : 1 }}
               aria-label="Tutup"
@@ -781,8 +852,9 @@ const ProductPlannings = () => {
                   value={formData.supplier_id}
                   onChange={(e) => setFormData({...formData, supplier_id: e.target.value})}
                   options={suppliers.map(s => ({ value: s.id, label: s.name }))}
-                  placeholder="Pilih Supplier..."
+                  placeholder={loadingDeps ? 'Memuat supplier...' : 'Pilih Supplier...'}
                   searchable={true}
+                  disabled={submitting || loadingDeps}
                   required
                 />
               </div>
@@ -790,7 +862,12 @@ const ProductPlannings = () => {
               <div style={{ padding: '1.5rem', borderRadius: '16px', background: 'var(--bg-main)', border: '1px solid var(--border-color)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                   <h3 style={{ margin: 0, color: 'var(--text-main)', fontSize: '1.1rem' }}>Daftar Barang</h3>
-                  <button type="button" onClick={handleAddDetail} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 1rem', borderRadius: '8px', background: 'rgba(59, 130, 246, 0.1)', color: 'var(--accent)', border: 'none', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s' }}>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleAddDetail}
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 1rem', borderRadius: '8px', background: 'rgba(59, 130, 246, 0.1)', color: 'var(--accent)', border: 'none', fontWeight: 'bold', cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1, transition: 'all 0.2s' }}
+                  >
                     <Plus size={16} /> Tambah Barang
                   </button>
                 </div>
@@ -814,6 +891,7 @@ const ProductPlannings = () => {
                           { value: 'material', label: 'Bahan Baku' },
                           { value: 'product', label: 'Produk' }
                         ]}
+                        disabled={submitting}
                       />
                     </div>
                     <div style={{ flex: '1 1 40%' }}>
@@ -824,8 +902,9 @@ const ProductPlannings = () => {
                           ? materials.map(m => ({ value: m.id, label: m.name }))
                           : products.map(p => ({ value: p.id, label: p.name }))
                         }
-                        placeholder="Pilih Barang..."
+                        placeholder={loadingDeps ? 'Memuat daftar...' : 'Pilih Barang...'}
                         searchable={true}
+                        disabled={submitting || loadingDeps}
                         required
                       />
                     </div>
@@ -838,7 +917,9 @@ const ProductPlannings = () => {
                         value={detail.quantity}
                         onChange={(e) => handleDetailChange(index, 'quantity', e.target.value)}
                         min="1"
+                        max="1000000"
                         step="1"
+                        disabled={submitting}
                         required
                       />
                     </div>
@@ -847,11 +928,17 @@ const ProductPlannings = () => {
                         value={detail.price_per_unit}
                         onChange={(val) => handleDetailChange(index, 'price_per_unit', val)}
                         placeholder="Harga"
+                        disabled={submitting}
                         required
                         style={{ padding: '8px' }}
                       />
                     </div>
-                    <button type="button" style={{ padding: '0.5rem', background: 'rgba(239, 68, 68, 0.1)', color: 'var(--danger)', border: 'none', borderRadius: '8px', cursor: 'pointer' }} onClick={() => handleRemoveDetail(index)}>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      style={{ padding: '0.5rem', background: 'rgba(239, 68, 68, 0.1)', color: 'var(--danger)', border: 'none', borderRadius: '8px', cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.5 : 1 }}
+                      onClick={() => handleRemoveDetail(index)}
+                    >
                       <Trash2 size={20} />
                     </button>
                   </div>
@@ -868,6 +955,8 @@ const ProductPlannings = () => {
                   value={formData.notes}
                   onChange={(e) => setFormData({...formData, notes: e.target.value})}
                   rows="3"
+                  maxLength={1000}
+                  disabled={submitting}
                   placeholder="Catatan opsional (opsional)..."
                 />
               </div>
@@ -876,7 +965,7 @@ const ProductPlannings = () => {
                 <button 
                   type="button" 
                   disabled={submitting} 
-                  onClick={() => { if (!submitting) setShowModal(false); }} 
+                  onClick={handleCloseCreateModal} 
                   className="btn-outline" 
                   style={{ flex: 1, padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold', cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1 }}
                 >
@@ -941,6 +1030,7 @@ const ProductPlannings = () => {
               {/* Tombol Tutup */}
               <button 
                 type="button"
+                disabled={submitting}
                 onClick={handleClosePayModal} 
                 style={{ 
                   position: 'absolute', 
@@ -949,7 +1039,8 @@ const ProductPlannings = () => {
                   background: 'transparent', 
                   border: 'none', 
                   color: 'var(--text-muted)', 
-                  cursor: 'pointer',
+                  cursor: submitting ? 'not-allowed' : 'pointer',
+                  opacity: submitting ? 0.5 : 1,
                   padding: '4px',
                   borderRadius: '8px'
                 }}
@@ -1110,7 +1201,7 @@ const ProductPlannings = () => {
                         return (
                           <div
                             key={acc.id}
-                            onClick={() => setPayAccountId(acc.id)}
+                            onClick={() => { if (!submitting) setPayAccountId(acc.id); }}
                             style={{
                               padding: '10px 12px',
                               borderRadius: '12px',
@@ -1122,7 +1213,8 @@ const ProductPlannings = () => {
                               backgroundColor: isSelected 
                                 ? 'rgba(59, 130, 246, 0.08)' 
                                 : 'var(--bg-main)',
-                              cursor: 'pointer',
+                              cursor: submitting ? 'not-allowed' : 'pointer',
+                              opacity: submitting ? 0.65 : 1,
                               transition: 'all 0.2s ease',
                               display: 'flex',
                               flexDirection: 'column',
@@ -1258,6 +1350,7 @@ const ProductPlannings = () => {
                 <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={handleClosePayModal}
                     className="btn-outline"
                     style={{ flex: 1 }}
@@ -1303,7 +1396,7 @@ const ProductPlannings = () => {
         return (
           <div className="modal-overlay" onClick={handleCloseReturnModal} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>
             <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '620px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
-              <button type="button" onClick={handleCloseReturnModal} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup"><X size={16} /></button>
+              <button type="button" disabled={returnSubmitting} onClick={handleCloseReturnModal} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px', opacity: returnSubmitting ? 0.5 : 1 }} aria-label="Tutup"><X size={16} /></button>
 
               {/* Header */}
               <div style={{ marginBottom: '1.25rem' }}>
@@ -1410,21 +1503,31 @@ const ProductPlannings = () => {
                                 type="number"
                                 min="0"
                                 max={item.max_quantity}
-                                step={item.purchasable_type?.includes('Product') ? '1' : '0.001'}
+                                step={item.purchasable_type?.includes('Product') ? '1' : 'any'}
                                 value={item.quantity}
+                                disabled={returnSubmitting}
                                 onChange={e => {
-                                  let val = e.target.value;
-                                  if (item.purchasable_type?.includes('Product')) {
-                                    val = Math.floor(Number(val));
-                                    if (val < 0) val = 0;
-                                    if (val > item.max_quantity) val = Math.floor(item.max_quantity);
-                                  } else {
-                                    if (Number(val) < 0) val = 0;
-                                    if (Number(val) > item.max_quantity) val = item.max_quantity;
+                                  const raw = e.target.value;
+                                  let val = raw;
+                                  if (raw !== '') {
+                                    const num = Number(raw);
+                                    if (item.purchasable_type?.includes('Product')) {
+                                      val = Number.isFinite(num) ? Math.floor(num) : 0;
+                                      if (val < 0) val = 0;
+                                      if (val > item.max_quantity) val = Math.floor(item.max_quantity);
+                                    } else {
+                                      if (!Number.isFinite(num) || num < 0) {
+                                        val = 0;
+                                      } else if (num > item.max_quantity) {
+                                        val = item.max_quantity;
+                                      }
+                                    }
                                   }
-                                  const updated = [...returnItems];
-                                  updated[idx].quantity = val;
-                                  setReturnItems(updated);
+                                  setReturnItems(prev => {
+                                    const updated = [...prev];
+                                    updated[idx] = { ...updated[idx], quantity: val };
+                                    return updated;
+                                  });
                                 }}
                                 style={{ width: '80px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg-panel)', color: 'var(--text-main)', fontWeight: '600', textAlign: 'center' }}
                               />
@@ -1459,13 +1562,15 @@ const ProductPlannings = () => {
                     onChange={e => setReturnNotes(e.target.value)}
                     placeholder="Misal: Barang rusak, jumlah tidak sesuai, dsb."
                     rows={3}
+                    maxLength={1000}
+                    disabled={returnSubmitting}
                     style={{ width: '100%', padding: '10px 14px', borderRadius: '10px', border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text-main)', fontSize: '13px', resize: 'vertical', boxSizing: 'border-box' }}
                   />
                 </div>
 
                 {/* Action Buttons */}
                 <div style={{ display: 'flex', gap: '0.75rem' }}>
-                  <button type="button" onClick={handleCloseReturnModal} className="btn-outline" style={{ flex: 1, padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold' }}>Batal</button>
+                  <button type="button" disabled={returnSubmitting} onClick={handleCloseReturnModal} className="btn-outline" style={{ flex: 1, padding: '0.75rem', borderRadius: '12px', fontWeight: 'bold' }}>Batal</button>
                   <button
                     type="submit"
                     disabled={returnSubmitting || !canSubmitReturn}

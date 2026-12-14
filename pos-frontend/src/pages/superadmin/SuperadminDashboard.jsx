@@ -12,6 +12,7 @@ import {
   UserCheck,
   RefreshCw,
   Clock,
+  AlertCircle,
 } from 'lucide-react';
 import api from '../../api';
 import toast from 'react-hot-toast';
@@ -81,16 +82,17 @@ const SuperadminDashboard = () => {
   const navigate = useNavigate();
   const [refreshing, setRefreshing] = useState(false);
 
-  const { data = DEFAULT_DASHBOARD, isLoading, refetch } = useQuery({
+  const { data = DEFAULT_DASHBOARD, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['dashboard'],
     queryFn: async () => {
-      try {
-        const response = await api.get('/dashboard');
-        return response.data || DEFAULT_DASHBOARD;
-      } catch (error) {
-        toast.error('Gagal mengambil data dashboard');
-        throw error;
-      }
+      const response = await api.get('/dashboard');
+      const raw = response.data && typeof response.data === 'object' ? response.data : {};
+      return {
+        ...DEFAULT_DASHBOARD,
+        ...raw,
+        top_products_today: Array.isArray(raw.top_products_today) ? raw.top_products_today : [],
+        active_cashiers: Array.isArray(raw.active_cashiers) ? raw.active_cashiers : [],
+      };
     },
   });
 
@@ -104,7 +106,12 @@ const SuperadminDashboard = () => {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await refetch();
+      const result = await refetch();
+      if (result?.isError) {
+        toast.error(result.error?.response?.data?.message || 'Gagal mengambil data dashboard');
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Gagal mengambil data dashboard');
     } finally {
       setRefreshing(false);
     }
@@ -136,12 +143,14 @@ const SuperadminDashboard = () => {
     const trx = Number(data.transaction_today || 0);
     const margin = rev > 0 ? ((profit / rev) * 100).toFixed(1) : '0.0';
     const avgBasket = trx > 0 ? Math.round(rev / trx) : 0;
-    const activeCount = data.active_cashiers?.length || 0;
-    const totalExpectedCash = (data.active_cashiers || []).reduce(
+    const activeCashiers = Array.isArray(data.active_cashiers) ? data.active_cashiers : [];
+    const topProducts = Array.isArray(data.top_products_today) ? data.top_products_today : [];
+    const activeCount = activeCashiers.length;
+    const totalExpectedCash = activeCashiers.reduce(
       (sum, c) => sum + Number(c.expected_cash || 0),
       0
     );
-    const maxSoldQty = (data.top_products_today || []).reduce(
+    const maxSoldQty = topProducts.reduce(
       (max, p) => Math.max(max, Number(p.total_quantity || 0)),
       1
     );
@@ -180,6 +189,7 @@ const SuperadminDashboard = () => {
           <button
             type="button"
             onClick={handleManualRefresh}
+            disabled={refreshing}
             className="btn-outline"
             title="Segarkan Data"
           >
@@ -197,6 +207,46 @@ const SuperadminDashboard = () => {
           </button>
         </div>
       </div>
+
+      {/* Inline Error Banner */}
+      {isError && (
+        <div
+          role="alert"
+          style={{
+            marginBottom: '1.25rem',
+            padding: '0.85rem 1rem',
+            borderRadius: '10px',
+            background: 'var(--danger-bg, rgba(239, 68, 68, 0.08))',
+            border: '1px solid var(--danger-border, rgba(239, 68, 68, 0.25))',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'var(--danger)', fontSize: '0.85rem', fontWeight: 500 }}>
+            <AlertCircle size={17} style={{ flexShrink: 0 }} />
+            <span>{error?.response?.data?.message || 'Gagal mengambil data dashboard'}</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            disabled={refreshing}
+            className="btn-outline"
+            style={{
+              minHeight: '32px',
+              padding: '0 12px',
+              fontSize: '0.8rem',
+              borderColor: 'var(--danger-border, rgba(239, 68, 68, 0.35))',
+              color: 'var(--danger)',
+            }}
+          >
+            <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
+            <span>Coba Lagi</span>
+          </button>
+        </div>
+      )}
 
       {/* 4-Column KPI Row */}
       <div className="kpi-grid" style={{ marginBottom: '1.25rem' }}>
@@ -273,7 +323,7 @@ const SuperadminDashboard = () => {
           </div>
 
           <div style={{ padding: '1.15rem 1.25rem', flex: 1 }}>
-            {data.active_cashiers && data.active_cashiers.length > 0 ? (
+            {Array.isArray(data.active_cashiers) && data.active_cashiers.length > 0 ? (
               <div
                 style={{
                   display: 'grid',
@@ -428,7 +478,7 @@ const SuperadminDashboard = () => {
           </div>
 
           <div style={{ flex: 1 }}>
-            {data.top_products_today.length > 0 ? (
+            {Array.isArray(data.top_products_today) && data.top_products_today.length > 0 ? (
               <div className="table-responsive">
                 <table className="modern-table">
                   <thead>

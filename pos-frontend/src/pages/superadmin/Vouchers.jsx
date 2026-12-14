@@ -35,11 +35,10 @@ export default function Vouchers() {
   const fetchVouchers = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      if (!silent) setLoading(true);
       const res = await api.get('/vouchers');
       setVouchers(res.data.data || []);
     } catch (error) {
-      toast.error('Gagal mengambil data voucher');
+      if (!silent) toast.error('Gagal mengambil data voucher');
       console.error(error);
     } finally {
       if (!silent) setLoading(false);
@@ -79,9 +78,14 @@ export default function Vouchers() {
     setIsModalOpen(true);
   };
 
-  const handleCloseModal = () => {
+  const resetAndCloseModal = () => {
     setIsModalOpen(false);
     setEditingVoucher(null);
+  };
+
+  const handleCloseModal = () => {
+    if (saving) return;
+    resetAndCloseModal();
   };
 
   const handleSubmit = async (e) => {
@@ -93,15 +97,39 @@ export default function Vouchers() {
       toast.error('Kode voucher wajib diisi.');
       return;
     }
+    if (trimmedCode.length > 50) {
+      toast.error('Kode voucher maksimal 50 karakter.');
+      return;
+    }
 
     const numericValue = Number(formData.value);
-    if (Number.isNaN(numericValue) || numericValue <= 0) {
+    if (!Number.isFinite(numericValue) || numericValue <= 0) {
       toast.error('Nilai potongan harus lebih besar dari 0.');
       return;
     }
     if (formData.type === 'percent' && numericValue > 100) {
       toast.error('Persentase potongan tidak boleh melebihi 100%.');
       return;
+    }
+    if (numericValue > 999999999999) {
+      toast.error('Nilai potongan melebihi batas maksimal yang diizinkan.');
+      return;
+    }
+
+    const rawMaxUses = String(formData.max_uses ?? '').trim();
+    let parsedMaxUses = null;
+    if (rawMaxUses !== '') {
+      const numericMaxUses = Number(rawMaxUses);
+      if (
+        !Number.isFinite(numericMaxUses) ||
+        !Number.isInteger(numericMaxUses) ||
+        numericMaxUses < 1 ||
+        numericMaxUses > 2147483647
+      ) {
+        toast.error('Maksimal pakai harus berupa bilangan bulat antara 1 hingga 2.147.483.647.');
+        return;
+      }
+      parsedMaxUses = numericMaxUses;
     }
 
     if (formData.valid_from && formData.valid_to) {
@@ -120,7 +148,7 @@ export default function Vouchers() {
         ...formData,
         code: trimmedCode,
         value: numericValue,
-        max_uses: formData.max_uses ? Number(formData.max_uses) : null,
+        max_uses: parsedMaxUses,
         valid_from: formData.valid_from || null,
         valid_to: formData.valid_to || null
       };
@@ -132,7 +160,7 @@ export default function Vouchers() {
         await api.post('/vouchers', payload);
         toast.success('Voucher berhasil ditambahkan');
       }
-      handleCloseModal();
+      resetAndCloseModal();
       fetchVouchers();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Terjadi kesalahan saat menyimpan voucher');
@@ -165,12 +193,13 @@ export default function Vouchers() {
       style: 'currency',
       currency: 'IDR',
       minimumFractionDigits: 0
-    }).format(amount);
+    }).format(amount || 0);
   };
 
   const formatDate = (dateString) => {
     if (!dateString) return '-';
     const date = new Date(dateString);
+    if (isNaN(date.getTime())) return '-';
     return date.toLocaleDateString('id-ID', {
       year: 'numeric',
       month: 'short',
@@ -185,6 +214,14 @@ export default function Vouchers() {
   );
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+  const totalPages = Math.max(1, Math.ceil(filteredVouchers.length / itemsPerPage));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const paginatedData = filteredVouchers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   return (
@@ -364,6 +401,8 @@ export default function Vouchers() {
                 <input
                   type="text"
                   required
+                  maxLength={50}
+                  disabled={saving}
                   value={formData.code}
                   onChange={(e) => setFormData({...formData, code: e.target.value.toUpperCase()})}
                   className="premium-input"
@@ -377,6 +416,7 @@ export default function Vouchers() {
                     Tipe Diskon <span style={{ color: 'var(--danger)' }}>*</span>
                   </label>
                   <CustomSelect
+                    disabled={saving}
                     value={formData.type}
                     onChange={(e) => setFormData({...formData, type: e.target.value, value: ''})}
                     options={[
@@ -393,8 +433,10 @@ export default function Vouchers() {
                   <input
                     type="number"
                     required
-                    min="1"
-                    max={formData.type === 'percent' ? 100 : undefined}
+                    disabled={saving}
+                    step="any"
+                    min="0.01"
+                    max={formData.type === 'percent' ? 100 : 999999999999}
                     value={formData.value}
                     onChange={(e) => setFormData({...formData, value: e.target.value})}
                     className="premium-input"
@@ -409,7 +451,10 @@ export default function Vouchers() {
                 </label>
                 <input
                   type="number"
+                  disabled={saving}
+                  step="1"
                   min="1"
+                  max={2147483647}
                   value={formData.max_uses}
                   onChange={(e) => setFormData({...formData, max_uses: e.target.value})}
                   className="premium-input"
@@ -424,6 +469,7 @@ export default function Vouchers() {
                   </label>
                   <input
                     type="datetime-local"
+                    disabled={saving}
                     value={formData.valid_from}
                     onChange={(e) => setFormData({...formData, valid_from: e.target.value})}
                     className="premium-input"
@@ -435,6 +481,7 @@ export default function Vouchers() {
                   </label>
                   <input
                     type="datetime-local"
+                    disabled={saving}
                     value={formData.valid_to}
                     onChange={(e) => setFormData({...formData, valid_to: e.target.value})}
                     className="premium-input"
@@ -442,9 +489,10 @@ export default function Vouchers() {
                 </div>
               </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '4px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.65 : 1, marginTop: '4px' }}>
                 <input
                   type="checkbox"
+                  disabled={saving}
                   checked={formData.is_active}
                   onChange={(e) => setFormData({...formData, is_active: e.target.checked})}
                   style={{ width: '16px', height: '16px', accentColor: 'var(--accent)' }}

@@ -14,8 +14,10 @@ export const PaginationTop = ({
   resetPageOnLimitChange = true,
   style = {},
 }) => {
-  const startItem = totalItems === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
-  const endItem = Math.min(totalItems, currentPage * itemsPerPage);
+  const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
+  const safePage = Math.min(Math.max(1, Number(currentPage) || 1), totalPages);
+  const startItem = totalItems === 0 ? 0 : (safePage - 1) * itemsPerPage + 1;
+  const endItem = Math.min(totalItems, safePage * itemsPerPage);
 
   const handlePerPageChange = (e) => {
     const newLimit = Number(e.target.value);
@@ -83,8 +85,9 @@ export const PaginationBottom = ({
   style = {},
 }) => {
   const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
-  const startItem = totalItems === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
-  const endItem = Math.min(totalItems, currentPage * itemsPerPage);
+  const safePage = Math.min(Math.max(1, Number(currentPage) || 1), totalPages);
+  const startItem = totalItems === 0 ? 0 : (safePage - 1) * itemsPerPage + 1;
+  const endItem = Math.min(totalItems, safePage * itemsPerPage);
 
   if (totalItems === 0) return null;
   if (!onItemsPerPageChange && totalPages <= 1) return null;
@@ -99,11 +102,11 @@ export const PaginationBottom = ({
     if (totalPages <= 4) {
       return Array.from({ length: totalPages }, (_, i) => i + 1);
     }
-    const showLeftEllipsis = currentPage > 3;
-    const showRightEllipsis = currentPage < totalPages - 2;
+    const showLeftEllipsis = safePage > 3;
+    const showRightEllipsis = safePage < totalPages - 2;
     if (!showLeftEllipsis && showRightEllipsis) return [1, 2, 3, '...', totalPages];
     if (showLeftEllipsis && !showRightEllipsis) return [1, '...', totalPages - 2, totalPages - 1, totalPages];
-    return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
+    return [1, '...', safePage - 1, safePage, safePage + 1, '...', totalPages];
   };
 
   const pageNumbers = getPageNumbers();
@@ -151,7 +154,7 @@ export const PaginationBottom = ({
         )}
 
         <span className="tabular-nums" style={{ fontSize: '12.5px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-          Hal <strong style={{ color: 'var(--text-main)' }}>{currentPage}</strong> dari{' '}
+          Hal <strong style={{ color: 'var(--text-main)' }}>{safePage}</strong> dari{' '}
           <strong style={{ color: 'var(--text-main)' }}>{totalPages}</strong>
         </span>
 
@@ -159,21 +162,21 @@ export const PaginationBottom = ({
           <button
             type="button"
             onClick={() => onPageChange(1)}
-            disabled={currentPage === 1}
+            disabled={safePage <= 1}
             title="Halaman Pertama"
             aria-label="Halaman Pertama"
-            style={navBtnStyle(currentPage === 1)}
+            style={navBtnStyle(safePage <= 1)}
           >
             <ChevronsLeft size={14} />
           </button>
 
           <button
             type="button"
-            onClick={() => onPageChange(currentPage - 1)}
-            disabled={currentPage === 1}
+            onClick={() => onPageChange(Math.max(1, safePage - 1))}
+            disabled={safePage <= 1}
             title="Halaman Sebelumnya"
             aria-label="Halaman Sebelumnya"
-            style={navBtnStyle(currentPage === 1)}
+            style={navBtnStyle(safePage <= 1)}
           >
             <ChevronLeft size={14} />
           </button>
@@ -199,7 +202,7 @@ export const PaginationBottom = ({
               );
             }
 
-            const isActive = item === currentPage;
+            const isActive = item === safePage;
             return (
               <button
                 key={`page-${item}`}
@@ -230,11 +233,11 @@ export const PaginationBottom = ({
 
           <button
             type="button"
-            onClick={() => onPageChange(currentPage + 1)}
-            disabled={currentPage === totalPages}
+            onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
+            disabled={safePage >= totalPages}
             title="Halaman Berikutnya"
             aria-label="Halaman Berikutnya"
-            style={navBtnStyle(currentPage === totalPages)}
+            style={navBtnStyle(safePage >= totalPages)}
           >
             <ChevronRight size={14} />
           </button>
@@ -242,10 +245,10 @@ export const PaginationBottom = ({
           <button
             type="button"
             onClick={() => onPageChange(totalPages)}
-            disabled={currentPage === totalPages}
+            disabled={safePage >= totalPages}
             title="Halaman Terakhir"
             aria-label="Halaman Terakhir"
-            style={navBtnStyle(currentPage === totalPages)}
+            style={navBtnStyle(safePage >= totalPages)}
           >
             <ChevronsRight size={14} />
           </button>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Calendar, FileText, Wallet, CreditCard, PiggyBank,
   ShieldCheck, CheckCircle2, AlertTriangle, Printer,
@@ -11,10 +11,10 @@ import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../../hooks/useAutoRefresh';
 import { PageHeader, StatusBadge, TableSkeleton } from '../../../components/ui/DataTableUI';
-import { parseLocalDate } from '../../../utils/date';
+import { getLocalDateString, parseLocalDate } from '../../../utils/date';
 
 const BalanceSheet = () => {
-  const [date, setDate] = useState('');
+  const [date, setDate] = useState(() => getLocalDateString(new Date()));
   const [data, setData] = useState({
     assets: [],
     liabilities: [],
@@ -23,23 +23,19 @@ const BalanceSheet = () => {
     total_liabilities: 0,
     total_equity: 0
   });
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [showGuide, setShowGuide] = useState(false);
-
-  const getLocalDateString = (d) => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  };
+  const requestIdRef = useRef(0);
 
   const fetchBalanceSheet = async (silent = false) => {
     if (!date) return;
+    const requestId = ++requestIdRef.current;
     if (!silent) setLoading(true);
     try {
       const response = await api.get('/reports/balance-sheet', {
         params: { date }
       });
+      if (requestId !== requestIdRef.current) return;
       const result = response.data?.data || response.data || {};
       setData({
         assets: result.assets || [],
@@ -50,19 +46,17 @@ const BalanceSheet = () => {
         total_equity: Number(result.total_equity || 0)
       });
     } catch (error) {
-      toast.error('Gagal mengambil data neraca');
+      if (requestId !== requestIdRef.current) return;
+      if (!silent) toast.error('Gagal mengambil data neraca');
       console.error(error);
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useAutoRefresh(() => fetchBalanceSheet(true), 30000);
-
-  useEffect(() => {
-    const today = new Date();
-    setDate(getLocalDateString(today));
-  }, []);
 
   useEffect(() => {
     if (date) {
@@ -142,9 +136,13 @@ const BalanceSheet = () => {
         title="Laporan Posisi Keuangan (Neraca)"
         description="Memotret total kekayaan toko (Aset) serta sumbernya dari Modal sendiri maupun Hutang pihak luar."
         badge={
-          <StatusBadge variant={isBalanced ? 'success' : 'danger'} icon={isBalanced ? CheckCircle2 : AlertTriangle}>
-            {isBalanced ? 'Seimbang (Balance)' : 'Tidak Seimbang'}
-          </StatusBadge>
+          loading ? (
+            <StatusBadge variant="neutral">Memuat Neraca...</StatusBadge>
+          ) : (
+            <StatusBadge variant={isBalanced ? 'success' : 'danger'} icon={isBalanced ? CheckCircle2 : AlertTriangle}>
+              {isBalanced ? 'Seimbang (Balance)' : 'Tidak Seimbang'}
+            </StatusBadge>
+          )
         }
         actions={
           <>
@@ -251,24 +249,30 @@ const BalanceSheet = () => {
         <div
           className="kpi-card"
           style={{
-            borderColor: isBalanced ? 'var(--success-border)' : 'var(--danger-border)'
+            borderColor: loading ? 'var(--border)' : isBalanced ? 'var(--success-border)' : 'var(--danger-border)'
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Audit Keseimbangan</span>
-            {isBalanced ? (
+            {loading ? (
+              <ShieldCheck size={16} style={{ color: 'var(--text-muted)' }} />
+            ) : isBalanced ? (
               <CheckCircle2 size={16} style={{ color: 'var(--success)' }} />
             ) : (
               <AlertTriangle size={16} style={{ color: 'var(--danger)' }} />
             )}
           </div>
           <div>
-            <StatusBadge variant={isBalanced ? 'success' : 'danger'} icon={isBalanced ? CheckCircle2 : AlertTriangle}>
-              {isBalanced ? 'SEIMBANG (BALANCE)' : 'TIDAK SEIMBANG'}
-            </StatusBadge>
+            {loading ? (
+              <StatusBadge variant="neutral">Memuat...</StatusBadge>
+            ) : (
+              <StatusBadge variant={isBalanced ? 'success' : 'danger'} icon={isBalanced ? CheckCircle2 : AlertTriangle}>
+                {isBalanced ? 'SEIMBANG (BALANCE)' : 'TIDAK SEIMBANG'}
+              </StatusBadge>
+            )}
           </div>
-          <div style={{ fontSize: '11.5px', color: isBalanced ? 'var(--success)' : 'var(--danger)', fontWeight: 500 }}>
-            {isBalanced ? 'Harta = Hutang + Modal (Selisih: Rp 0)' : `Selisih: ${formatCurrency(difference)}`}
+          <div style={{ fontSize: '11.5px', color: loading ? 'var(--text-muted)' : isBalanced ? 'var(--success)' : 'var(--danger)', fontWeight: 500 }}>
+            {loading ? 'Menghitung posisi neraca...' : isBalanced ? 'Harta = Hutang + Modal (Selisih: Rp 0)' : `Selisih: ${formatCurrency(difference)}`}
           </div>
         </div>
       </div>
@@ -304,9 +308,9 @@ const BalanceSheet = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: 'var(--text-muted)' }}>
-          <ShieldCheck size={15} style={{ color: isBalanced ? 'var(--success)' : 'var(--danger)' }} />
+          <ShieldCheck size={15} style={{ color: loading ? 'var(--text-muted)' : isBalanced ? 'var(--success)' : 'var(--danger)' }} />
           <span>
-            Status: <strong style={{ color: isBalanced ? 'var(--success)' : 'var(--danger)' }}>{isBalanced ? 'Valid' : 'Perlu Diperiksa'}</strong> • Sumber Modal Sendiri: <strong style={{ color: 'var(--text-main)' }}>{equityShare}%</strong>
+            Status: <strong style={{ color: loading ? 'var(--text-muted)' : isBalanced ? 'var(--success)' : 'var(--danger)' }}>{loading ? 'Memuat...' : isBalanced ? 'Valid' : 'Perlu Diperiksa'}</strong> • Sumber Modal Sendiri: <strong style={{ color: 'var(--text-main)' }}>{equityShare}%</strong>
           </span>
         </div>
       </div>
@@ -531,7 +535,7 @@ const BalanceSheet = () => {
       </div>
 
       {/* Warning Alert if Not Balanced */}
-      {!isBalanced && (
+      {!loading && !isBalanced && (
         <div
           style={{
             marginTop: '1rem',

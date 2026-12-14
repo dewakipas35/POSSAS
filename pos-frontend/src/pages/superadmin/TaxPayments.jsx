@@ -11,8 +11,10 @@ import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import { getLocalToday } from '../../utils/date';
+import { useSettings } from '../../SettingsContext';
 
 const TaxPayments = () => {
+    const { settings } = useSettings();
     const [summary, setSummary] = useState({
         unpaid_tax_balance: 0,
         total_tax_collected: 0,
@@ -97,15 +99,24 @@ const TaxPayments = () => {
         setIsModalOpen(true);
     };
 
-    const handleCloseModal = () => {
+    const resetAndCloseModal = () => {
         setIsModalOpen(false);
+    };
+
+    const handleCloseModal = () => {
+        if (isSubmitting) return;
+        resetAndCloseModal();
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (isSubmitting) return;
         const numAmount = Number(formData.amount);
-        if (!numAmount || numAmount <= 0) {
-            return toast.error('Masukkan nominal penyetoran yang valid');
+        if (!Number.isFinite(numAmount) || numAmount < 1) {
+            return toast.error('Masukkan nominal penyetoran yang valid (minimal Rp 1)');
+        }
+        if (numAmount > 999999999999) {
+            return toast.error('Nominal penyetoran melebihi batas maksimal yang diizinkan');
         }
         if (!formData.account_id) {
             return toast.error('Pilih akun kas / bank pembayaran');
@@ -115,8 +126,17 @@ const TaxPayments = () => {
         }
 
         const selectedAccount = cashAccounts.find(a => String(a.id) === String(formData.account_id));
-        if (selectedAccount && numAmount > (selectedAccount.balance || 0)) {
+        if (selectedAccount && numAmount > (Number(selectedAccount.balance) || 0)) {
             return toast.error(`Saldo ${selectedAccount.name} (${formatCurrency(selectedAccount.balance)}) tidak mencukupi`);
+        }
+
+        const trimmedRef = String(formData.reference_no || '').trim();
+        const trimmedNotes = String(formData.notes || '').trim();
+        if (trimmedRef.length > 100) {
+            return toast.error('No. Bukti / NTPN maksimal 100 karakter');
+        }
+        if (trimmedNotes.length > 255) {
+            return toast.error('Keterangan tambahan maksimal 255 karakter');
         }
 
         setIsSubmitting(true);
@@ -125,11 +145,11 @@ const TaxPayments = () => {
                 amount: numAmount,
                 account_id: formData.account_id,
                 date: formData.date,
-                reference_no: formData.reference_no,
-                notes: formData.notes
+                reference_no: trimmedRef,
+                notes: trimmedNotes
             });
             toast.success(res.data?.message || 'Penyetoran PPN berhasil dibukukan');
-            handleCloseModal();
+            resetAndCloseModal();
             fetchData();
         } catch (error) {
             console.error('Submit tax payment error:', error);
@@ -147,6 +167,14 @@ const TaxPayments = () => {
         String(item.amount).includes(searchQuery)
     );
 
+    const totalPages = Math.max(1, Math.ceil(filteredHistory.length / itemsPerPage));
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
+
     const paginatedData = filteredHistory.slice(
         (currentPage - 1) * itemsPerPage,
         currentPage * itemsPerPage
@@ -157,6 +185,11 @@ const TaxPayments = () => {
     const inputAmountNum = Number(formData.amount) || 0;
     const isBalanceInsufficient = selectedAccount && inputAmountNum > selectedAccountBalance;
     const isOverTax = inputAmountNum > unpaidBalance;
+    const isOverMaxAmount = inputAmountNum > 999999999999;
+    const taxRateText =
+        settings?.tax_rate_percent !== undefined && settings?.tax_rate_percent !== ''
+            ? `PPN (${settings.tax_rate_percent}%)`
+            : 'PPN';
 
     return (
         <div className="animate-fade-in" style={{ paddingBottom: '2rem', color: 'var(--text-main)' }}>
@@ -258,7 +291,7 @@ const TaxPayments = () => {
                     <Info size={16} />
                 </div>
                 <div style={{ flex: 1, lineHeight: '1.5', color: 'var(--text-muted)' }}>
-                    <strong style={{ color: 'var(--text-main)' }}>Alur Pajak PPN:</strong> PPN (11%) adalah titipan uang dari pembeli saat transaksi kasir. Uang ini bukan pendapatan toko, melainkan ditampung sementara di <strong>Akun 2102 (Titipan Pajak)</strong>. Saat menyetor pajak, saldo kas/bank toko akan berkurang dan kewajiban PPN akan otomatis lunas tanpa mengurangi modal disetor toko.
+                    <strong style={{ color: 'var(--text-main)' }}>Alur Pajak PPN:</strong> {taxRateText} adalah titipan uang dari pembeli saat transaksi kasir. Uang ini bukan pendapatan toko, melainkan ditampung sementara di <strong>Akun 2102 (Titipan Pajak)</strong>. Saat menyetor pajak, saldo kas/bank toko akan berkurang dan kewajiban PPN akan otomatis lunas tanpa mengurangi modal disetor toko.
                 </div>
             </div>
 
@@ -366,7 +399,7 @@ const TaxPayments = () => {
 
             {/* Modal Setor Pajak PPN */}
             {isModalOpen && (
-                <div style={{
+                <div onClick={handleCloseModal} style={{
                     position: 'fixed',
                     top: 0,
                     left: 0,
@@ -381,7 +414,7 @@ const TaxPayments = () => {
                     zIndex: 1100,
                     padding: '16px'
                 }}>
-                    <div className="animate-slide-up" style={{
+                    <div className="animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
                         backgroundColor: 'var(--bg-panel)',
                         borderRadius: '16px',
                         width: '100%',
@@ -428,8 +461,9 @@ const TaxPayments = () => {
                             </div>
                             <button
                                 type="button"
+                                disabled={isSubmitting}
                                 onClick={handleCloseModal}
-                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px', borderRadius: '8px', display: 'flex' }}
+                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.5 : 1, padding: '6px', borderRadius: '8px', display: 'flex' }}
                             >
                                 <X size={18} />
                             </button>
@@ -498,6 +532,7 @@ const TaxPayments = () => {
                                             <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Pilihan cepat:</span>
                                             <button
                                                 type="button"
+                                                disabled={isSubmitting}
                                                 onClick={() => setFormData({ ...formData, amount: unpaidBalance })}
                                                 className="dt-action-btn"
                                                 style={{ height: '26px', minHeight: '26px', fontSize: '11.5px', color: 'var(--danger)', borderColor: 'var(--danger-border)' }}
@@ -506,6 +541,7 @@ const TaxPayments = () => {
                                             </button>
                                             <button
                                                 type="button"
+                                                disabled={isSubmitting}
                                                 onClick={() => setFormData({ ...formData, amount: Math.floor(unpaidBalance * 0.5) })}
                                                 className="dt-action-btn"
                                                 style={{ height: '26px', minHeight: '26px', fontSize: '11.5px' }}
@@ -514,6 +550,7 @@ const TaxPayments = () => {
                                             </button>
                                             <button
                                                 type="button"
+                                                disabled={isSubmitting}
                                                 onClick={() => setFormData({ ...formData, amount: Math.floor(unpaidBalance * 0.25) })}
                                                 className="dt-action-btn"
                                                 style={{ height: '26px', minHeight: '26px', fontSize: '11.5px' }}
@@ -533,6 +570,7 @@ const TaxPayments = () => {
                                             onChange={(val) => setFormData({ ...formData, amount: val })}
                                             placeholder="0"
                                             required
+                                            disabled={isSubmitting}
                                             style={{ height: '42px', fontSize: '15px', fontWeight: 700 }}
                                         />
                                         {isOverTax && (
@@ -550,6 +588,7 @@ const TaxPayments = () => {
                                         </label>
                                         <select
                                             required
+                                            disabled={isSubmitting}
                                             value={formData.account_id}
                                             onChange={(e) => setFormData({ ...formData, account_id: e.target.value })}
                                             className="premium-input"
@@ -615,6 +654,7 @@ const TaxPayments = () => {
                                             <input
                                                 type="date"
                                                 required
+                                                disabled={isSubmitting}
                                                 value={formData.date}
                                                 onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                                                 className="premium-input"
@@ -628,6 +668,8 @@ const TaxPayments = () => {
                                             </label>
                                             <input
                                                 type="text"
+                                                maxLength={100}
+                                                disabled={isSubmitting}
                                                 placeholder="Contoh: 12345678"
                                                 value={formData.reference_no}
                                                 onChange={(e) => setFormData({ ...formData, reference_no: e.target.value })}
@@ -644,6 +686,8 @@ const TaxPayments = () => {
                                         </label>
                                         <input
                                             type="text"
+                                            maxLength={255}
+                                            disabled={isSubmitting}
                                             placeholder="Penyetoran PPN ke Kas Negara"
                                             value={formData.notes}
                                             onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
@@ -666,15 +710,16 @@ const TaxPayments = () => {
                                 }}>
                                     <button
                                         type="button"
+                                        disabled={isSubmitting}
                                         onClick={handleCloseModal}
                                         className="btn-outline"
-                                        style={{ padding: '9px 18px', borderRadius: '10px', fontWeight: '600' }}
+                                        style={{ padding: '9px 18px', borderRadius: '10px', fontWeight: '600', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.6 : 1 }}
                                     >
                                         Batal
                                     </button>
                                     <button
                                         type="submit"
-                                        disabled={isSubmitting || isBalanceInsufficient || isOverTax || inputAmountNum <= 0}
+                                        disabled={isSubmitting || isBalanceInsufficient || isOverTax || isOverMaxAmount || inputAmountNum < 1}
                                         style={{
                                             padding: '9px 22px',
                                             borderRadius: '10px',
@@ -685,8 +730,8 @@ const TaxPayments = () => {
                                             display: 'flex',
                                             alignItems: 'center',
                                             gap: '8px',
-                                            cursor: (isSubmitting || isBalanceInsufficient || isOverTax || inputAmountNum <= 0) ? 'not-allowed' : 'pointer',
-                                            opacity: (isSubmitting || isBalanceInsufficient || isOverTax || inputAmountNum <= 0) ? 0.6 : 1,
+                                            cursor: (isSubmitting || isBalanceInsufficient || isOverTax || isOverMaxAmount || inputAmountNum < 1) ? 'not-allowed' : 'pointer',
+                                            opacity: (isSubmitting || isBalanceInsufficient || isOverTax || isOverMaxAmount || inputAmountNum < 1) ? 0.6 : 1,
                                             boxShadow: '0 2px 8px -1px rgba(16, 185, 129, 0.4)'
                                         }}
                                     >

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
   ArrowLeft,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import { emitRealtimeSync } from '../../lib/realtime';
 import Pagination from '../../components/Pagination';
 import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
@@ -41,6 +43,7 @@ const getSaleDisplayAmount = (sale) =>
 
 const SaleReturns = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [sales, setSales] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedSale, setSelectedSale] = useState(null);
@@ -57,7 +60,13 @@ const SaleReturns = () => {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDebouncedSearch(searchQuery.trim());
+      const nextSearch = searchQuery.trim();
+      setDebouncedSearch((prev) => {
+        if (prev !== nextSearch) {
+          setCurrentPage(1);
+        }
+        return nextSearch;
+      });
     }, 300);
     return () => clearTimeout(timer);
   }, [searchQuery]);
@@ -85,6 +94,11 @@ const SaleReturns = () => {
         const totalFromServer = payload.meta?.total ?? payload.total;
 
         setSales(list);
+        setSelectedSale((prev) => {
+          if (!prev) return prev;
+          const updated = list.find((s) => s.id === prev.id);
+          return updated || prev;
+        });
         if (typeof totalFromServer === 'number') {
           setIsServerPaginated(true);
           setServerTotal(totalFromServer);
@@ -105,7 +119,9 @@ const SaleReturns = () => {
     fetchSales(false, currentPage, itemsPerPage, debouncedSearch);
   }, [fetchSales, currentPage, itemsPerPage, debouncedSearch]);
 
-  useAutoRefresh(() => fetchSales(true, currentPage, itemsPerPage, debouncedSearch), 15000);
+  useAutoRefresh(() => fetchSales(true, currentPage, itemsPerPage, debouncedSearch), 15000, {
+    resource: ['sales'],
+  });
 
   const handleSelectSale = (sale) => {
     setSelectedSale(sale);
@@ -146,6 +162,9 @@ const SaleReturns = () => {
     if (!trimmedReason) {
       return toast.error('Alasan retur harus diisi.');
     }
+    if (trimmedReason.length > 500) {
+      return toast.error('Alasan retur maksimal 500 karakter.');
+    }
 
     setPendingReturn({ details, trimmedReason });
   };
@@ -160,6 +179,9 @@ const SaleReturns = () => {
         notes: trimmedReason,
       });
       toast.success('Retur berhasil diproses!');
+      emitRealtimeSync('products');
+      emitRealtimeSync('sales');
+      queryClient.invalidateQueries({ queryKey: ['products'] });
       setReturnItems({});
       setReason('');
       setPendingReturn(null);
@@ -251,11 +273,10 @@ const SaleReturns = () => {
                 </span>
                 <input
                   type="text"
-                  placeholder="Cari TRX ID / total..."
+                  placeholder="Cari TRX ID, produk, atau kasir..."
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
-                    setCurrentPage(1);
                   }}
                 />
               </div>
@@ -428,8 +449,11 @@ const SaleReturns = () => {
                   <tbody>
                     {selectedSale.details && selectedSale.details.length > 0 ? (
                       selectedSale.details.map((detail, idx) => {
-                        const availableQty = detail.quantity - (detail.returned_quantity || 0);
-                        const isFullyReturned = availableQty === 0;
+                        const availableQty = Math.max(
+                          0,
+                          Number(detail.quantity || 0) - Number(detail.returned_quantity || 0)
+                        );
+                        const isFullyReturned = availableQty <= 0;
                         return (
                           <tr
                             key={detail.id || idx}
@@ -466,12 +490,13 @@ const SaleReturns = () => {
                                 className="premium-input tabular-nums"
                                 min="0"
                                 max={availableQty}
+                                step="1"
                                 value={returnItems[detail.product_id] || ''}
                                 onChange={(e) =>
                                   handleReturnQtyChange(detail.product_id, availableQty, e.target.value)
                                 }
                                 onKeyDown={(e) =>
-                                  ['e', 'E', '+', '-'].includes(e.key) && e.preventDefault()
+                                  ['e', 'E', '+', '-', '.', ','].includes(e.key) && e.preventDefault()
                                 }
                                 style={{
                                   width: '80px',
@@ -519,6 +544,7 @@ const SaleReturns = () => {
                     className="premium-input"
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
+                    maxLength={500}
                     disabled={isSubmitting || !selectedSalePaid}
                     placeholder="Contoh: Barang cacat pabrik, salah varian, dsb..."
                     style={{ width: '100%', minHeight: '72px', resize: 'vertical' }}

@@ -34,7 +34,7 @@ const Materials = () => {
       const res = await api.get('/materials');
       setMaterials(res.data.data || res.data || []);
     } catch (error) {
-      toast.error('Gagal mengambil data bahan baku');
+      if (!silent) toast.error('Gagal mengambil data bahan baku');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -62,6 +62,7 @@ const Materials = () => {
   };
 
   const handleCloseModal = () => {
+    if (isSubmitting) return;
     setIsModalOpen(false);
     setFormData({ id: null, name: '', unit: '', cost: '', stock: '' });
   };
@@ -86,20 +87,30 @@ const Materials = () => {
 
   const handleAdjustSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     const parsedStock = Number(adjustData.new_stock);
-    if (adjustData.new_stock === '' || Number.isNaN(parsedStock) || parsedStock < 0) {
-      return toast.error('Stok baru tidak valid!');
+    if (
+      adjustData.new_stock === '' ||
+      !Number.isFinite(parsedStock) ||
+      parsedStock < 0 ||
+      parsedStock > 100000000
+    ) {
+      return toast.error('Stok baru harus berupa angka antara 0 hingga 100.000.000!');
     }
-    if (!adjustData.notes.trim() || adjustData.notes.trim().length < 5) {
+    const trimmedNotes = adjustData.notes.trim();
+    if (!trimmedNotes || trimmedNotes.length < 5) {
       return toast.error('Catatan penyesuaian stok minimal 5 karakter!');
     }
-    if (isSubmitting) return;
+    if (trimmedNotes.length > 1000) {
+      return toast.error('Catatan penyesuaian stok maksimal 1000 karakter!');
+    }
 
     setIsSubmitting(true);
     try {
       await api.post(`/materials/${adjustData.id}/adjust-stock`, {
         new_stock: parsedStock,
-        notes: adjustData.notes.trim(),
+        notes: trimmedNotes,
       });
       toast.success('Stok bahan baku berhasil disesuaikan!');
       setIsAdjustModalOpen(false);
@@ -114,29 +125,40 @@ const Materials = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.name) return toast.error('Nama bahan baku wajib diisi!');
-    if (!formData.unit) return toast.error('Satuan unit wajib diisi!');
-    if (formData.cost === '') return toast.error('Harga per unit wajib diisi!');
     if (isSubmitting) return;
+
+    const trimmedName = formData.name.trim();
+    if (!trimmedName) return toast.error('Nama bahan baku wajib diisi!');
+    if (trimmedName.length > 255) return toast.error('Nama bahan baku maksimal 255 karakter!');
+
+    const trimmedUnit = formData.unit.trim();
+    if (!trimmedUnit) return toast.error('Satuan unit wajib diisi!');
+    if (trimmedUnit.length > 50) return toast.error('Satuan unit maksimal 50 karakter!');
+
+    const parsedCost = Number(formData.cost);
+    if (formData.cost === '' || !Number.isFinite(parsedCost) || parsedCost < 0 || parsedCost > 999999999999) {
+      return toast.error('Harga per unit harus antara Rp 0 hingga Rp 999.999.999.999!');
+    }
 
     setIsSubmitting(true);
     try {
       if (formData.id) {
-        await api.put(`/materials/${formData.id}`, { 
-          name: formData.name, 
-          unit: formData.unit,
-          cost: Number(formData.cost)
+        await api.put(`/materials/${formData.id}`, {
+          name: trimmedName,
+          unit: trimmedUnit,
+          cost: parsedCost
         });
         toast.success('Bahan baku berhasil diperbarui!');
       } else {
-        await api.post('/materials', { 
-          name: formData.name, 
-          unit: formData.unit,
-          cost: Number(formData.cost)
+        await api.post('/materials', {
+          name: trimmedName,
+          unit: trimmedUnit,
+          cost: parsedCost
         });
         toast.success('Bahan baku berhasil ditambahkan!');
       }
-      handleCloseModal();
+      setIsModalOpen(false);
+      setFormData({ id: null, name: '', unit: '', cost: '', stock: '' });
       fetchMaterials();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal menyimpan bahan baku');
@@ -167,6 +189,14 @@ const Materials = () => {
   const filteredMaterials = materials.filter(m => (m.name || '').toLowerCase().includes(search.toLowerCase()));
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+  const totalPages = Math.max(1, Math.ceil(filteredMaterials.length / itemsPerPage));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const paginatedData = filteredMaterials.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   return (
@@ -289,7 +319,7 @@ const Materials = () => {
       {isModalOpen && (
         <div className="modal-overlay" onClick={handleCloseModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
           <div className="modal-content animate-slide-up ui-card" onClick={(e) => e.stopPropagation()} style={{ padding: '1.5rem', borderRadius: '14px', width: '100%', maxWidth: '500px', position: 'relative' }}>
-            <button type="button" onClick={handleCloseModal} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup">
+            <button type="button" onClick={handleCloseModal} disabled={isSubmitting} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup">
               <X size={16} />
             </button>
             <h2 style={{ margin: '0 0 1.25rem 0', fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-main)' }}>
@@ -304,6 +334,7 @@ const Materials = () => {
                   onChange={e => setFormData({...formData, name: e.target.value})}
                   className="premium-input"
                   placeholder="Contoh: Biji Kopi Robusta"
+                  maxLength={255}
                   disabled={isSubmitting}
                   required
                 />
@@ -317,6 +348,7 @@ const Materials = () => {
                     onChange={e => setFormData({...formData, unit: e.target.value})}
                     className="premium-input"
                     placeholder="Contoh: Kg, Liter, Pcs"
+                    maxLength={50}
                     disabled={isSubmitting}
                     required
                   />
@@ -395,6 +427,7 @@ const Materials = () => {
               <button
                 type="button"
                 onClick={handleCloseAdjustModal}
+                disabled={isSubmitting}
                 className="btn-icon"
                 style={{ width: '32px', height: '32px' }}
                 aria-label="Tutup"
@@ -427,6 +460,7 @@ const Materials = () => {
                     onChange={(e) => setAdjustData({ ...adjustData, new_stock: e.target.value })}
                     className="premium-input tabular-nums"
                     min="0"
+                    max="100000000"
                     step="any"
                     required
                     disabled={isSubmitting}
@@ -444,6 +478,7 @@ const Materials = () => {
                     className="premium-input"
                     rows="2"
                     minLength={5}
+                    maxLength={1000}
                     placeholder="Misal: Hasil stock opname, bahan rusak, dll (min. 5 karakter)"
                     required
                     disabled={isSubmitting}

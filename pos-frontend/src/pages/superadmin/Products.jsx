@@ -1,11 +1,11 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
 import CustomSelect from '../../components/CustomSelect';
 import ConfirmModal from '../../components/ConfirmModal';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
-import { Plus, Edit2, Trash2, Search, X, Package, SlidersHorizontal, Loader2, RotateCcw } from 'lucide-react';
+import { Plus, Edit2, Trash2, Search, X, Package, SlidersHorizontal, Loader2, RotateCcw, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
@@ -35,25 +35,27 @@ const Products = () => {
   };
   const [formData, setFormData] = useState(initialFormState);
 
-  const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
-  const [adjustData, setAdjustData] = useState({
+  const initialAdjustState = {
     id: null,
     name: '',
     current_stock: 0,
     new_stock: '',
     notes: '',
-  });
+  };
+  const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
+  const [adjustData, setAdjustData] = useState(initialAdjustState);
 
-  const { data: products = [], isLoading: isLoadingProducts, refetch: refetchProducts } = useQuery({
+  const {
+    data: products = [],
+    isLoading: isLoadingProducts,
+    isError: isProductsError,
+    error: productsError,
+    refetch: refetchProducts,
+  } = useQuery({
     queryKey: ['products'],
     queryFn: async () => {
-      try {
-        const res = await api.get('/products');
-        return res.data.data || res.data || [];
-      } catch (error) {
-        toast.error('Gagal mengambil data produk');
-        throw error;
-      }
+      const res = await api.get('/products');
+      return res.data.data || res.data || [];
     },
   });
 
@@ -114,26 +116,48 @@ const Products = () => {
   };
 
   const handleCloseModal = () => {
+    if (isSubmitting) return;
     setIsModalOpen(false);
     setFormData(initialFormState);
   };
 
+  const handleCloseAdjustModal = () => {
+    if (isSubmitting) return;
+    setIsAdjustModalOpen(false);
+    setAdjustData(initialAdjustState);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.name.trim()) return toast.error('Nama produk wajib diisi!');
-    if (formData.price === '' || Number(formData.price) < 1) return toast.error('Harga jual minimal Rp 1!');
-    if (formData.cost === '' || Number(formData.cost) < 0) return toast.error('Harga modal tidak valid!');
+    if (isSubmitting) return;
+
+    const trimmedName = formData.name.trim();
+    if (!trimmedName) return toast.error('Nama produk wajib diisi!');
+    if (trimmedName.length > 255) return toast.error('Nama produk maksimal 255 karakter!');
+
+    const desc = String(formData.description ?? '');
+    if (desc.length > 2000) return toast.error('Deskripsi produk maksimal 2000 karakter!');
+
+    const parsedPrice = Number(formData.price);
+    if (formData.price === '' || !Number.isFinite(parsedPrice) || parsedPrice < 1 || parsedPrice > 999999999999) {
+      return toast.error('Harga jual harus antara Rp 1 hingga Rp 999.999.999.999!');
+    }
+
+    const parsedCost = Number(formData.cost);
+    if (formData.cost === '' || !Number.isFinite(parsedCost) || parsedCost < 0 || parsedCost > 999999999999) {
+      return toast.error('Harga modal harus antara Rp 0 hingga Rp 999.999.999.999!');
+    }
+
     if (formData.image && !validateImageFile(formData.image)) return;
 
-    if (isSubmitting) return;
     setIsSubmitting(true);
 
     try {
       const payload = new FormData();
-      payload.append('name', formData.name.trim());
-      payload.append('description', formData.description ?? '');
-      payload.append('price', formData.price);
-      payload.append('cost', formData.cost);
+      payload.append('name', trimmedName);
+      payload.append('description', desc);
+      payload.append('price', String(parsedPrice));
+      payload.append('cost', String(parsedCost));
       payload.append('category_id', formData.category_id ?? '');
       if (formData.image) {
         payload.append('image', formData.image);
@@ -151,7 +175,8 @@ const Products = () => {
         });
         toast.success('Produk berhasil ditambahkan!');
       }
-      handleCloseModal();
+      setIsModalOpen(false);
+      setFormData(initialFormState);
       emitRealtimeSync('products');
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal menyimpan produk');
@@ -173,19 +198,36 @@ const Products = () => {
 
   const handleAdjustSubmit = async (e) => {
     e.preventDefault();
-    if (adjustData.new_stock === '' || Number(adjustData.new_stock) < 0) return toast.error('Stok baru tidak valid!');
-    if (!adjustData.notes.trim() || adjustData.notes.trim().length < 5) {
+    if (isSubmitting) return;
+
+    const parsedStock = Number(adjustData.new_stock);
+    if (
+      adjustData.new_stock === '' ||
+      !Number.isFinite(parsedStock) ||
+      !Number.isInteger(parsedStock) ||
+      parsedStock < 0 ||
+      parsedStock > 100000000
+    ) {
+      return toast.error('Stok baru harus berupa bilangan bulat antara 0 hingga 100.000.000!');
+    }
+
+    const trimmedNotes = adjustData.notes.trim();
+    if (!trimmedNotes || trimmedNotes.length < 5) {
       return toast.error('Catatan penyesuaian stok minimal 5 karakter!');
     }
-    if (isSubmitting) return;
+    if (trimmedNotes.length > 1000) {
+      return toast.error('Catatan penyesuaian stok maksimal 1000 karakter!');
+    }
+
     setIsSubmitting(true);
     try {
       await api.post(`/products/${adjustData.id}/adjust-stock`, {
-        new_stock: parseInt(adjustData.new_stock, 10),
-        notes: adjustData.notes.trim(),
+        new_stock: parsedStock,
+        notes: trimmedNotes,
       });
       toast.success('Stok berhasil disesuaikan!');
       setIsAdjustModalOpen(false);
+      setAdjustData(initialAdjustState);
       emitRealtimeSync('products');
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal menyesuaikan stok');
@@ -238,6 +280,14 @@ const Products = () => {
     });
   }, [products, search, categoryFilter, stockFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const paginatedData = filteredProducts.slice(
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage
@@ -257,6 +307,40 @@ const Products = () => {
           </button>
         }
       />
+
+      {/* Inline Error Banner */}
+      {isProductsError && (
+        <div
+          style={{
+            marginBottom: '1rem',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            backgroundColor: 'var(--danger-bg)',
+            border: '1px solid var(--danger-border)',
+            color: 'var(--danger)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+            fontSize: '13px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 500 }}>
+            <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+            <span>{productsError?.response?.data?.message || 'Gagal mengambil data produk. Silakan coba lagi.'}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => refetchProducts()}
+            className="dt-action-btn"
+            style={{ height: '30px' }}
+          >
+            <RotateCcw size={13} />
+            <span>Coba Lagi</span>
+          </button>
+        </div>
+      )}
 
       {/* DataTable Card */}
       <div className="dt-card">
@@ -517,6 +601,7 @@ const Products = () => {
               <button
                 type="button"
                 onClick={handleCloseModal}
+                disabled={isSubmitting}
                 className="btn-ghost"
                 style={{ width: '32px', height: '32px', minHeight: '32px', padding: 0 }}
               >
@@ -535,6 +620,7 @@ const Products = () => {
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     className="premium-input"
+                    maxLength={255}
                     required
                     disabled={isSubmitting}
                     placeholder="Contoh: Es Kopi Susu Gula Aren"
@@ -628,6 +714,7 @@ const Products = () => {
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     className="premium-input"
                     rows="2"
+                    maxLength={2000}
                     disabled={isSubmitting}
                     placeholder="Keterangan singkat produk (opsional)"
                   />
@@ -667,7 +754,7 @@ const Products = () => {
       {isAdjustModalOpen && (
         <div
           className="modal-overlay"
-          onClick={() => setIsAdjustModalOpen(false)}
+          onClick={handleCloseAdjustModal}
           style={{
             position: 'fixed',
             inset: 0,
@@ -713,7 +800,8 @@ const Products = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setIsAdjustModalOpen(false)}
+                onClick={handleCloseAdjustModal}
+                disabled={isSubmitting}
                 className="btn-ghost"
                 style={{ width: '32px', height: '32px', minHeight: '32px', padding: 0 }}
               >
@@ -745,7 +833,8 @@ const Products = () => {
                     onChange={(e) => setAdjustData({ ...adjustData, new_stock: e.target.value })}
                     className="premium-input tabular-nums"
                     min="0"
-                    max="999999"
+                    max="100000000"
+                    step="1"
                     required
                     disabled={isSubmitting}
                     autoFocus
@@ -761,6 +850,8 @@ const Products = () => {
                     onChange={(e) => setAdjustData({ ...adjustData, notes: e.target.value })}
                     className="premium-input"
                     rows="2"
+                    minLength={5}
+                    maxLength={1000}
                     placeholder="Misal: Stok rusak, hasil stock opname, dll"
                     required
                     disabled={isSubmitting}
@@ -780,7 +871,7 @@ const Products = () => {
               >
                 <button
                   type="button"
-                  onClick={() => setIsAdjustModalOpen(false)}
+                  onClick={handleCloseAdjustModal}
                   className="btn-outline"
                   disabled={isSubmitting}
                 >

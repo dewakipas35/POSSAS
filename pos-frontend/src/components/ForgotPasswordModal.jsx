@@ -31,6 +31,8 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
       setOtp('');
       setNewPassword('');
       setConfirmPassword('');
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
       setDebugOtp(null);
       setResendCountdown(0);
     }
@@ -60,6 +62,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
   // Step 1: Send OTP
   const handleSendOtp = async (e) => {
     if (e) e.preventDefault();
+    if (isLoading) return;
     if (!identifier.trim()) {
       toast.error('Mohon masukkan Email atau No. Handphone.');
       return;
@@ -95,6 +98,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
   // Step 2: Verify OTP
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     if (!otp.trim() || otp.trim().length !== 6) {
       toast.error('Mohon masukkan 6 digit kode OTP yang valid.');
       return;
@@ -119,6 +123,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
   // Step 3: Submit New Password
   const handleResetPassword = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     if (newPassword.length < 8) {
       toast.error('Password baru minimal 8 karakter.');
       return;
@@ -162,11 +167,11 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
       display: 'flex',
       alignItems: 'flex-start',
       justifyContent: 'center',
+      padding: '1.5rem',
       paddingTop: 'clamp(2rem, 5vh, 4rem)',
       overflowY: 'auto',
       backgroundColor: 'rgba(15, 23, 42, 0.6)',
-      backdropFilter: 'blur(8px)',
-      padding: '1.5rem'
+      backdropFilter: 'blur(8px)'
     }}>
       <div className="glass animate-slide-up" style={{
         background: 'var(--bg-panel, #ffffff)',
@@ -181,7 +186,8 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
         {/* Close Button */}
         <button
           type="button"
-          onClick={onClose}
+          disabled={isLoading}
+          onClick={() => !isLoading && onClose()}
           style={{
             position: 'absolute',
             top: '1.25rem',
@@ -195,7 +201,8 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
             alignItems: 'center',
             justifyContent: 'center',
             color: 'var(--text-muted)',
-            cursor: 'pointer',
+            cursor: isLoading ? 'not-allowed' : 'pointer',
+            opacity: isLoading ? 0.5 : 1,
             transition: 'all 0.2s'
           }}
         >
@@ -342,7 +349,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
                     gap: '4px'
                   }}
                 >
-                  <RefreshCw size={13} className={isLoading ? 'spin' : ''} />
+                  <RefreshCw size={13} className={isLoading ? 'animate-spin' : ''} />
                   {resendCountdown > 0 ? `Kirim Ulang (${resendCountdown}s)` : 'Kirim Ulang OTP'}
                 </button>
               </div>
@@ -350,7 +357,8 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
               <div style={{ display: 'flex', gap: '10px' }}>
                 <button
                   type="button"
-                  onClick={handleBackToStep1}
+                  disabled={isLoading}
+                  onClick={() => !isLoading && handleBackToStep1()}
                   style={{
                     flex: 1,
                     padding: '0.8rem',
@@ -359,7 +367,8 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialIdentifier = '', initialS
                     background: 'transparent',
                     color: 'var(--text-main)',
                     fontWeight: '600',
-                    cursor: 'pointer'
+                    cursor: isLoading ? 'not-allowed' : 'pointer',
+                    opacity: isLoading ? 0.6 : 1
                   }}
                 >
                   Ganti Kontak

@@ -68,6 +68,9 @@ const CashierDashboard = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('');
   const [cart, setCart] = useState([]);
+  const cartRef = useRef(cart);
+  cartRef.current = cart;
+  const [cartHydrated, setCartHydrated] = useState(false);
   const cartHydratedRef = useRef(false);
   const cartStorageKey = user?.id ? `pos_cashier_cart_user_${user.id}` : null;
 
@@ -85,6 +88,8 @@ const CashierDashboard = () => {
       }
     } catch {
       // ignore corrupted sessionStorage
+    } finally {
+      setCartHydrated(true);
     }
   }, [cartStorageKey]);
 
@@ -162,6 +167,7 @@ const CashierDashboard = () => {
   // Rekonsiliasi keranjang (termasuk hasil pemulihan sessionStorage) terhadap katalog produk terbaru:
   // sinkronkan harga & nama, clamp stok, dan buang produk yang telah dihapus/habis.
   useEffect(() => {
+    if (isMidtransModalOpen) return;
     if (!products || products.length === 0 || cart.length === 0) return;
 
     const productMap = new Map(products.map((p) => [p.id, p]));
@@ -212,7 +218,7 @@ const CashierDashboard = () => {
         toast(`Harga/stok keranjang disinkronkan dengan katalog terbaru (${adjustedNames.join(', ')})`, { icon: 'ℹ️' });
       }
     }
-  }, [products]);
+  }, [products, cartHydrated, isMidtransModalOpen]);
 
   // Check active cashier session on mount
   useEffect(() => {
@@ -274,11 +280,16 @@ const CashierDashboard = () => {
       return;
     }
 
+    const currentExisting = cartRef.current.find((item) => item.id === product.id);
+    if (currentExisting && currentExisting.qty >= product.stock) {
+      toast.error(`Maksimal stok ${product.name} adalah ${product.stock}`);
+      return;
+    }
+
     setCart((prev) => {
       const existing = prev.find((item) => item.id === product.id);
       if (existing) {
         if (existing.qty >= product.stock) {
-          toast.error(`Maksimal stok ${product.name} adalah ${product.stock}`);
           return prev;
         }
         return prev.map((item) =>
@@ -295,6 +306,15 @@ const CashierDashboard = () => {
 
   const updateQuantity = useCallback(
     (idx, amount) => {
+      const currentTarget = cartRef.current[idx];
+      if (!currentTarget) return;
+      const liveProduct = products.find((p) => p.id === currentTarget.id);
+
+      if (amount > 0 && liveProduct && currentTarget.qty >= liveProduct.stock) {
+        toast.error(`Maksimal stok ${liveProduct.name} adalah ${liveProduct.stock}`);
+        return;
+      }
+
       setCart((prev) => {
         const newCart = [...prev];
         const target = newCart[idx];
@@ -302,7 +322,6 @@ const CashierDashboard = () => {
         const product = products.find((p) => p.id === target.id);
 
         if (amount > 0 && product && target.qty >= product.stock) {
-          toast.error(`Maksimal stok ${product.name} adalah ${product.stock}`);
           return prev;
         }
 
@@ -414,11 +433,13 @@ const CashierDashboard = () => {
   );
 
   const handleApplyVoucher = async () => {
-    if (!voucherCode) return;
+    const code = voucherCode.trim().toUpperCase();
+    if (!code) return;
     setIsApplyingVoucher(true);
     try {
-      const res = await api.get(`/vouchers/check/${voucherCode}`);
+      const res = await api.get(`/vouchers/check/${encodeURIComponent(code)}`);
       setAppliedVoucher(res.data.data);
+      setVoucherCode(res.data.data?.code || code);
       toast.success('Voucher berhasil diterapkan!');
     } catch (e) {
       setAppliedVoucher(null);
@@ -445,7 +466,8 @@ const CashierDashboard = () => {
     toast.dismiss();
     if (cart.length === 0) return;
 
-    if (voucherCode && (!appliedVoucher || appliedVoucher.code !== voucherCode)) {
+    const trimmedVoucher = voucherCode.trim().toUpperCase();
+    if (trimmedVoucher && (!appliedVoucher || String(appliedVoucher.code || '').toUpperCase() !== trimmedVoucher)) {
       toast.error(
         "Anda telah mengetik kode voucher tetapi belum menekan tombol 'Terapkan'. Silakan klik terapkan dulu atau hapus kodenya."
       );
@@ -459,14 +481,18 @@ const CashierDashboard = () => {
 
     let cashAmount = finalTotal;
     if (isTunaiSelected) {
-      if (cashReceived === '') {
-        toast.error('Silakan masukkan nominal uang fisik yang diterima dari pelanggan!');
-        return;
-      }
-      cashAmount = parseFloat(cashReceived);
-      if (isNaN(cashAmount) || cashAmount < finalTotal) {
-        toast.error('Nominal uang yang diterima tidak valid atau kurang dari total belanja!');
-        return;
+      if (finalTotal === 0 && cashReceived === '') {
+        cashAmount = 0;
+      } else {
+        if (cashReceived === '') {
+          toast.error('Silakan masukkan nominal uang fisik yang diterima dari pelanggan!');
+          return;
+        }
+        cashAmount = parseFloat(cashReceived);
+        if (isNaN(cashAmount) || cashAmount < finalTotal) {
+          toast.error('Nominal uang yang diterima tidak valid atau kurang dari total belanja!');
+          return;
+        }
       }
     }
     const changeAmount = cashAmount - finalTotal;
@@ -482,7 +508,7 @@ const CashierDashboard = () => {
       const res = await api.post('/sales', {
         details: soldCartSnapshot.map((c) => ({ product_id: c.id, quantity: c.qty })),
         payment_method_id: parseInt(effectivePaymentMethod, 10),
-        voucher_code: voucherCode || undefined,
+        voucher_code: appliedVoucher?.code || undefined,
       });
 
       const saleData = res.data.data || res.data;
@@ -521,6 +547,7 @@ const CashierDashboard = () => {
         total: serverTotal,
         cash_received: authoritativeCash,
         change: authoritativeChange,
+        is_cash: isTunaiSelected,
       });
 
       setCart([]);
@@ -566,6 +593,7 @@ const CashierDashboard = () => {
       total: serverTotal,
       cash_received: serverTotal,
       change: 0,
+      is_cash: false,
     });
     setCart([]);
     setVoucherCode('');
@@ -700,6 +728,7 @@ const CashierDashboard = () => {
         total={receiptData?.total || 0}
         cashReceived={receiptData?.cash_received || 0}
         changeAmount={receiptData?.change || 0}
+        isCash={Boolean(receiptData?.is_cash)}
       />
 
       <MidtransPayModal
@@ -713,7 +742,7 @@ const CashierDashboard = () => {
         snapData={midtransSnapData}
         sale={midtransPendingSale}
         cart={cart}
-        finalTotal={finalTotal}
+        finalTotal={Number(midtransPendingSale?.final_amount ?? midtransSnapData?.gross_amount ?? finalTotal)}
         onPaymentSuccess={handleMidtransSuccess}
       />
 
@@ -1272,7 +1301,7 @@ const CashierDashboard = () => {
                       placeholder="Kode voucher..."
                       value={voucherCode}
                       onChange={(e) => {
-                        setVoucherCode(e.target.value);
+                        setVoucherCode(e.target.value.toUpperCase());
                         setAppliedVoucher(null);
                       }}
                       className="premium-input"
@@ -1289,7 +1318,7 @@ const CashierDashboard = () => {
                   <button
                     type="button"
                     onClick={handleApplyVoucher}
-                    disabled={isSubmitting || !voucherCode || isApplyingVoucher}
+                    disabled={isSubmitting || !voucherCode.trim() || isApplyingVoucher}
                     className="btn-primary"
                     style={{ minHeight: '34px', height: '34px', padding: '0 12px', fontSize: '0.78rem' }}
                   >
@@ -1374,7 +1403,7 @@ const CashierDashboard = () => {
                   <input
                     type="text"
                     className="premium-input tabular-nums"
-                    value={cashReceived ? Number(cashReceived).toLocaleString('id-ID') : ''}
+                    value={cashReceived !== '' ? Number(cashReceived).toLocaleString('id-ID') : ''}
                     onChange={(e) => setCashReceived(e.target.value.replace(/\D/g, ''))}
                     placeholder="Uang diterima pelanggan..."
                     disabled={isSubmitting || (!isTunaiSelected && Boolean(effectivePaymentMethod))}
@@ -1388,29 +1417,32 @@ const CashierDashboard = () => {
                   />
                 </div>
 
-                {finalTotal > 0 && (
+                {cart.length > 0 && (
                   <div className="cash-presets-container">
                     <button
                       type="button"
+                      disabled={isSubmitting}
                       className={`cash-preset-chip ${String(cashReceived) === String(finalTotal) ? 'active' : ''}`}
                       onClick={() => setCashReceived(String(finalTotal))}
                     >
                       Uang Pas
                     </button>
-                    {[20000, 50000, 100000].map((amount) => (
-                      <button
-                        key={amount}
-                        type="button"
-                        className={`cash-preset-chip ${String(cashReceived) === String(amount) ? 'active' : ''}`}
-                        onClick={() => setCashReceived(String(amount))}
-                      >
-                        Rp {amount.toLocaleString('id-ID')}
-                      </button>
-                    ))}
+                    {finalTotal > 0 &&
+                      [20000, 50000, 100000].map((amount) => (
+                        <button
+                          key={amount}
+                          type="button"
+                          disabled={isSubmitting}
+                          className={`cash-preset-chip ${String(cashReceived) === String(amount) ? 'active' : ''}`}
+                          onClick={() => setCashReceived(String(amount))}
+                        >
+                          Rp {amount.toLocaleString('id-ID')}
+                        </button>
+                      ))}
                   </div>
                 )}
 
-                {isTunaiSelected && cashReceived !== '' && finalTotal > 0 && (
+                {isTunaiSelected && cashReceived !== '' && cart.length > 0 && (
                   <div
                     className="tabular-nums"
                     style={{

@@ -82,7 +82,7 @@ const ExpenseCategories = () => {
             const response = await api.get('/expense-categories');
             setCategories(response.data.data || response.data);
         } catch (error) {
-            toast.error('Gagal mengambil data kategori biaya');
+            if (!silent) toast.error('Gagal mengambil data kategori biaya');
             console.error('Error fetching categories:', error);
         } finally {
             if (!silent) setIsLoading(false);
@@ -116,9 +116,14 @@ const ExpenseCategories = () => {
         setIsModalOpen(true);
     };
 
-    const handleCloseModal = () => {
+    const resetAndCloseModal = () => {
         setIsModalOpen(false);
         setFormData({ id: null, name: '', color: '#3b82f6', icon: 'CircleDollarSign' });
+    };
+
+    const handleCloseModal = () => {
+        if (isSubmitting) return;
+        resetAndCloseModal();
     };
 
     const handleSubmit = async (e) => {
@@ -147,7 +152,7 @@ const ExpenseCategories = () => {
                 toast.success('Kategori berhasil ditambahkan');
             }
             fetchCategories();
-            handleCloseModal();
+            resetAndCloseModal();
         } catch (error) {
             toast.error(error.response?.data?.message || (formData.id ? 'Gagal memperbarui kategori' : 'Gagal menambahkan kategori'));
             console.error('Submit error:', error);
@@ -365,6 +370,8 @@ const ExpenseCategories = () => {
                                     <input
                                         type="text"
                                         required
+                                        maxLength={255}
+                                        disabled={isSubmitting}
                                         value={formData.name}
                                         onChange={(e) => setFormData({...formData, name: e.target.value})}
                                         className="premium-input"
@@ -378,12 +385,14 @@ const ExpenseCategories = () => {
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                             <input
                                                 type="color"
-                                                value={formData.color}
+                                                disabled={isSubmitting}
+                                                value={/^#[0-9A-Fa-f]{6}$/.test(formData.color) ? formData.color : '#3b82f6'}
                                                 onChange={(e) => setFormData({...formData, color: e.target.value})}
-                                                style={{ width: '40px', height: '40px', padding: '2px', border: '1px solid var(--border)', borderRadius: '8px', cursor: 'pointer', backgroundColor: 'var(--bg-input)' }}
+                                                style={{ width: '40px', height: '40px', padding: '2px', border: '1px solid var(--border)', borderRadius: '8px', cursor: isSubmitting ? 'not-allowed' : 'pointer', backgroundColor: 'var(--bg-input)' }}
                                             />
                                             <input
                                                 type="text"
+                                                disabled={isSubmitting}
                                                 value={formData.color}
                                                 onChange={(e) => setFormData({...formData, color: e.target.value})}
                                                 className="premium-input"
@@ -398,6 +407,7 @@ const ExpenseCategories = () => {
                                     <div style={{ flex: 1 }}>
                                         <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-main)' }}>Icon</label>
                                         <CustomSelect
+                                            disabled={isSubmitting}
                                             value={formData.icon}
                                             onChange={(e) => setFormData({...formData, icon: e.target.value})}
                                             options={availableIcons.map(icon => ({ value: icon.value, label: icon.label }))}

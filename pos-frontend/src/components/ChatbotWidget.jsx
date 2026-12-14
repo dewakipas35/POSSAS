@@ -50,18 +50,21 @@ const ChatbotWidget = () => {
     };
 
     useEffect(() => {
-        scrollToBottom();
-    }, [messages]);
+        if (isOpen) {
+            scrollToBottom();
+        }
+    }, [messages, isOpen]);
 
     const handleSend = async (e) => {
         e.preventDefault();
-        if (!input.trim()) return;
+        if (isLoading || !input.trim()) return;
 
-        const userMessage = { sender: 'user', text: input };
+        const trimmedText = input.trim();
+        const userMessage = { sender: 'user', text: trimmedText };
         
-        // Siapkan riwayat chat untuk dikirim (kecuali pesan sapaan awal indeks ke-0)
+        // Siapkan riwayat chat untuk dikirim (kecuali pesan sapaan awal indeks ke-0 dan pesan error)
         const historyToSend = messages
-            .filter((_, idx) => idx > 0)
+            .filter((m, idx) => idx > 0 && !m.isError)
             .map(m => ({
                 role: m.sender === 'user' ? 'user' : 'model',
                 text: m.text
@@ -76,11 +79,14 @@ const ChatbotWidget = () => {
                 message: userMessage.text,
                 history: historyToSend
             });
-            const botMessage = { sender: 'bot', text: response.data.reply };
+            const replyText = response.data?.reply || 'Maaf, asisten belum dapat menghasilkan balasan saat ini. Silakan coba tanyakan kembali.';
+            const botMessage = { sender: 'bot', text: replyText };
             setMessages((prev) => [...prev, botMessage]);
         } catch (error) {
             console.error('Chatbot error:', error);
-            setMessages((prev) => [...prev, { sender: 'bot', text: 'Mohon maaf, saat ini asisten sedang memproses banyak permintaan atau koneksi terputus. Silakan coba tanyakan kembali ya! 🙏' }]);
+            const fallbackMsg = 'Mohon maaf, saat ini asisten sedang memproses banyak permintaan atau koneksi terputus. Silakan coba tanyakan kembali ya! 🙏';
+            const errorMsg = error.response?.data?.message || fallbackMsg;
+            setMessages((prev) => [...prev, { sender: 'bot', text: errorMsg, isError: true }]);
         } finally {
             setIsLoading(false);
         }
@@ -209,6 +215,8 @@ const ChatbotWidget = () => {
                             type="text"
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
+                            maxLength={1000}
+                            disabled={isLoading}
                             placeholder="Ketik pertanyaan Anda..."
                             className="premium-input"
                             style={{

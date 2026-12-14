@@ -16,6 +16,7 @@ const DeveloperLogin = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     if (!email.trim() || !password) {
       toast.error('Mohon masukkan Kredensial Developer.');
       return;
@@ -45,12 +46,11 @@ const DeveloperLogin = () => {
       if (!isDev) {
         await logout();
         toast.error('Akses Ditolak: Akun Anda bukan Platform Developer.');
-        navigate('/login');
+        navigate('/login', { replace: true });
         return;
       }
 
       toast.success('Autentikasi Developer Berhasil! Mengalihkan...');
-      navigate('/superadmin/developer-portal');
     } catch {
       toast.error('Terjadi kesalahan otentikasi portal developer.');
     } finally {

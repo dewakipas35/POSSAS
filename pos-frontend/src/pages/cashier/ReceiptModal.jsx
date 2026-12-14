@@ -2,7 +2,7 @@ import React, { useRef, useEffect } from 'react';
 import { X, Printer, CheckCircle } from 'lucide-react';
 import { useSettings } from '../../SettingsContext';
 
-const ReceiptModal = ({ isOpen, onClose, sale, cart, total, cashReceived, changeAmount }) => {
+const ReceiptModal = ({ isOpen, onClose, sale, cart, total, cashReceived, changeAmount, isCash }) => {
   const printRef = useRef(null);
   const printFrameRef = useRef(null);
   const cleanupTimerRef = useRef(null);
@@ -26,6 +26,22 @@ const ReceiptModal = ({ isOpen, onClose, sale, cart, total, cashReceived, change
   }, []);
 
   if (!isOpen || !sale) return null;
+
+  const rawTimestamp = sale.transaction_time || sale.created_at;
+  const normalizedTimestamp =
+    typeof rawTimestamp === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(rawTimestamp)
+      ? rawTimestamp.replace(' ', 'T')
+      : rawTimestamp;
+  const parsedTimestamp = normalizedTimestamp ? new Date(normalizedTimestamp) : new Date();
+  const displayDate = Number.isNaN(parsedTimestamp.getTime()) ? new Date() : parsedTimestamp;
+
+  const showCashRows =
+    typeof isCash === 'boolean'
+      ? isCash || sale?.payment_method?.type === 'cash' || sale?.payment_method_type === 'cash'
+      : sale?.payment_method?.type === 'cash' ||
+        sale?.payment_method_type === 'cash' ||
+        Number(changeAmount || 0) > 0 ||
+        Number(cashReceived || 0) > 0;
 
   const handlePrint = () => {
     if (!printRef.current) return;
@@ -204,7 +220,7 @@ const ReceiptModal = ({ isOpen, onClose, sale, cart, total, cashReceived, change
                 )}
                 <div style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: 'var(--text-muted)' }}>
                   TRX-{sale.id} |{' '}
-                  {new Date(sale.created_at || new Date()).toLocaleString('id-ID', {
+                  {displayDate.toLocaleString('id-ID', {
                     day: '2-digit',
                     month: 'short',
                     year: 'numeric',
@@ -234,7 +250,7 @@ const ReceiptModal = ({ isOpen, onClose, sale, cart, total, cashReceived, change
                 <div style={{ color: 'var(--text-main)' }}>TOTAL</div>
                 <div style={{ color: 'var(--text-main)' }}>Rp {total.toLocaleString('id-ID')}</div>
               </div>
-              {changeAmount > 0 && (
+              {showCashRows && (
                 <>
                   <div
                     className="tabular-nums"

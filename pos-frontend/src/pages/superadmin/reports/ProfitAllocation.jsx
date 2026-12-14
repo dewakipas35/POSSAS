@@ -78,15 +78,24 @@ const ProfitAllocation = () => {
     const capitalBalance = Number(equityAccount?.balance || 0);
     const totalBankBalance = bankAccounts.reduce((sum, b) => sum + Number(b.balance || 0), 0);
 
-    // Default target bank selection
+    // Sync target bank selection when bank accounts list changes
     useEffect(() => {
-        if (bankAccounts.length > 0 && !targetBankId) {
+        if (bankAccounts.length === 0) {
+            if (targetBankId !== '') {
+                setTargetBankId('');
+            }
+            return;
+        }
+        const hasValidSelection = bankAccounts.some(b => String(b.id) === String(targetBankId));
+        if (!hasValidSelection) {
             setTargetBankId(bankAccounts[0].id);
         }
     }, [bankAccounts, targetBankId]);
 
     const activeBank = bankAccounts.find(b => String(b.id) === String(targetBankId)) || bankAccounts[0];
-    const amountNum = parseFloat(amount) || 0;
+    const numericAmount = amount === '' || amount === null || amount === undefined ? NaN : Number(amount);
+    const amountNum = Number.isFinite(numericAmount) ? numericAmount : 0;
+    const totalEquityAvailable = Math.max(0, availableProfit) + Math.max(0, capitalBalance);
 
     // Maximum calculation based on action
     let maxAllowed = 0;
@@ -95,8 +104,7 @@ const ProfitAllocation = () => {
     } else if (actionType === 'tabung_bank') {
         maxAllowed = Math.max(0, Math.min(availableProfit, cashBalance));
     } else if (actionType === 'tarik_bank') {
-        // Cairkan dari bank bisa mencairkan saldo bank yang ada (didukung laba & modal toko)
-        const totalEquityAvailable = Math.max(0, capitalBalance + Math.max(0, availableProfit));
+        // Cairkan dari bank bisa mencairkan saldo bank yang ada (didukung laba positif & modal positif)
         maxAllowed = Math.max(0, Math.min(Number(activeBank?.balance || 0), totalEquityAvailable));
     } else if (actionType === 'reinvestasi') {
         maxAllowed = Math.max(0, availableProfit);
@@ -104,7 +112,9 @@ const ProfitAllocation = () => {
 
     // Overdraft / limit warnings
     let validationError = null;
-    if (amountNum > 0) {
+    if (amountNum > 999999999999) {
+        validationError = 'Nominal alokasi maksimal Rp 999.999.999.999.';
+    } else if (amountNum > 0) {
         if (actionType === 'tarik_tunai') {
             if (amountNum > availableProfit) {
                 validationError = `Nominal melebihi keuntungan toko yang tersedia (${formatCurrency(availableProfit)}).`;
@@ -120,7 +130,6 @@ const ProfitAllocation = () => {
                 validationError = 'Belum ada rekening bank toko yang terdaftar.';
             }
         } else if (actionType === 'tarik_bank') {
-            const totalEquityAvailable = capitalBalance + Math.max(0, availableProfit);
             if (bankAccounts.length === 0) {
                 validationError = 'Belum ada rekening bank toko yang terdaftar.';
             } else if (amountNum > (activeBank?.balance || 0)) {
@@ -137,7 +146,7 @@ const ProfitAllocation = () => {
 
     // Quick fill handlers
     const handleQuickFill = (percentage) => {
-        if (maxAllowed <= 0) return;
+        if (submitting || maxAllowed <= 0) return;
         const calculated = Math.floor(maxAllowed * (percentage / 100));
         setAmount(calculated);
     };
@@ -146,8 +155,14 @@ const ProfitAllocation = () => {
         e.preventDefault();
         if (submitting) return;
 
-        if (amountNum <= 0) {
-            toast.error('Masukkan nominal alokasi yang valid');
+        if (!Number.isFinite(numericAmount) || numericAmount < 1 || numericAmount > 999999999999) {
+            toast.error('Nominal alokasi harus antara Rp 1 hingga Rp 999.999.999.999');
+            return;
+        }
+
+        const trimmedDescription = description.trim();
+        if (trimmedDescription.length > 255) {
+            toast.error('Catatan / keterangan maksimal 255 karakter');
             return;
         }
 
@@ -156,7 +171,7 @@ const ProfitAllocation = () => {
             return;
         }
 
-        if (['tarik_bank', 'tabung_bank'].includes(actionType) && !targetBankId) {
+        if (['tarik_bank', 'tabung_bank'].includes(actionType) && !activeBank?.id) {
             toast.error(actionType === 'tabung_bank' ? 'Pilih rekening bank toko tujuan tabungan' : 'Pilih rekening bank sumber dana');
             return;
         }
@@ -165,9 +180,9 @@ const ProfitAllocation = () => {
         try {
             const payload = {
                 action_type: actionType,
-                amount: amountNum,
-                account_id: ['tarik_bank', 'tabung_bank'].includes(actionType) ? targetBankId : undefined,
-                description: description.trim() || undefined
+                amount: numericAmount,
+                account_id: ['tarik_bank', 'tabung_bank'].includes(actionType) ? activeBank?.id : undefined,
+                description: trimmedDescription || undefined
             };
 
             await api.post('/profits/allocate', payload);
@@ -216,6 +231,14 @@ const ProfitAllocation = () => {
             (item.account_name || '').toLowerCase().includes(q)
         );
     });
+
+    const totalPages = Math.max(1, Math.ceil(filteredHistory.length / itemsPerPage));
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
 
     const paginatedHistory = filteredHistory.slice(
         (currentPage - 1) * itemsPerPage,
@@ -337,6 +360,7 @@ const ProfitAllocation = () => {
                         {/* Aksi 1: Tarik Laba Tunai */}
                         <button
                             type="button"
+                            disabled={submitting}
                             onClick={() => setActionType('tarik_tunai')}
                             style={{
                                 textAlign: 'left',
@@ -344,7 +368,8 @@ const ProfitAllocation = () => {
                                 borderRadius: '10px',
                                 border: actionType === 'tarik_tunai' ? '2px solid var(--success)' : '1px solid var(--border)',
                                 backgroundColor: actionType === 'tarik_tunai' ? 'var(--success-soft)' : 'var(--bg-subtle)',
-                                cursor: 'pointer',
+                                cursor: submitting ? 'not-allowed' : 'pointer',
+                                opacity: submitting ? 0.65 : 1,
                                 transition: 'border-color 150ms ease, background-color 150ms ease',
                                 color: 'var(--text-main)'
                             }}
@@ -362,6 +387,7 @@ const ProfitAllocation = () => {
                         {/* Aksi 2: Tabung Laba ke Bank Toko */}
                         <button
                             type="button"
+                            disabled={submitting}
                             onClick={() => setActionType('tabung_bank')}
                             style={{
                                 textAlign: 'left',
@@ -369,7 +395,8 @@ const ProfitAllocation = () => {
                                 borderRadius: '10px',
                                 border: actionType === 'tabung_bank' ? '2px solid var(--accent)' : '1px solid var(--border)',
                                 backgroundColor: actionType === 'tabung_bank' ? 'var(--accent-soft)' : 'var(--bg-subtle)',
-                                cursor: 'pointer',
+                                cursor: submitting ? 'not-allowed' : 'pointer',
+                                opacity: submitting ? 0.65 : 1,
                                 transition: 'border-color 150ms ease, background-color 150ms ease',
                                 color: 'var(--text-main)'
                             }}
@@ -387,6 +414,7 @@ const ProfitAllocation = () => {
                         {/* Aksi 3: Cairkan Uang Bank Toko */}
                         <button
                             type="button"
+                            disabled={submitting}
                             onClick={() => setActionType('tarik_bank')}
                             style={{
                                 textAlign: 'left',
@@ -394,7 +422,8 @@ const ProfitAllocation = () => {
                                 borderRadius: '10px',
                                 border: actionType === 'tarik_bank' ? '2px solid var(--warning)' : '1px solid var(--border)',
                                 backgroundColor: actionType === 'tarik_bank' ? 'var(--warning-soft)' : 'var(--bg-subtle)',
-                                cursor: 'pointer',
+                                cursor: submitting ? 'not-allowed' : 'pointer',
+                                opacity: submitting ? 0.65 : 1,
                                 transition: 'border-color 150ms ease, background-color 150ms ease',
                                 color: 'var(--text-main)'
                             }}
@@ -412,6 +441,7 @@ const ProfitAllocation = () => {
                         {/* Aksi 4: Reinvestasi Jadi Modal Usaha */}
                         <button
                             type="button"
+                            disabled={submitting}
                             onClick={() => setActionType('reinvestasi')}
                             style={{
                                 textAlign: 'left',
@@ -419,7 +449,8 @@ const ProfitAllocation = () => {
                                 borderRadius: '10px',
                                 border: actionType === 'reinvestasi' ? '2px solid var(--purple)' : '1px solid var(--border)',
                                 backgroundColor: actionType === 'reinvestasi' ? 'var(--purple-soft)' : 'var(--bg-subtle)',
-                                cursor: 'pointer',
+                                cursor: submitting ? 'not-allowed' : 'pointer',
+                                opacity: submitting ? 0.65 : 1,
                                 transition: 'border-color 150ms ease, background-color 150ms ease',
                                 color: 'var(--text-main)'
                             }}
@@ -455,6 +486,7 @@ const ProfitAllocation = () => {
                                             sublabel: b.code
                                         }))}
                                         placeholder="-- Pilih Rekening Bank --"
+                                        disabled={submitting}
                                         required
                                     />
                                 ) : (
@@ -491,6 +523,7 @@ const ProfitAllocation = () => {
                                 value={amount}
                                 onChange={(val) => setAmount(val)}
                                 placeholder="Contoh: 500.000"
+                                disabled={submitting}
                                 required
                             />
 
@@ -498,6 +531,7 @@ const ProfitAllocation = () => {
                                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
                                     <button
                                         type="button"
+                                        disabled={submitting}
                                         onClick={() => handleQuickFill(25)}
                                         className="dt-action-btn tabular-nums"
                                     >
@@ -505,6 +539,7 @@ const ProfitAllocation = () => {
                                     </button>
                                     <button
                                         type="button"
+                                        disabled={submitting}
                                         onClick={() => handleQuickFill(50)}
                                         className="dt-action-btn tabular-nums"
                                     >
@@ -512,6 +547,7 @@ const ProfitAllocation = () => {
                                     </button>
                                     <button
                                         type="button"
+                                        disabled={submitting}
                                         onClick={() => handleQuickFill(100)}
                                         className="dt-action-btn primary"
                                     >
@@ -529,6 +565,8 @@ const ProfitAllocation = () => {
                                 className="premium-input"
                                 value={description}
                                 onChange={(e) => setDescription(e.target.value)}
+                                maxLength={255}
+                                disabled={submitting}
                                 placeholder={
                                     actionType === 'tarik_tunai' ? 'Contoh: Uang saku pemilik bulan ini' :
                                     actionType === 'tabung_bank' ? `Contoh: Setor tabungan laba kasir ke ${activeBank?.name || 'Bank'}` :
@@ -736,7 +774,7 @@ const ProfitAllocation = () => {
                         {/* Submit Button */}
                         <button
                             type="submit"
-                            disabled={submitting || !!validationError || amountNum <= 0}
+                            disabled={submitting || !!validationError || amountNum < 1}
                             className="btn-primary"
                             style={{ minHeight: '42px', width: '100%' }}
                         >

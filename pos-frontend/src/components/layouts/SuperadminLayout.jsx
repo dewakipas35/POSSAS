@@ -43,6 +43,7 @@ import {
 import { useAuth } from '../../AuthContext';
 import { useTheme } from '../../ThemeContext';
 import { useSettings } from '../../SettingsContext';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import toast from 'react-hot-toast';
 
 const SuperadminLayout = ({ children }) => {
@@ -577,9 +578,13 @@ const SuperadminLayout = ({ children }) => {
             {user?.store?.code && (
               <button
                 type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(user.store.code);
-                  toast.success(`Kode Toko "${user.store.code}" berhasil disalin!`);
+                onClick={async () => {
+                  const ok = await copyTextToClipboard(user.store.code);
+                  if (ok) {
+                    toast.success(`Kode Toko "${user.store.code}" berhasil disalin!`);
+                  } else {
+                    toast.error('Gagal menyalin Kode Toko.');
+                  }
                 }}
                 className="btn-outline"
                 style={{
@@ -619,7 +624,7 @@ const SuperadminLayout = ({ children }) => {
         <main className="sa-content custom-scrollbar">{children}</main>
       </div>
 
-      <ChatbotWidget />
+      {!isDeveloper && <ChatbotWidget />}
     </div>
   );
 };

@@ -48,25 +48,25 @@ const RegisterStore = () => {
 
   // Timer cooldown effect
   useEffect(() => {
-    let timer;
-    if (cooldown > 0) {
-      timer = setInterval(() => {
-        setCooldown(prev => prev - 1);
-      }, 1000);
-    }
-    return () => clearInterval(timer);
+    if (cooldown <= 0) return undefined;
+    const timer = setTimeout(() => {
+      setCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
   }, [cooldown]);
 
   // Validasi Step 1 (Wajib - Cek Ketersediaan Email & HP di Backend)
   const handleValidateStep1 = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     if (!formData.store_name.trim()) return toast.error('Nama toko wajib diisi');
     if (!formData.owner_name.trim()) return toast.error('Nama pemilik wajib diisi');
     const normalizedPhone = formData.phone.trim().replace(/^\+/, '');
     if (!normalizedPhone || !/^\d{10,15}$/.test(normalizedPhone)) {
       return toast.error('Nomor HP / WhatsApp harus berupa angka 10–15 digit (boleh diawali +)');
     }
-    if (!formData.email.trim() || !formData.email.includes('@')) {
+    const trimmedEmail = formData.email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       return toast.error('Email login tidak valid');
     }
     if (!formData.password || formData.password.length < 8) {
@@ -162,7 +162,7 @@ const RegisterStore = () => {
 
   // Handle Resend OTP (Bisa ganti channel WhatsApp <-> Email)
   const handleResendOtp = async (newMethod = null) => {
-    if (cooldown > 0 || isResending) return;
+    if (cooldown > 0 || isResending || isSubmittingOtp) return;
 
     const targetMethod = newMethod || verificationMethod;
     setIsResending(true);
@@ -425,6 +425,8 @@ const RegisterStore = () => {
                 <input
                   type="text"
                   required
+                  maxLength={100}
+                  disabled={isLoading}
                   value={formData.store_name}
                   onChange={e => setFormData({ ...formData, store_name: e.target.value })}
                   className="premium-input"
@@ -503,6 +505,8 @@ const RegisterStore = () => {
                   <input
                     type="text"
                     required
+                    maxLength={100}
+                    disabled={isLoading}
                     value={formData.owner_name}
                     onChange={e => setFormData({ ...formData, owner_name: e.target.value })}
                     className="premium-input"
@@ -521,6 +525,8 @@ const RegisterStore = () => {
                   <input
                     type="tel"
                     required
+                    maxLength={25}
+                    disabled={isLoading}
                     value={formData.phone}
                     onChange={e => setFormData({ ...formData, phone: e.target.value })}
                     className="premium-input"
@@ -540,6 +546,8 @@ const RegisterStore = () => {
                 <input
                   type="email"
                   required
+                  maxLength={255}
+                  disabled={isLoading}
                   value={formData.email}
                   onChange={e => setFormData({ ...formData, email: e.target.value })}
                   className="premium-input"
@@ -561,6 +569,8 @@ const RegisterStore = () => {
                     type={showPassword ? 'text' : 'password'}
                     required
                     minLength={8}
+                    maxLength={128}
+                    disabled={isLoading}
                     value={formData.password}
                     onChange={e => setFormData({ ...formData, password: e.target.value })}
                     className="premium-input"
@@ -601,6 +611,8 @@ const RegisterStore = () => {
                   <input
                     type={showConfirmPassword ? 'text' : 'password'}
                     required
+                    maxLength={128}
+                    disabled={isLoading}
                     value={confirmPassword}
                     onChange={e => setConfirmPassword(e.target.value)}
                     className="premium-input"
@@ -683,12 +695,14 @@ const RegisterStore = () => {
             {/* Tombol Back to Step 1 */}
             <button
               type="button"
-              onClick={() => setCurrentStep(1)}
+              disabled={isLoading}
+              onClick={() => !isLoading && setCurrentStep(1)}
               style={{
                 background: 'none',
                 border: 'none',
                 color: 'var(--text-muted)',
-                cursor: 'pointer',
+                cursor: isLoading ? 'not-allowed' : 'pointer',
+                opacity: isLoading ? 0.55 : 1,
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
@@ -728,6 +742,8 @@ const RegisterStore = () => {
                 <MapPin size={18} style={{ position: 'absolute', left: '12px', top: '12px', color: 'var(--text-muted)' }} />
                 <textarea
                   rows={2}
+                  maxLength={255}
+                  disabled={isLoading}
                   value={formData.store_address}
                   onChange={e => setFormData({ ...formData, store_address: e.target.value })}
                   className="premium-input"
@@ -758,6 +774,7 @@ const RegisterStore = () => {
                 <CustomSelect
                   value={formData.payout_bank_name}
                   onChange={e => setFormData({ ...formData, payout_bank_name: e.target.value })}
+                  disabled={isLoading}
                   options={[
                     { value: '', label: 'Belum diisi / Kosongkan' },
                     { value: 'BCA', label: 'Bank Central Asia (BCA)' },
@@ -795,6 +812,8 @@ const RegisterStore = () => {
                   <label style={{ fontSize: '0.8rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Nomor Rekening</label>
                   <input
                     type="text"
+                    maxLength={30}
+                    disabled={isLoading}
                     value={formData.payout_account_number}
                     onChange={e => setFormData({ ...formData, payout_account_number: e.target.value })}
                     className="premium-input"
@@ -806,6 +825,8 @@ const RegisterStore = () => {
                   <label style={{ fontSize: '0.8rem', fontWeight: '600', display: 'block', marginBottom: '4px' }}>Nama di Rekening</label>
                   <input
                     type="text"
+                    maxLength={100}
+                    disabled={isLoading}
                     value={formData.payout_account_holder}
                     onChange={e => setFormData({ ...formData, payout_account_holder: e.target.value })}
                     className="premium-input"
@@ -835,7 +856,8 @@ const RegisterStore = () => {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <button
                   type="button"
-                  onClick={() => setVerificationMethod('whatsapp')}
+                  disabled={isLoading}
+                  onClick={() => !isLoading && setVerificationMethod('whatsapp')}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -850,7 +872,8 @@ const RegisterStore = () => {
                     color: verificationMethod === 'whatsapp' ? '#16a34a' : 'var(--text-muted)',
                     fontWeight: '700',
                     fontSize: '13px',
-                    cursor: 'pointer',
+                    cursor: isLoading ? 'not-allowed' : 'pointer',
+                    opacity: isLoading ? 0.65 : 1,
                     transition: 'all 0.2s'
                   }}
                 >
@@ -860,7 +883,8 @@ const RegisterStore = () => {
 
                 <button
                   type="button"
-                  onClick={() => setVerificationMethod('email')}
+                  disabled={isLoading}
+                  onClick={() => !isLoading && setVerificationMethod('email')}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -875,7 +899,8 @@ const RegisterStore = () => {
                     color: verificationMethod === 'email' ? '#2563eb' : 'var(--text-muted)',
                     fontWeight: '700',
                     fontSize: '13px',
-                    cursor: 'pointer',
+                    cursor: isLoading ? 'not-allowed' : 'pointer',
+                    opacity: isLoading ? 0.65 : 1,
                     transition: 'all 0.2s'
                   }}
                 >
@@ -969,12 +994,14 @@ const RegisterStore = () => {
           <div className="animate-fade-in">
             <button
               type="button"
-              onClick={() => setCurrentStep(1)}
+              disabled={isSubmittingOtp || isResending}
+              onClick={() => !(isSubmittingOtp || isResending) && setCurrentStep(1)}
               style={{
                 background: 'none',
                 border: 'none',
                 color: 'var(--text-muted)',
-                cursor: 'pointer',
+                cursor: (isSubmittingOtp || isResending) ? 'not-allowed' : 'pointer',
+                opacity: (isSubmittingOtp || isResending) ? 0.55 : 1,
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
@@ -1036,6 +1063,7 @@ const RegisterStore = () => {
                 </div>
                 <button
                   type="button"
+                  disabled={isSubmittingOtp || isResending}
                   onClick={() => setOtpCode(debugOtp)}
                   style={{
                     padding: '4px 10px',
@@ -1045,7 +1073,8 @@ const RegisterStore = () => {
                     border: 'none',
                     fontSize: '11.5px',
                     fontWeight: '700',
-                    cursor: 'pointer'
+                    cursor: (isSubmittingOtp || isResending) ? 'not-allowed' : 'pointer',
+                    opacity: (isSubmittingOtp || isResending) ? 0.6 : 1
                   }}
                   className="hover-scale"
                 >
@@ -1064,6 +1093,7 @@ const RegisterStore = () => {
                   maxLength={6}
                   required
                   autoFocus
+                  disabled={isSubmittingOtp || isResending}
                   value={otpCode}
                   onChange={e => setOtpCode(e.target.value.replace(/[^0-9]/g, ''))}
                   placeholder="------"
@@ -1087,7 +1117,7 @@ const RegisterStore = () => {
 
               <button
                 type="submit"
-                disabled={isSubmittingOtp || otpCode.length !== 6}
+                disabled={isSubmittingOtp || isResending || otpCode.length !== 6}
                 style={{
                   background: '#10b981',
                   color: 'white',
@@ -1096,12 +1126,12 @@ const RegisterStore = () => {
                   borderRadius: '12px',
                   fontWeight: '800',
                   fontSize: '1rem',
-                  cursor: (isSubmittingOtp || otpCode.length !== 6) ? 'not-allowed' : 'pointer',
+                  cursor: (isSubmittingOtp || isResending || otpCode.length !== 6) ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '0.5rem',
-                  opacity: (isSubmittingOtp || otpCode.length !== 6) ? 0.7 : 1,
+                  opacity: (isSubmittingOtp || isResending || otpCode.length !== 6) ? 0.7 : 1,
                   boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)',
                   transition: 'all 0.2s'
                 }}
@@ -1126,14 +1156,15 @@ const RegisterStore = () => {
                   <button
                     type="button"
                     onClick={() => handleResendOtp()}
-                    disabled={isResending}
+                    disabled={isResending || isSubmittingOtp}
                     style={{
                       background: 'none',
                       border: 'none',
                       color: 'var(--accent)',
                       fontWeight: '700',
                       fontSize: '13px',
-                      cursor: 'pointer',
+                      cursor: (isResending || isSubmittingOtp) ? 'not-allowed' : 'pointer',
+                      opacity: (isResending || isSubmittingOtp) ? 0.6 : 1,
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '5px'
@@ -1149,6 +1180,7 @@ const RegisterStore = () => {
                 {cooldown === 0 && (
                   <button
                     type="button"
+                    disabled={isResending || isSubmittingOtp}
                     onClick={() => handleResendOtp(verificationMethod === 'whatsapp' ? 'email' : 'whatsapp')}
                     style={{
                       background: 'none',
@@ -1156,7 +1188,8 @@ const RegisterStore = () => {
                       color: 'var(--text-muted)',
                       fontSize: '12px',
                       textDecoration: 'underline',
-                      cursor: 'pointer',
+                      cursor: (isResending || isSubmittingOtp) ? 'not-allowed' : 'pointer',
+                      opacity: (isResending || isSubmittingOtp) ? 0.55 : 1,
                       marginTop: '4px'
                     }}
                   >

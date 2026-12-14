@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Package, ArrowDownToLine, Layers, Search, Calendar, Box } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../../api';
@@ -23,15 +23,19 @@ const StockReports = () => {
     const [loadingSummary, setLoadingSummary] = useState(false);
     const [materialsPage, setMaterialsPage] = useState(1);
     const [productsPage, setProductsPage] = useState(1);
+    const [materialsPerPage, setMaterialsPerPage] = useState(10);
+    const [productsPerPage, setProductsPerPage] = useState(10);
 
     // Inflow State
     const [inflows, setInflows] = useState([]);
     const [loadingInflow, setLoadingInflow] = useState(false);
     const [inflowsPage, setInflowsPage] = useState(1);
+    const [inflowsPerPage, setInflowsPerPage] = useState(10);
     const [startDate, setStartDate] = useState(() => getLocalFirstDayOfMonth());
     const [endDate, setEndDate] = useState(() => getLocalToday());
 
-    const [itemsPerPage, setItemsPerPage] = useState(10);
+    const summaryRequestIdRef = useRef(0);
+    const inflowRequestIdRef = useRef(0);
 
     useEffect(() => {
         if (activeTab === 'summary') {
@@ -42,17 +46,22 @@ const StockReports = () => {
     }, [activeTab, startDate, endDate]);
 
     const fetchStockSummary = async (silent = false) => {
+        const requestId = ++summaryRequestIdRef.current;
         if (!silent) setLoadingSummary(true);
         try {
             const response = await api.get('/reports/stock-summary');
-            const data = response.data?.data || response.data;
+            if (requestId !== summaryRequestIdRef.current) return;
+            const data = response.data?.data || response.data || {};
             setMaterials(data.materials?.data || data.materials || []);
             setProducts(data.products?.data || data.products || []);
         } catch (error) {
+            if (requestId !== summaryRequestIdRef.current) return;
             console.error('Error fetching stock summary:', error);
             if (!silent) toast.error('Gagal memuat ringkasan stok');
         } finally {
-            if (!silent) setLoadingSummary(false);
+            if (requestId === summaryRequestIdRef.current) {
+                setLoadingSummary(false);
+            }
         }
     };
 
@@ -61,6 +70,7 @@ const StockReports = () => {
             if (!silent) toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
             return;
         }
+        const requestId = ++inflowRequestIdRef.current;
         if (!silent) setLoadingInflow(true);
         try {
             const params = {};
@@ -68,13 +78,17 @@ const StockReports = () => {
             if (endDate) params.end_date = endDate;
 
             const response = await api.get('/reports/finished-goods-inflow', { params });
+            if (requestId !== inflowRequestIdRef.current) return;
             const data = response.data?.data || response.data || [];
             setInflows(Array.isArray(data) ? data : (data.data || []));
         } catch (error) {
+            if (requestId !== inflowRequestIdRef.current) return;
             console.error('Error fetching inflows:', error);
             if (!silent) toast.error('Gagal memuat histori barang masuk');
         } finally {
-            if (!silent) setLoadingInflow(false);
+            if (requestId === inflowRequestIdRef.current) {
+                setLoadingInflow(false);
+            }
         }
     };
 
@@ -124,9 +138,31 @@ const StockReports = () => {
         (item.reference_id || '')?.toLowerCase().includes(searchInflow.toLowerCase())
     );
 
-    const paginatedMaterials = filteredMaterials.slice((materialsPage - 1) * itemsPerPage, materialsPage * itemsPerPage);
-    const paginatedProducts = filteredProducts.slice((productsPage - 1) * itemsPerPage, productsPage * itemsPerPage);
-    const paginatedInflows = filteredInflows.slice((inflowsPage - 1) * itemsPerPage, inflowsPage * itemsPerPage);
+    const materialsTotalPages = Math.max(1, Math.ceil(filteredMaterials.length / materialsPerPage));
+    const productsTotalPages = Math.max(1, Math.ceil(filteredProducts.length / productsPerPage));
+    const inflowsTotalPages = Math.max(1, Math.ceil(filteredInflows.length / inflowsPerPage));
+
+    useEffect(() => {
+        if (materialsPage > materialsTotalPages) {
+            setMaterialsPage(materialsTotalPages);
+        }
+    }, [materialsPage, materialsTotalPages]);
+
+    useEffect(() => {
+        if (productsPage > productsTotalPages) {
+            setProductsPage(productsTotalPages);
+        }
+    }, [productsPage, productsTotalPages]);
+
+    useEffect(() => {
+        if (inflowsPage > inflowsTotalPages) {
+            setInflowsPage(inflowsTotalPages);
+        }
+    }, [inflowsPage, inflowsTotalPages]);
+
+    const paginatedMaterials = filteredMaterials.slice((materialsPage - 1) * materialsPerPage, materialsPage * materialsPerPage);
+    const paginatedProducts = filteredProducts.slice((productsPage - 1) * productsPerPage, productsPage * productsPerPage);
+    const paginatedInflows = filteredInflows.slice((inflowsPage - 1) * inflowsPerPage, inflowsPage * inflowsPerPage);
 
     const getStockVariant = (stock) => {
         if (stock > 10) return 'success';
@@ -238,9 +274,9 @@ const StockReports = () => {
                             position="bottom"
                             currentPage={materialsPage}
                             totalItems={filteredMaterials.length}
-                            itemsPerPage={itemsPerPage}
+                            itemsPerPage={materialsPerPage}
                             onPageChange={setMaterialsPage}
-                            onItemsPerPageChange={setItemsPerPage}
+                            onItemsPerPageChange={setMaterialsPerPage}
                             label="bahan baku"
                         />
                     </div>
@@ -319,9 +355,9 @@ const StockReports = () => {
                             position="bottom"
                             currentPage={productsPage}
                             totalItems={filteredProducts.length}
-                            itemsPerPage={itemsPerPage}
+                            itemsPerPage={productsPerPage}
                             onPageChange={setProductsPage}
-                            onItemsPerPageChange={setItemsPerPage}
+                            onItemsPerPageChange={setProductsPerPage}
                             label="produk jadi"
                         />
                     </div>
@@ -342,7 +378,12 @@ const StockReports = () => {
                                     <DatePicker
                                         selected={parseLocalDate(startDate)}
                                         onChange={(date) => {
-                                            setStartDate(date ? getLocalDateString(date) : '');
+                                            const nextStart = date ? getLocalDateString(date) : '';
+                                            if (nextStart && endDate && nextStart > endDate) {
+                                                toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
+                                                return;
+                                            }
+                                            setStartDate(nextStart);
                                             setInflowsPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -365,7 +406,12 @@ const StockReports = () => {
                                     <DatePicker
                                         selected={parseLocalDate(endDate)}
                                         onChange={(date) => {
-                                            setEndDate(date ? getLocalDateString(date) : '');
+                                            const nextEnd = date ? getLocalDateString(date) : '';
+                                            if (startDate && nextEnd && startDate > nextEnd) {
+                                                toast.error('Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai');
+                                                return;
+                                            }
+                                            setEndDate(nextEnd);
                                             setInflowsPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -462,9 +508,9 @@ const StockReports = () => {
                         position="bottom"
                         currentPage={inflowsPage}
                         totalItems={filteredInflows.length}
-                        itemsPerPage={itemsPerPage}
+                        itemsPerPage={inflowsPerPage}
                         onPageChange={setInflowsPage}
-                        onItemsPerPageChange={setItemsPerPage}
+                        onItemsPerPageChange={setInflowsPerPage}
                         label="riwayat masuk"
                     />
                 </div>

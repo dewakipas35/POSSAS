@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Search,
   Calendar,
@@ -24,6 +24,7 @@ import { getLocalDateString, parseLocalDate } from "../../utils/date";
 const CashierSessions = () => {
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const requestIdRef = useRef(0);
   const [statusFilter, setStatusFilter] = useState("all");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -55,6 +56,7 @@ const CashierSessions = () => {
       if (!silent) toast.error("Tanggal Mulai tidak boleh melewati Tanggal Akhir");
       return;
     }
+    const requestId = ++requestIdRef.current;
     if (!silent) setLoading(true);
     try {
       const params = { page, per_page: perPage };
@@ -64,8 +66,10 @@ const CashierSessions = () => {
       if (searchVal) params.search = searchVal;
 
       const response = await api.get("/cashier-sessions", { params });
+      if (requestId !== requestIdRef.current) return;
+
       const resData = response.data || {};
-      const list = resData.data || [];
+      const list = Array.isArray(resData.data) ? resData.data : [];
       setSessions(list);
       setPagination({
         current_page: resData.current_page || 1,
@@ -86,21 +90,15 @@ const CashierSessions = () => {
         setActiveCount(serverActiveCount);
       } else if (statusFilter === "open" && !startDate && !endDate && !searchVal) {
         setActiveCount(resData.total || 0);
-      } else {
-        try {
-          const openRes = await api.get("/cashier-sessions", {
-            params: { status: "open", per_page: 1 }
-          });
-          setActiveCount(openRes.data?.total ?? 0);
-        } catch {
-          // fallback if count query fails
-        }
       }
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       console.error("Error fetching cashier sessions:", error);
       if (!silent) toast.error("Gagal memuat data sesi kasir");
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -138,14 +136,6 @@ const CashierSessions = () => {
       minute: "2-digit"
     }).format(date);
   };
-
-  const filteredSessions = sessions.filter((s) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    const name = s.user_name || s.user?.name || "";
-    const email = s.user_email || s.user?.email || "";
-    return name.toLowerCase().includes(q) || email.toLowerCase().includes(q) || String(s.id).includes(q);
-  });
 
   const [showDateFilter, setShowDateFilter] = useState(false);
 
@@ -251,11 +241,12 @@ const CashierSessions = () => {
                   <DatePicker
                     selected={parseLocalDate(startDate)}
                     onChange={(date) => {
-                      if (date) {
-                        setStartDate(getLocalDateString(date));
-                      } else {
-                        setStartDate("");
+                      const nextStart = date ? getLocalDateString(date) : "";
+                      if (nextStart && endDate && nextStart > endDate) {
+                        toast.error("Tanggal Mulai tidak boleh melewati Tanggal Akhir");
+                        return;
                       }
+                      setStartDate(nextStart);
                     }}
                     dateFormat="dd/MM/yyyy"
                     locale={id}
@@ -275,11 +266,12 @@ const CashierSessions = () => {
                   <DatePicker
                     selected={parseLocalDate(endDate)}
                     onChange={(date) => {
-                      if (date) {
-                        setEndDate(getLocalDateString(date));
-                      } else {
-                        setEndDate("");
+                      const nextEnd = date ? getLocalDateString(date) : "";
+                      if (startDate && nextEnd && startDate > nextEnd) {
+                        toast.error("Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai");
+                        return;
                       }
+                      setEndDate(nextEnd);
                     }}
                     dateFormat="dd/MM/yyyy"
                     locale={id}
@@ -324,8 +316,8 @@ const CashierSessions = () => {
             <tbody>
               {loading ? (
                 <TableSkeleton rows={6} cols={9} />
-              ) : filteredSessions.length > 0 ? (
-                filteredSessions.map((s) => {
+              ) : sessions.length > 0 ? (
+                sessions.map((s) => {
                   const isOpen = s.status === "open";
                   return (
                     <tr key={s.id}>

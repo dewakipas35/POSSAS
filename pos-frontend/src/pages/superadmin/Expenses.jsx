@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Pagination from '../../components/Pagination';
 import CurrencyInput from '../../components/CurrencyInput';
 import CustomSelect from '../../components/CustomSelect';
@@ -37,20 +37,33 @@ const Expenses = () => {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
-  const [showModal, setShowModal] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [formData, setFormData] = useState({
+  const INITIAL_FORM_DATA = {
     expense_category_id: '',
     account_id: '',
     amount: '',
     description: ''
-  });
+  };
+  const requestIdRef = useRef(0);
+  const [showModal, setShowModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formData, setFormData] = useState(INITIAL_FORM_DATA);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
 
+  const resetAndCloseModal = () => {
+    setShowModal(false);
+    setFormData(INITIAL_FORM_DATA);
+  };
+
+  const handleCloseModal = () => {
+    if (submitting) return;
+    resetAndCloseModal();
+  };
+
   const fetchData = async (silent = false) => {
     if (startDate && endDate && startDate > endDate) return;
+    const reqId = ++requestIdRef.current;
     if (!silent) setLoading(true);
     try {
       const params = {};
@@ -63,14 +76,16 @@ const Expenses = () => {
         api.get('/expense-categories'),
         api.get('/accounts')
       ]);
+      if (reqId !== requestIdRef.current) return;
       setExpenses(expensesRes.data?.data || []);
       setCategories(categoriesRes.data?.data || []);
       setAccounts(accountsRes.data?.data || []);
     } catch (error) {
+      if (reqId !== requestIdRef.current) return;
       if (!silent) toast.error('Gagal mengambil data pengeluaran');
       console.error(error);
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && reqId === requestIdRef.current) setLoading(false);
     }
   };
 
@@ -95,28 +110,38 @@ const Expenses = () => {
       toast.error('Pilih akun sumber dana terlebih dahulu');
       return;
     }
-    if (!formData.amount || Number(formData.amount) <= 0) {
-      toast.error('Nominal pengeluaran harus lebih besar dari 0');
+    const numAmount = Number(formData.amount);
+    if (!Number.isFinite(numAmount) || numAmount < 1) {
+      toast.error('Nominal pengeluaran harus minimal Rp 1');
       return;
     }
-    if (!String(formData.description || '').trim()) {
+    if (numAmount > 999999999999) {
+      toast.error('Nominal pengeluaran melebihi batas maksimal yang diizinkan');
+      return;
+    }
+    const selectedAccount = accounts.find(acc => String(acc.id) === String(formData.account_id));
+    if (selectedAccount && numAmount > (Number(selectedAccount.balance) || 0)) {
+      toast.error(`Saldo ${selectedAccount.name} (${formatCurrency(selectedAccount.balance || 0)}) tidak mencukupi`);
+      return;
+    }
+    const trimmedDescription = String(formData.description || '').trim();
+    if (!trimmedDescription) {
       toast.error('Keterangan pengeluaran wajib diisi');
+      return;
+    }
+    if (trimmedDescription.length > 255) {
+      toast.error('Keterangan pengeluaran maksimal 255 karakter');
       return;
     }
     try {
       setSubmitting(true);
       await api.post('/expenses', {
         ...formData,
-        description: String(formData.description).trim(),
+        amount: numAmount,
+        description: trimmedDescription,
       });
       toast.success('Pengeluaran berhasil ditambahkan');
-      setShowModal(false);
-      setFormData({
-        expense_category_id: '',
-        account_id: '',
-        amount: '',
-        description: ''
-      });
+      resetAndCloseModal();
       fetchData();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Gagal menyimpan pengeluaran');
@@ -350,7 +375,12 @@ const Expenses = () => {
                 <DatePicker
                   selected={parseLocalDate(startDate)}
                   onChange={(date) => {
-                    setStartDate(date ? formatLocalDate(date) : '');
+                    const nextStart = date ? formatLocalDate(date) : '';
+                    if (nextStart && endDate && nextStart > endDate) {
+                      toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
+                      return;
+                    }
+                    setStartDate(nextStart);
                     setCurrentPage(1);
                   }}
                   dateFormat="dd/MM/yyyy"
@@ -374,7 +404,12 @@ const Expenses = () => {
                 <DatePicker
                   selected={parseLocalDate(endDate)}
                   onChange={(date) => {
-                    setEndDate(date ? formatLocalDate(date) : '');
+                    const nextEnd = date ? formatLocalDate(date) : '';
+                    if (startDate && nextEnd && startDate > nextEnd) {
+                      toast.error('Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai');
+                      return;
+                    }
+                    setEndDate(nextEnd);
                     setCurrentPage(1);
                   }}
                   dateFormat="dd/MM/yyyy"
@@ -485,7 +520,7 @@ const Expenses = () => {
       {showModal && (
         <div
           className="modal-overlay"
-          onClick={() => { if (!submitting) setShowModal(false); }}
+          onClick={handleCloseModal}
           style={{
             position: 'fixed',
             inset: 0,
@@ -514,7 +549,7 @@ const Expenses = () => {
               <button
                 type="button"
                 disabled={submitting}
-                onClick={() => { if (!submitting) setShowModal(false); }}
+                onClick={handleCloseModal}
                 style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.5 : 1, padding: '4px', display: 'flex' }}
               >
                 <X size={18} />
@@ -528,6 +563,7 @@ const Expenses = () => {
                     Kategori Pengeluaran
                   </label>
                   <CustomSelect
+                    disabled={submitting}
                     value={formData.expense_category_id}
                     onChange={(e) => setFormData({...formData, expense_category_id: e.target.value})}
                     options={categories.map(cat => ({ value: cat.id, label: cat.name }))}
@@ -542,6 +578,7 @@ const Expenses = () => {
                     Akun Sumber Dana (Kas / Bank)
                   </label>
                   <CustomSelect
+                    disabled={submitting}
                     value={formData.account_id}
                     onChange={(e) => setFormData({...formData, account_id: e.target.value})}
                     options={accounts.filter(acc => Boolean(acc.is_cash_account)).map(acc => ({
@@ -560,6 +597,7 @@ const Expenses = () => {
                   </label>
                   <CurrencyInput
                     required
+                    disabled={submitting}
                     value={formData.amount}
                     onChange={(val) => setFormData({...formData, amount: val})}
                     placeholder="0"
@@ -574,6 +612,8 @@ const Expenses = () => {
                     <FileText size={16} style={{ position: 'absolute', left: '14px', top: '14px', color: 'var(--text-muted)' }} />
                     <textarea
                       required
+                      disabled={submitting}
+                      maxLength={255}
                       value={formData.description}
                       onChange={(e) => setFormData({...formData, description: e.target.value})}
                       className="premium-input"
@@ -597,7 +637,7 @@ const Expenses = () => {
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={() => { if (!submitting) setShowModal(false); }}
+                  onClick={handleCloseModal}
                   className="btn-outline"
                   style={{ opacity: submitting ? 0.6 : 1, cursor: submitting ? 'not-allowed' : 'pointer' }}
                 >
@@ -625,7 +665,7 @@ const Expenses = () => {
         cancelText={confirmConfig.cancelText}
         confirmVariant={confirmConfig.confirmVariant}
         onConfirm={confirmConfig.onConfirm}
-        onCancel={() => setConfirmConfig(prev => ({ ...prev, isOpen: false }))}
+        onCancel={() => setConfirmConfig(prev => (prev.loading ? prev : { ...prev, isOpen: false }))}
         loading={confirmConfig.loading}
       />
     </div>

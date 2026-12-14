@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Calendar, ArrowUpRight, ArrowDownRight, TrendingUp, TrendingDown,
   DollarSign, Package, Printer, HelpCircle, FileSpreadsheet
@@ -28,35 +28,47 @@ const ProfitLoss = () => {
     net_profit: 0
   });
   const [loading, setLoading] = useState(false);
+  const requestIdRef = useRef(0);
 
   const fetchProfitLoss = async (silent = false) => {
     if (startDate && endDate && startDate > endDate) {
       if (!silent) toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
       return;
     }
+    const requestId = ++requestIdRef.current;
     if (!silent) setLoading(true);
     try {
       const params = {};
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
       const response = await api.get('/reports/profit-loss', { params });
-      const result = response.data?.data || response.data || {};
+      if (requestId !== requestIdRef.current) return;
+      const raw = response.data?.data ?? response.data;
+      const result = raw && typeof raw === 'object' ? raw : {};
+      const totalRevenue = Number(result?.total_revenue) || 0;
+      const cogs = Number(result?.cogs) || 0;
+      const grossProfitRaw = result?.gross_profit;
       setData({
         revenue: result.revenue || result.revenue_details || [],
         expense: result.expense || result.expense_details || [],
         revenue_details: result.revenue_details || result.revenue || [],
         expense_details: result.expense_details || result.expense || [],
-        total_revenue: Number(result.total_revenue || 0),
-        total_expense: Number(result.total_expense || 0),
-        cogs: Number(result.cogs || 0),
-        gross_profit: Number(result.gross_profit ?? (result.total_revenue - (result.cogs || 0))),
-        net_profit: Number(result.net_profit || 0)
+        total_revenue: totalRevenue,
+        total_expense: Number(result?.total_expense) || 0,
+        cogs,
+        gross_profit: grossProfitRaw !== undefined && grossProfitRaw !== null && Number.isFinite(Number(grossProfitRaw))
+          ? Number(grossProfitRaw)
+          : ((Number(result?.total_revenue) || 0) - (Number(result?.cogs) || 0)),
+        net_profit: Number(result?.net_profit) || 0
       });
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       if (!silent) toast.error('Gagal mengambil data laba rugi');
       console.error(error);
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -256,7 +268,12 @@ const ProfitLoss = () => {
                   <DatePicker
                     selected={parseLocalDate(startDate)}
                     onChange={(date) => {
-                      setStartDate(date ? getLocalDateString(date) : '');
+                      const nextStart = date ? getLocalDateString(date) : '';
+                      if (nextStart && endDate && nextStart > endDate) {
+                        toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
+                        return;
+                      }
+                      setStartDate(nextStart);
                     }}
                     dateFormat="dd/MM/yyyy"
                     locale={id}
@@ -278,7 +295,12 @@ const ProfitLoss = () => {
                   <DatePicker
                     selected={parseLocalDate(endDate)}
                     onChange={(date) => {
-                      setEndDate(date ? getLocalDateString(date) : '');
+                      const nextEnd = date ? getLocalDateString(date) : '';
+                      if (startDate && nextEnd && startDate > nextEnd) {
+                        toast.error('Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai');
+                        return;
+                      }
+                      setEndDate(nextEnd);
                     }}
                     dateFormat="dd/MM/yyyy"
                     locale={id}

@@ -3,6 +3,13 @@ import axios from 'axios';
 const MAX_ETAG_ENTRIES = 200;
 const etagCache = new Map();
 const inFlightGets = new Map();
+let mutationEpoch = 0;
+
+function invalidateReadCaches() {
+  mutationEpoch += 1;
+  etagCache.clear();
+  inFlightGets.clear();
+}
 
 function serializeParams(params) {
   if (!params || typeof params !== 'object') return '';
@@ -14,8 +21,7 @@ function serializeParams(params) {
 }
 
 function buildCacheKey(config) {
-  const token = localStorage.getItem('token') || '';
-  const tokenSuffix = token.slice(-12);
+  const tokenSuffix = String(config.headers?.Authorization || localStorage.getItem('token') || '').slice(-12);
   const base = config.baseURL || api.defaults.baseURL || '';
   const url = config.url || '';
   const paramsStr = serializeParams(config.params);
@@ -35,8 +41,7 @@ function setEtagEntry(key, entry) {
 }
 
 export function clearApiCache() {
-  etagCache.clear();
-  inFlightGets.clear();
+  invalidateReadCaches();
 }
 
 const api = axios.create({
@@ -59,6 +64,7 @@ api.interceptors.request.use((config) => {
   if (method === 'get') {
     const cacheKey = buildCacheKey(config);
     config._etagCacheKey = cacheKey;
+    config._mutationEpoch = mutationEpoch;
     const cached = etagCache.get(cacheKey);
     if (cached?.etag && !config.headers['If-None-Match']) {
       config.headers['If-None-Match'] = cached.etag;
@@ -67,7 +73,7 @@ api.interceptors.request.use((config) => {
       config._etagCachedData = cached.data;
     }
   } else if (['post', 'put', 'patch', 'delete'].includes(method)) {
-    etagCache.clear();
+    invalidateReadCaches();
   }
 
   return config;
@@ -94,7 +100,9 @@ api.interceptors.response.use(
     const method = (response.config?.method || 'get').toLowerCase();
     const cacheKey = response.config?._etagCacheKey;
 
-    if (method === 'get' && cacheKey) {
+    if (['post', 'put', 'patch', 'delete'].includes(method)) {
+      invalidateReadCaches();
+    } else if (method === 'get' && cacheKey) {
       if (response.status === 304) {
         const cached = etagCache.get(cacheKey);
         if (cached && cached.data !== undefined) {
@@ -104,7 +112,7 @@ api.interceptors.response.use(
         }
       } else if (response.status === 200) {
         const etag = response.headers?.etag || response.headers?.ETag;
-        if (etag) {
+        if (etag && response.config?._mutationEpoch === mutationEpoch) {
           setEtagEntry(cacheKey, { etag, data: response.data });
         }
       }
@@ -113,6 +121,11 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
+    const errMethod = (error.config?.method || '').toLowerCase();
+    if (['post', 'put', 'patch', 'delete'].includes(errMethod)) {
+      invalidateReadCaches();
+    }
+
     if (error.response) {
       if (error.response.status === 401) {
         const reqUrl = String(error.config?.url || '');
@@ -123,7 +136,8 @@ api.interceptors.response.use(
 
         const isAlreadyOnLogin =
           window.location.pathname === '/login' ||
-          window.location.pathname === '/developer/login';
+          window.location.pathname === '/developer/login' ||
+          window.location.pathname === '/register-store';
 
         if (!isPublicAuthRequest && !isAlreadyOnLogin && !isRedirectingOn401) {
           isRedirectingOn401 = true;
@@ -153,10 +167,11 @@ api.interceptors.response.use(
         }
       } else if (error.response.status === 422) {
         const data = error.response.data;
-        if (data?.errors) {
-          const firstErrorKey = Object.keys(data.errors)[0];
-          const firstErrorMessage = data.errors[firstErrorKey][0];
-          error.response.data.message = firstErrorMessage;
+        if (data?.errors && typeof data.errors === 'object') {
+          const messages = Object.values(data.errors).flat().filter(Boolean);
+          if (messages.length > 0) {
+            error.response.data.message = String(messages[0]);
+          }
         }
       } else if (error.response.status === 429) {
         const retryAfterRaw =
@@ -224,7 +239,9 @@ api.get = (url, config = {}) => {
   }
 
   const promise = originalGet(url, config).finally(() => {
-    inFlightGets.delete(dedupKey);
+    if (inFlightGets.get(dedupKey) === promise) {
+      inFlightGets.delete(dedupKey);
+    }
   });
 
   inFlightGets.set(dedupKey, promise);

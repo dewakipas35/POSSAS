@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Pagination from '../../components/Pagination';
 import DateShortcutButtons from '../../components/DateShortcutButtons';
@@ -18,6 +18,7 @@ import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
 import { getLocalDateString } from '../../utils/date';
+import { useSettings } from '../../SettingsContext';
 
 const formatDateTime = (dateString) => {
     if (!dateString) return { datePart: '-', timePart: '' };
@@ -45,6 +46,10 @@ const formatCurrency = (amount) => {
 
 const Accounts = () => {
     const navigate = useNavigate();
+    const { settings } = useSettings();
+    const accountsRequestIdRef = useRef(0);
+    const ledgerRequestIdRef = useRef(0);
+    const taxModalRequestIdRef = useRef(0);
     const [accounts, setAccounts] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
@@ -72,6 +77,7 @@ const Accounts = () => {
     // Tax Payment Modal State (Penyetoran PPN 2102)
     const [isTaxModalOpen, setIsTaxModalOpen] = useState(false);
     const [taxTargetAccount, setTaxTargetAccount] = useState(null);
+    const [taxCashAccounts, setTaxCashAccounts] = useState([]);
     const [taxAmount, setTaxAmount] = useState('');
     const [taxAccountId, setTaxAccountId] = useState('');
     const [taxDate, setTaxDate] = useState(() => getLocalDateString());
@@ -118,18 +124,21 @@ const Accounts = () => {
 
     const fetchAccounts = async (silent = false) => {
         if (startDate && endDate && startDate > endDate) return;
+        const reqId = ++accountsRequestIdRef.current;
         if (!silent) setIsLoading(true);
         try {
             const params = {};
             if (startDate) params.start_date = startDate;
             if (endDate) params.end_date = endDate;
             const response = await api.get('/accounts', { params });
+            if (reqId !== accountsRequestIdRef.current) return;
             setAccounts(response.data.data || response.data);
         } catch (error) {
+            if (reqId !== accountsRequestIdRef.current) return;
             if (!silent) toast.error('Gagal mengambil data akun');
             console.error('Error fetching accounts:', error);
         } finally {
-            if (!silent) setIsLoading(false);
+            if (!silent && reqId === accountsRequestIdRef.current) setIsLoading(false);
         }
     };
 
@@ -139,6 +148,7 @@ const Accounts = () => {
             toast.error('Tanggal Mulai tidak boleh melebihi Tanggal Akhir');
             return;
         }
+        const reqId = ++ledgerRequestIdRef.current;
         setIsLedgerLoading(true);
         try {
             const params = { page, _t: Date.now() };
@@ -146,18 +156,28 @@ const Accounts = () => {
             if (start) params.start_date = start;
             if (end) params.end_date = end;
             const res = await api.get(`/accounts/${account.id}/transactions`, { params });
+            if (reqId !== ledgerRequestIdRef.current) return;
             setLedgerData(res.data);
+            if (res.data?.account) {
+                setSelectedAccountLedger((prev) =>
+                    prev && String(prev.id) === String(account.id)
+                        ? { ...prev, ...res.data.account }
+                        : prev
+                );
+            }
             setLedgerPage(page);
         } catch (error) {
+            if (reqId !== ledgerRequestIdRef.current) return;
             toast.error('Gagal mengambil histori transaksi akun');
             console.error('Error fetching ledger:', error);
         } finally {
-            setIsLedgerLoading(false);
+            if (reqId === ledgerRequestIdRef.current) setIsLedgerLoading(false);
         }
     };
 
     const handleOpenLedger = (account) => {
         setSelectedAccountLedger(account);
+        setLedgerData(null);
         setLedgerSearch('');
         setLedgerStartDate('');
         setLedgerEndDate('');
@@ -166,31 +186,90 @@ const Accounts = () => {
         fetchLedger(account, 1, '', '', '');
     };
 
-    const handleOpenTaxModal = (account) => {
-        setTaxTargetAccount(account);
-        setTaxAmount(account?.balance > 0 ? account.balance : '');
+    const handleCloseTaxModal = () => {
+        if (isTaxSubmitting) return;
+        taxModalRequestIdRef.current += 1;
+        setIsTaxModalOpen(false);
+    };
+
+    const handleOpenTaxModal = async (account) => {
+        const reqId = ++taxModalRequestIdRef.current;
+        const isLedgerUnfiltered =
+            !ledgerStartDate &&
+            !ledgerEndDate &&
+            ledgerData?.account &&
+            String(ledgerData.account.id) === String(account?.id);
+        const fallbackBalance = isLedgerUnfiltered
+            ? Number(ledgerData.account.balance) || 0
+            : Number(account?.balance) || 0;
+        const initialTarget = account ? { ...account, balance: fallbackBalance } : null;
+
+        setTaxTargetAccount(initialTarget);
+        setTaxAmount(fallbackBalance > 0 ? fallbackBalance : '');
         setTaxDate(getLocalDateString());
         setTaxReferenceNo('');
         setTaxNotes('Penyetoran PPN ke Kas Negara');
-        const firstCash = accounts.find(acc => String(acc.code) === '1101') || accounts.find(acc => Boolean(acc.is_cash_account));
-        if (firstCash) {
-            setTaxAccountId(firstCash.id);
-        }
+
+        const fallbackCashAccounts = accounts.filter(acc => Boolean(acc.is_cash_account));
+        setTaxCashAccounts(fallbackCashAccounts);
+        const firstCash = fallbackCashAccounts.find(acc => String(acc.code) === '1101') || fallbackCashAccounts[0];
+        setTaxAccountId(firstCash ? firstCash.id : '');
         setIsTaxModalOpen(true);
+
+        try {
+            const res = await api.get('/tax-payments');
+            if (reqId !== taxModalRequestIdRef.current) return;
+            const freshUnpaid = Number(res.data?.summary?.unpaid_tax_balance);
+            if (Number.isFinite(freshUnpaid)) {
+                setTaxTargetAccount((prev) => (prev ? { ...prev, balance: freshUnpaid } : prev));
+                setTaxAmount(freshUnpaid > 0 ? freshUnpaid : '');
+            }
+            if (Array.isArray(res.data?.cash_accounts) && res.data.cash_accounts.length > 0) {
+                const freshCash = res.data.cash_accounts.filter(acc => String(acc.code) !== '1103');
+                setTaxCashAccounts(freshCash);
+                const freshFirstCash = freshCash.find(acc => String(acc.code) === '1101') || freshCash[0];
+                setTaxAccountId((prev) => {
+                    if (prev && freshCash.some(acc => String(acc.id) === String(prev))) return prev;
+                    return freshFirstCash ? freshFirstCash.id : '';
+                });
+            }
+        } catch (error) {
+            console.error('Error fetching fresh tax balance:', error);
+        }
     };
 
     const handleTaxSubmit = async (e) => {
         e.preventDefault();
         if (isTaxSubmitting) return;
         const numAmount = Number(taxAmount);
-        if (!numAmount || numAmount <= 0) {
-            return toast.error('Masukkan nominal penyetoran yang valid');
+        if (!Number.isFinite(numAmount) || numAmount < 1) {
+            return toast.error('Masukkan nominal penyetoran yang valid (minimal Rp 1)');
+        }
+        if (numAmount > 999999999999) {
+            return toast.error('Nominal penyetoran melebihi batas maksimal yang diizinkan');
         }
         if (!taxAccountId) {
             return toast.error('Pilih akun pembayaran (Kas / Bank)');
         }
-        if (taxTargetAccount && numAmount > taxTargetAccount.balance) {
+        if (taxTargetAccount && numAmount > (Number(taxTargetAccount.balance) || 0)) {
             return toast.error(`Nominal melebihi saldo kewajiban PPN (${formatCurrency(taxTargetAccount.balance)})`);
+        }
+
+        const availableCashAccounts = taxCashAccounts.length > 0
+            ? taxCashAccounts
+            : accounts.filter(acc => Boolean(acc.is_cash_account));
+        const selectedCashAccount = availableCashAccounts.find(acc => String(acc.id) === String(taxAccountId));
+        if (selectedCashAccount && numAmount > (Number(selectedCashAccount.balance) || 0)) {
+            return toast.error(`Saldo ${selectedCashAccount.name} (${formatCurrency(selectedCashAccount.balance)}) tidak mencukupi`);
+        }
+
+        const trimmedRef = String(taxReferenceNo || '').trim();
+        const trimmedNotes = String(taxNotes || '').trim();
+        if (trimmedRef.length > 100) {
+            return toast.error('No. Bukti / NTPN maksimal 100 karakter');
+        }
+        if (trimmedNotes.length > 255) {
+            return toast.error('Keterangan / Catatan maksimal 255 karakter');
         }
 
         setIsTaxSubmitting(true);
@@ -199,10 +278,11 @@ const Accounts = () => {
                 amount: numAmount,
                 account_id: taxAccountId,
                 date: taxDate,
-                reference_no: taxReferenceNo,
-                notes: taxNotes,
+                reference_no: trimmedRef,
+                notes: trimmedNotes,
             });
             toast.success(res.data?.message || 'Penyetoran PPN berhasil dibukukan');
+            taxModalRequestIdRef.current += 1;
             setIsTaxModalOpen(false);
             fetchAccounts(true);
             if (isLedgerOpen && selectedAccountLedger?.code === '2102') {
@@ -248,20 +328,46 @@ const Accounts = () => {
         setIsModalOpen(true);
     };
 
-    const handleCloseModal = () => {
+    const resetAndCloseModal = () => {
         setIsModalOpen(false);
         setFormData({ id: null, code: '', name: '', type: 'Aset', is_cash_account: true });
+    };
+
+    const handleCloseModal = () => {
+        if (isSubmitting) return;
+        resetAndCloseModal();
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (isSubmitting) return;
+
+        const trimmedName = String(formData.name || '').trim();
+        if (!trimmedName) {
+            return toast.error('Nama akun wajib diisi');
+        }
+        if (trimmedName.length > 255) {
+            return toast.error('Nama akun maksimal 255 karakter');
+        }
+
+        const trimmedCode = String(formData.code || '').trim();
+        if (formData.id) {
+            if (!trimmedCode) {
+                return toast.error('Kode akun wajib diisi');
+            }
+            if (trimmedCode.length > 50) {
+                return toast.error('Kode akun maksimal 50 karakter');
+            }
+        }
+
         setIsSubmitting(true);
         try {
             const normalizedPayload = {
                 ...formData,
+                name: trimmedName,
+                code: trimmedCode,
                 is_cash_account:
-                    formData.type === 'Aset' && String(formData.code || '').trim() !== '1103'
+                    formData.type === 'Aset' && trimmedCode !== '1103'
                         ? Boolean(formData.is_cash_account)
                         : false,
             };
@@ -273,7 +379,7 @@ const Accounts = () => {
                 toast.success('Akun berhasil ditambahkan');
             }
             fetchAccounts();
-            handleCloseModal();
+            resetAndCloseModal();
         } catch (error) {
             const errorMsg = error.response?.data?.message || (formData.id ? 'Gagal memperbarui akun' : 'Gagal menambahkan akun');
             toast.error(errorMsg);
@@ -303,12 +409,17 @@ const Accounts = () => {
         }
     };
 
+    const taxRateLabel =
+        settings?.tax_rate_percent !== undefined && settings?.tax_rate_percent !== ''
+            ? `PPN ${settings.tax_rate_percent}%`
+            : 'PPN';
+
     const accountSubtitles = {
         '1101': 'Uang kas fisik (kertas & koin) yang ada di mesin/laci kasir toko',
         '1102': 'Rekening penampung transfer bank / pembayaran non-tunai',
         '1103': 'Total nilai modal persediaan barang dagang di toko & gudang',
         '2101': 'Tagihan pembelian barang/bahan dari supplier yang belum lunas',
-        '2102': 'Titipan pajak PPN 11% dari pembeli kasir (wajib disetor ke DJP)',
+        '2102': `Titipan pajak ${taxRateLabel} dari pembeli kasir (wajib disetor ke DJP)`,
         '3101': 'Modal disetor dikurangi penarikan pribadi (prive) pemilik. Minus = penarikan melebihi modal & laba',
         '3102': 'Akumulasi laba bersih penjualan yang belum ditarik pemilik',
         '4101': 'Omzet kotor dari transaksi penjualan produk ke pelanggan',
@@ -1020,7 +1131,12 @@ const Accounts = () => {
                                 <FileText size={24} style={{ color: 'var(--accent)' }} />
                                 {formData.id ? 'Edit Akun' : 'Tambah Akun'}
                             </h2>
-                            <button onClick={handleCloseModal} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                            <button
+                                type="button"
+                                disabled={isSubmitting}
+                                onClick={handleCloseModal}
+                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.5 : 1 }}
+                            >
                                 <X size={24} />
                             </button>
                         </div>
@@ -1032,6 +1148,8 @@ const Accounts = () => {
                                         <input
                                             type="text"
                                             required
+                                            maxLength={50}
+                                            disabled={isSubmitting}
                                             value={formData.code}
                                             onChange={(e) => {
                                                 const nextCode = e.target.value;
@@ -1062,6 +1180,8 @@ const Accounts = () => {
                                     <input
                                         type="text"
                                         required
+                                        maxLength={255}
+                                        disabled={isSubmitting}
                                         value={formData.name}
                                         onChange={(e) => setFormData({...formData, name: e.target.value})}
                                         className="premium-input"
@@ -1113,11 +1233,13 @@ const Accounts = () => {
                                             borderRadius: '10px',
                                             border: '1px solid var(--border)',
                                             backgroundColor: 'var(--bg-subtle)',
-                                            cursor: 'pointer',
+                                            cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                            opacity: isSubmitting ? 0.65 : 1,
                                         }}
                                     >
                                         <input
                                             type="checkbox"
+                                            disabled={isSubmitting}
                                             checked={Boolean(formData.is_cash_account)}
                                             onChange={(e) =>
                                                 setFormData((prev) => ({
@@ -1761,7 +1883,7 @@ const Accounts = () => {
             {/* Modal Setor Pajak PPN (Akun 2102) */}
             {isTaxModalOpen && (
                 <ModalPortal>
-                <div className="modal-overlay" style={{
+                <div className="modal-overlay" onClick={handleCloseTaxModal} style={{
                     position: 'fixed',
                     inset: 0,
                     backgroundColor: 'rgba(9, 9, 11, 0.6)',
@@ -1772,7 +1894,7 @@ const Accounts = () => {
                     zIndex: 1100,
                     padding: '1.25rem'
                 }}>
-                    <div className="glass animate-slide-up" style={{
+                    <div className="glass animate-slide-up" onClick={(e) => e.stopPropagation()} style={{
                         backgroundColor: 'var(--bg-panel)',
                         borderRadius: '20px',
                         width: '100%',
@@ -1813,8 +1935,10 @@ const Accounts = () => {
                                 </div>
                             </div>
                             <button
-                                onClick={() => setIsTaxModalOpen(false)}
-                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px', borderRadius: '8px', display: 'flex' }}
+                                type="button"
+                                disabled={isTaxSubmitting}
+                                onClick={handleCloseTaxModal}
+                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: isTaxSubmitting ? 'not-allowed' : 'pointer', opacity: isTaxSubmitting ? 0.5 : 1, padding: '6px', borderRadius: '8px', display: 'flex' }}
                                 className="hover-bg"
                             >
                                 <X size={20} />
@@ -1844,6 +1968,7 @@ const Accounts = () => {
                                 </div>
                                 <button
                                     type="button"
+                                    disabled={isTaxSubmitting}
                                     onClick={() => setTaxAmount(taxTargetAccount?.balance > 0 ? taxTargetAccount.balance : '')}
                                     style={{
                                         fontSize: '11.5px',
@@ -1853,7 +1978,8 @@ const Accounts = () => {
                                         backgroundColor: '#fff',
                                         color: 'var(--danger)',
                                         border: '1px solid rgba(239, 68, 68, 0.3)',
-                                        cursor: 'pointer'
+                                        cursor: isTaxSubmitting ? 'not-allowed' : 'pointer',
+                                        opacity: isTaxSubmitting ? 0.6 : 1
                                     }}
                                     className="hover-scale"
                                 >
@@ -1870,8 +1996,9 @@ const Accounts = () => {
                                     <input
                                         type="number"
                                         min="1"
-                                        max={taxTargetAccount?.balance || undefined}
+                                        max={taxTargetAccount?.balance > 0 ? Math.min(taxTargetAccount.balance, 999999999999) : 999999999999}
                                         required
+                                        disabled={isTaxSubmitting}
                                         placeholder="0"
                                         value={taxAmount}
                                         onChange={(e) => setTaxAmount(e.target.value)}
@@ -1888,14 +2015,14 @@ const Accounts = () => {
                                     </label>
                                     <select
                                         required
+                                        disabled={isTaxSubmitting}
                                         value={taxAccountId}
                                         onChange={(e) => setTaxAccountId(e.target.value)}
                                         className="premium-input"
                                         style={{ width: '100%', height: '42px', fontSize: '13px' }}
                                     >
                                         <option value="" disabled>-- Pilih Akun Kas / Bank --</option>
-                                        {accounts
-                                            .filter(acc => Boolean(acc.is_cash_account))
+                                        {(taxCashAccounts.length > 0 ? taxCashAccounts : accounts.filter(acc => Boolean(acc.is_cash_account)))
                                             .map(acc => (
                                                 <option key={acc.id} value={acc.id}>
                                                     [{acc.code}] {acc.name} (Saldo: {formatCurrency(acc.balance)})
@@ -1913,6 +2040,7 @@ const Accounts = () => {
                                     <input
                                         type="date"
                                         required
+                                        disabled={isTaxSubmitting}
                                         value={taxDate}
                                         onChange={(e) => setTaxDate(e.target.value)}
                                         className="premium-input"
@@ -1927,6 +2055,8 @@ const Accounts = () => {
                                     </label>
                                     <input
                                         type="text"
+                                        maxLength={100}
+                                        disabled={isTaxSubmitting}
                                         placeholder="Contoh: NTPN 1234567890 / Bukti Setor"
                                         value={taxReferenceNo}
                                         onChange={(e) => setTaxReferenceNo(e.target.value)}
@@ -1942,6 +2072,8 @@ const Accounts = () => {
                                     </label>
                                     <input
                                         type="text"
+                                        maxLength={255}
+                                        disabled={isTaxSubmitting}
                                         placeholder="Penyetoran PPN ke Kas Negara"
                                         value={taxNotes}
                                         onChange={(e) => setTaxNotes(e.target.value)}
@@ -1955,9 +2087,10 @@ const Accounts = () => {
                             <div style={{ display: 'flex', gap: '12px', marginTop: '24px', justifyContent: 'flex-end' }}>
                                 <button
                                     type="button"
-                                    onClick={() => setIsTaxModalOpen(false)}
+                                    disabled={isTaxSubmitting}
+                                    onClick={handleCloseTaxModal}
                                     className="btn-outline"
-                                    style={{ padding: '10px 20px', borderRadius: '12px', fontWeight: '600' }}
+                                    style={{ padding: '10px 20px', borderRadius: '12px', fontWeight: '600', cursor: isTaxSubmitting ? 'not-allowed' : 'pointer', opacity: isTaxSubmitting ? 0.6 : 1 }}
                                 >
                                     Batal
                                 </button>

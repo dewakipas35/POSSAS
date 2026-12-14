@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BookOpen, Calendar, Search, Filter, ArrowDownRight, ArrowUpRight, Scale, FileText, Printer, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
@@ -16,6 +16,7 @@ const GeneralLedger = () => {
   const [accounts, setAccounts] = useState([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [loading, setLoading] = useState(false);
+  const requestIdRef = useRef(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [itemsPerPage, setItemsPerPage] = useState(50);
   
@@ -46,6 +47,7 @@ const GeneralLedger = () => {
       if (!silent) toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
       return;
     }
+    const requestId = ++requestIdRef.current;
     if (!silent) setLoading(true);
     try {
       const params = {
@@ -57,6 +59,7 @@ const GeneralLedger = () => {
       if (selectedAccountId) params.account_id = selectedAccountId;
 
       const res = await api.get('/reports/general-ledger', { params });
+      if (requestId !== requestIdRef.current) return;
       setData(res.data?.data || []);
       setTotals({
         debit: res.data?.total_debit || 0,
@@ -70,10 +73,13 @@ const GeneralLedger = () => {
         });
       }
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       if (!silent) toast.error('Gagal mengambil data buku besar');
       console.error(error);
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -95,9 +101,34 @@ const GeneralLedger = () => {
     }).format(amount || 0);
   };
 
+  const getLocalYmd = (val) => {
+    if (!val) return '';
+    const str = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const d = new Date(str);
+    if (!isNaN(d.getTime())) return getLocalDateString(d);
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(str);
+    return match ? match[1] : '';
+  };
+
+  const formatDateOnly = (dateString) => {
+    if (!dateString) return '-';
+    const parsed = parseLocalDate(dateString);
+    if (!parsed) return dateString;
+    return new Intl.DateTimeFormat('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    }).format(parsed);
+  };
+
   const formatDateTime = (dateString) => {
     if (!dateString) return '-';
-    const date = new Date(dateString);
+    const str = String(dateString).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+      return formatDateOnly(str);
+    }
+    const date = new Date(str);
     if (isNaN(date.getTime())) return dateString;
     return new Intl.DateTimeFormat('id-ID', {
       day: '2-digit',
@@ -108,6 +139,21 @@ const GeneralLedger = () => {
     }).format(date);
   };
 
+  const formatEntryDate = (entry) => {
+    const entryDateStr = entry?.date ? String(entry.date).trim() : '';
+    const entryYmd = getLocalYmd(entryDateStr);
+    const createdYmd = getLocalYmd(entry?.created_at);
+    const useEntryDate = Boolean(entry?.is_manual_date) || (entryYmd && createdYmd && entryYmd !== createdYmd);
+    if (useEntryDate && entryDateStr) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(entryDateStr)) {
+        return formatDateOnly(entryDateStr);
+      }
+      const hasNonMidnightTime = /[T ]\d{2}:\d{2}/.test(entryDateStr) && !/[T ]00:00(:00(\.0+)?)?(Z|[+-]\d{2}:?\d{2})?$/.test(entryDateStr);
+      return hasNonMidnightTime ? formatDateTime(entryDateStr) : formatDateOnly(entryDateStr);
+    }
+    return formatDateTime(entry?.created_at || entry?.date);
+  };
+
   const filteredData = data.filter(item => 
     (item.description || item.reference || '')?.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (item.account?.name || item.account_name || '')?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -116,6 +162,14 @@ const GeneralLedger = () => {
     String(item.debit).includes(searchQuery) ||
     String(item.credit).includes(searchQuery)
   );
+
+  const isSearchActive = Boolean(searchQuery.trim());
+  const filteredPageDebit = isSearchActive
+    ? filteredData.reduce((sum, item) => sum + (Number(item.debit) || 0), 0)
+    : 0;
+  const filteredPageCredit = isSearchActive
+    ? filteredData.reduce((sum, item) => sum + (Number(item.credit) || 0), 0)
+    : 0;
 
   const totalDebit = totals.debit;
   const totalKredit = totals.credit;
@@ -308,7 +362,12 @@ const GeneralLedger = () => {
                 <DatePicker
                   selected={parseLocalDate(dateRange.start_date)}
                   onChange={(date) => {
-                    setDateRange(prev => ({ ...prev, start_date: date ? getLocalDateString(date) : '' }));
+                    const nextStart = date ? getLocalDateString(date) : '';
+                    if (nextStart && dateRange.end_date && nextStart > dateRange.end_date) {
+                      toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
+                      return;
+                    }
+                    setDateRange(prev => ({ ...prev, start_date: nextStart }));
                   }}
                   dateFormat="dd/MM/yyyy"
                   locale={id}
@@ -329,7 +388,12 @@ const GeneralLedger = () => {
                 <DatePicker
                   selected={parseLocalDate(dateRange.end_date)}
                   onChange={(date) => {
-                    setDateRange(prev => ({ ...prev, end_date: date ? getLocalDateString(date) : '' }));
+                    const nextEnd = date ? getLocalDateString(date) : '';
+                    if (dateRange.start_date && nextEnd && dateRange.start_date > nextEnd) {
+                      toast.error('Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai');
+                      return;
+                    }
+                    setDateRange(prev => ({ ...prev, end_date: nextEnd }));
                   }}
                   dateFormat="dd/MM/yyyy"
                   locale={id}
@@ -382,7 +446,7 @@ const GeneralLedger = () => {
                   return (
                     <tr key={item.id || index}>
                       <td style={{ fontSize: '12.5px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                        {formatDateTime(item.created_at || item.date)}
+                        {formatEntryDate(item)}
                       </td>
                       <td>
                         <div className="dt-cell-title" style={{ fontWeight: 500 }}>
@@ -430,9 +494,22 @@ const GeneralLedger = () => {
               )}
             </tbody>
             <tfoot>
+              {isSearchActive && (
+                <tr style={{ backgroundColor: 'var(--bg-subtle)' }}>
+                  <td colSpan="4" style={{ textAlign: 'right', fontSize: '12.5px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                    SUBTOTAL HASIL CARI HALAMAN INI ({filteredData.length} entri)
+                  </td>
+                  <td className="dt-num dt-num-pos" style={{ fontSize: '13.5px' }}>
+                    {formatCurrency(filteredPageDebit)}
+                  </td>
+                  <td className="dt-num dt-num-neg" style={{ fontSize: '13.5px' }}>
+                    {formatCurrency(filteredPageCredit)}
+                  </td>
+                </tr>
+              )}
               <tr>
                 <td colSpan="4" style={{ textAlign: 'right', fontSize: '13px', color: 'var(--text-main)' }}>
-                  TOTAL PERIODE
+                  {isSearchActive ? 'TOTAL SELURUH PERIODE (TANPA FILTER CARI)' : 'TOTAL PERIODE'}
                 </td>
                 <td className="dt-num dt-num-pos" style={{ fontSize: '14px' }}>
                   {formatCurrency(totalDebit)}

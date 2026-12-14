@@ -66,8 +66,13 @@ const PaymentMethods = () => {
     setIsModalOpen(true);
   };
 
-  const closeModal = () => {
+  const resetAndCloseModal = () => {
     setIsModalOpen(false);
+  };
+
+  const closeModal = () => {
+    if (isSubmitting) return;
+    resetAndCloseModal();
   };
 
   const handleSubmit = async (e) => {
@@ -76,6 +81,9 @@ const PaymentMethods = () => {
     if (!trimmedName) {
       return toast.error('Nama metode pembayaran wajib diisi!');
     }
+    if (trimmedName.length > 100) {
+      return toast.error('Nama metode pembayaran maksimal 100 karakter!');
+    }
     if (!formData.type || !['cash', 'non-cash'].includes(formData.type)) {
       return toast.error('Tipe pembayaran wajib dipilih!');
     }
@@ -83,8 +91,9 @@ const PaymentMethods = () => {
     setIsSubmitting(true);
     try {
       const payload = {
-        ...formData,
         name: trimmedName,
+        type: formData.type,
+        is_active: formData.is_active,
       };
       if (formData.id) {
         await api.put(`/payment-methods/${formData.id}`, payload);
@@ -94,7 +103,7 @@ const PaymentMethods = () => {
         toast.success('Metode pembayaran berhasil ditambahkan');
       }
       fetchPaymentMethods();
-      closeModal();
+      resetAndCloseModal();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Terjadi kesalahan saat menyimpan data');
       console.error(error);
@@ -303,6 +312,8 @@ const PaymentMethods = () => {
                   <input
                     type="text"
                     required
+                    maxLength={100}
+                    disabled={isSubmitting}
                     placeholder="Contoh: QRIS / Midtrans atau EDC BCA"
                     value={formData.name}
                     onChange={(e) => setFormData({...formData, name: e.target.value})}
@@ -326,6 +337,7 @@ const PaymentMethods = () => {
                     </div>
                   ) : (
                     <CustomSelect
+                      disabled={isSubmitting}
                       value={formData.type}
                       onChange={(e) => setFormData({...formData, type: e.target.value})}
                       options={[
@@ -348,11 +360,12 @@ const PaymentMethods = () => {
                   <input
                     type="checkbox"
                     id="is_active"
+                    disabled={isSubmitting}
                     checked={formData.is_active}
                     onChange={(e) => setFormData({...formData, is_active: e.target.checked})}
-                    style={{ width: '16px', height: '16px', accentColor: 'var(--accent)', cursor: 'pointer' }}
+                    style={{ width: '16px', height: '16px', accentColor: 'var(--accent)', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
                   />
-                  <label htmlFor="is_active" style={{ fontSize: '13.5px', fontWeight: 500, cursor: 'pointer' }}>Aktif (Tersedia untuk kasir)</label>
+                  <label htmlFor="is_active" style={{ fontSize: '13.5px', fontWeight: 500, cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.65 : 1 }}>Aktif (Tersedia untuk kasir)</label>
                 </div>
               </div>
 

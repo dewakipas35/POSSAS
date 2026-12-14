@@ -24,6 +24,33 @@ import useAutoRefresh from '../../hooks/useAutoRefresh';
 import Pagination from '../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 
+const DEFAULT_SUMMARY = {
+  store: {
+    name: '',
+    payout_bank_name: '',
+    payout_account_number: '',
+    payout_account_holder: '',
+    is_bank_ready: false,
+  },
+  financials: {
+    gross_qris_sales: 0,
+    qris_returns: 0,
+    net_sales_gross: 0,
+    mdr_fee_percent: 0.7,
+    mdr_fee_total: 0,
+    platform_fee_percent: 0.3,
+    platform_fee_total: 0,
+    net_qris_earned: 0,
+    available_balance: 0,
+    pending_amount: 0,
+    completed_amount: 0,
+    min_payout_threshold: 50000,
+    payout_admin_fee: 2500,
+    store_custom_gross: 0,
+    store_custom_net: 0,
+  }
+};
+
 const Payouts = () => {
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -34,31 +61,7 @@ const Payouts = () => {
   const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
   const [customWithdrawAmount, setCustomWithdrawAmount] = useState('');
   
-  const [summary, setSummary] = useState({
-    store: {
-      name: '',
-      payout_bank_name: '',
-      payout_account_number: '',
-      payout_account_holder: '',
-      is_bank_ready: false,
-    },
-    financials: {
-      gross_qris_sales: 0,
-      qris_returns: 0,
-      net_sales_gross: 0,
-      mdr_fee_percent: 0.7,
-      mdr_fee_total: 0,
-      platform_fee_percent: 0.3,
-      platform_fee_total: 0,
-      net_qris_earned: 0,
-      available_balance: 0,
-      pending_amount: 0,
-      completed_amount: 0,
-      min_payout_threshold: 50000,
-      store_custom_gross: 0,
-      store_custom_net: 0,
-    }
-  });
+  const [summary, setSummary] = useState(DEFAULT_SUMMARY);
 
   const [history, setHistory] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -73,8 +76,13 @@ const Payouts = () => {
         api.get('/payouts/history')
       ]);
 
-      if (sumRes.data) setSummary(sumRes.data);
-      if (histRes.data?.data) setHistory(histRes.data.data);
+      if (sumRes.data && typeof sumRes.data === 'object') {
+        setSummary({
+          store: { ...DEFAULT_SUMMARY.store, ...(sumRes.data.store || {}) },
+          financials: { ...DEFAULT_SUMMARY.financials, ...(sumRes.data.financials || {}) },
+        });
+      }
+      if (Array.isArray(histRes.data?.data)) setHistory(histRes.data.data);
     } catch (e) {
       if (!silent) toast.error('Gagal memuat data pencairan dana');
     } finally {
@@ -89,29 +97,40 @@ const Payouts = () => {
   useAutoRefresh(fetchData, 15000);
 
   const handleOpenModal = () => {
-    if (!summary.store.is_bank_ready) {
+    const minThreshold = Number(summary.financials?.min_payout_threshold ?? 50000);
+    const availableBalance = Number(summary.financials?.available_balance || 0);
+    if (!summary.store?.is_bank_ready) {
       toast.error('Silakan lengkapi informasi rekening pencairan bank di menu Pengaturan Toko terlebih dahulu.');
       return;
     }
-    if (summary.financials.available_balance < summary.financials.min_payout_threshold) {
-      toast.error(`Saldo QRIS minimal untuk penarikan adalah Rp ${summary.financials.min_payout_threshold.toLocaleString('id-ID')}`);
+    if (availableBalance < minThreshold) {
+      toast.error(`Saldo QRIS minimal untuk penarikan adalah Rp ${minThreshold.toLocaleString('id-ID')}`);
       return;
     }
-    const maxAmount = Math.floor(summary.financials.available_balance || 0);
+    const maxAmount = Math.floor(availableBalance);
     setWithdrawAmount(maxAmount.toString());
     setIsModalOpen(true);
   };
 
   const handleWithdrawSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const amount = parseFloat(withdrawAmount);
+    const minThreshold = Number(summary.financials?.min_payout_threshold ?? 50000);
+    const availableBalance = Number(summary.financials?.available_balance || 0);
+    const adminFee = Number(summary.financials?.payout_admin_fee ?? 2500);
 
-    if (!amount || amount < summary.financials.min_payout_threshold) {
-      toast.error(`Nominal minimal penarikan adalah Rp ${summary.financials.min_payout_threshold.toLocaleString('id-ID')}`);
+    if (!Number.isFinite(amount) || amount < minThreshold) {
+      toast.error(`Nominal minimal penarikan adalah Rp ${minThreshold.toLocaleString('id-ID')}`);
       return;
     }
 
-    if (amount > summary.financials.available_balance) {
+    if (amount <= adminFee) {
+      toast.error(`Nominal penarikan harus lebih besar dari biaya admin (Rp ${adminFee.toLocaleString('id-ID')})`);
+      return;
+    }
+
+    if (amount > availableBalance) {
       toast.error('Nominal melebihi saldo QRIS yang tersedia.');
       return;
     }
@@ -130,11 +149,11 @@ const Payouts = () => {
   };
 
   const handleOpenCustomModal = () => {
-    if (!summary.store.is_bank_ready) {
+    if (!summary.store?.is_bank_ready) {
       toast.error('Silakan lengkapi informasi rekening pencairan bank di menu Pengaturan Toko terlebih dahulu.');
       return;
     }
-    const maxAmount = Math.floor(summary.financials.store_custom_net || 0);
+    const maxAmount = Math.floor(Number(summary.financials?.store_custom_net || 0));
     if (maxAmount < 10000) {
       toast.error('Saldo Midtrans Mandiri minimal untuk pencairan adalah Rp 10.000');
       return;
@@ -145,14 +164,16 @@ const Payouts = () => {
 
   const handleCustomWithdrawSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const amount = parseFloat(customWithdrawAmount);
+    const customNet = Number(summary.financials?.store_custom_net || 0);
 
-    if (!amount || amount < 10000) {
+    if (!Number.isFinite(amount) || amount < 10000) {
       toast.error('Nominal minimal pencairan adalah Rp 10.000');
       return;
     }
 
-    if (amount > (summary.financials.store_custom_net || 0)) {
+    if (amount > customNet) {
       toast.error('Nominal melebihi Saldo Midtrans Mandiri yang tersedia.');
       return;
     }
@@ -218,6 +239,14 @@ const Payouts = () => {
     );
   });
 
+  const totalPages = Math.max(1, Math.ceil(filteredHistory.length / itemsPerPage));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const paginatedHistory = filteredHistory.slice(
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage
@@ -281,26 +310,26 @@ const Payouts = () => {
               <Coins size={16} style={{ color: 'var(--purple)' }} />
             </div>
             <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--purple)', letterSpacing: '-0.02em', marginTop: '4px' }}>
-              Rp {summary.financials.available_balance.toLocaleString('id-ID')}
+              Rp {Number(summary.financials.available_balance || 0).toLocaleString('id-ID')}
             </div>
             <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Min. tarik Rp {summary.financials.min_payout_threshold.toLocaleString('id-ID')}
+              Min. tarik Rp {Number(summary.financials.min_payout_threshold || 0).toLocaleString('id-ID')}
             </div>
           </div>
 
           <button
             type="button"
             onClick={handleOpenModal}
-            disabled={!summary.store.is_bank_ready || summary.financials.available_balance < summary.financials.min_payout_threshold}
+            disabled={!summary.store.is_bank_ready || Number(summary.financials.available_balance || 0) < Number(summary.financials.min_payout_threshold || 0)}
             className="btn-primary"
             style={{
               marginTop: '10px',
               width: '100%',
               justifyContent: 'center',
-              backgroundColor: summary.store.is_bank_ready && summary.financials.available_balance >= summary.financials.min_payout_threshold ? 'var(--purple)' : 'var(--bg-hover)',
-              borderColor: summary.store.is_bank_ready && summary.financials.available_balance >= summary.financials.min_payout_threshold ? 'var(--purple)' : 'var(--border)',
-              color: summary.store.is_bank_ready && summary.financials.available_balance >= summary.financials.min_payout_threshold ? '#ffffff' : 'var(--text-muted)',
-              cursor: summary.store.is_bank_ready && summary.financials.available_balance >= summary.financials.min_payout_threshold ? 'pointer' : 'not-allowed',
+              backgroundColor: summary.store.is_bank_ready && Number(summary.financials.available_balance || 0) >= Number(summary.financials.min_payout_threshold || 0) ? 'var(--purple)' : 'var(--bg-hover)',
+              borderColor: summary.store.is_bank_ready && Number(summary.financials.available_balance || 0) >= Number(summary.financials.min_payout_threshold || 0) ? 'var(--purple)' : 'var(--border)',
+              color: summary.store.is_bank_ready && Number(summary.financials.available_balance || 0) >= Number(summary.financials.min_payout_threshold || 0) ? '#ffffff' : 'var(--text-muted)',
+              cursor: summary.store.is_bank_ready && Number(summary.financials.available_balance || 0) >= Number(summary.financials.min_payout_threshold || 0) ? 'pointer' : 'not-allowed',
               height: '32px',
               fontSize: '12px'
             }}
@@ -318,7 +347,7 @@ const Payouts = () => {
               <Banknote size={16} style={{ color: 'var(--success)' }} />
             </div>
             <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--success)', letterSpacing: '-0.02em', marginTop: '4px' }}>
-              Rp {(summary.financials.store_custom_net || 0).toLocaleString('id-ID')}
+              Rp {Number(summary.financials.store_custom_net || 0).toLocaleString('id-ID')}
             </div>
             <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
               Dana di akun Midtrans Anda
@@ -328,16 +357,16 @@ const Payouts = () => {
           <button
             type="button"
             onClick={handleOpenCustomModal}
-            disabled={!summary.store.is_bank_ready || (summary.financials.store_custom_net || 0) < 10000}
+            disabled={!summary.store.is_bank_ready || Number(summary.financials.store_custom_net || 0) < 10000}
             className="btn-primary"
             style={{
               marginTop: '10px',
               width: '100%',
               justifyContent: 'center',
-              backgroundColor: summary.store.is_bank_ready && (summary.financials.store_custom_net || 0) >= 10000 ? 'var(--success)' : 'var(--bg-hover)',
-              borderColor: summary.store.is_bank_ready && (summary.financials.store_custom_net || 0) >= 10000 ? 'var(--success)' : 'var(--border)',
-              color: summary.store.is_bank_ready && (summary.financials.store_custom_net || 0) >= 10000 ? '#ffffff' : 'var(--text-muted)',
-              cursor: summary.store.is_bank_ready && (summary.financials.store_custom_net || 0) >= 10000 ? 'pointer' : 'not-allowed',
+              backgroundColor: summary.store.is_bank_ready && Number(summary.financials.store_custom_net || 0) >= 10000 ? 'var(--success)' : 'var(--bg-hover)',
+              borderColor: summary.store.is_bank_ready && Number(summary.financials.store_custom_net || 0) >= 10000 ? 'var(--success)' : 'var(--border)',
+              color: summary.store.is_bank_ready && Number(summary.financials.store_custom_net || 0) >= 10000 ? '#ffffff' : 'var(--text-muted)',
+              cursor: summary.store.is_bank_ready && Number(summary.financials.store_custom_net || 0) >= 10000 ? 'pointer' : 'not-allowed',
               height: '32px',
               fontSize: '12px'
             }}
@@ -354,7 +383,7 @@ const Payouts = () => {
             <Clock size={16} style={{ color: 'var(--warning)' }} />
           </div>
           <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--warning)', letterSpacing: '-0.02em' }}>
-            Rp {summary.financials.pending_amount.toLocaleString('id-ID')}
+            Rp {Number(summary.financials.pending_amount || 0).toLocaleString('id-ID')}
           </div>
           <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
             Menunggu transfer dari Developer
@@ -368,7 +397,7 @@ const Payouts = () => {
             <CheckCircle2 size={16} style={{ color: 'var(--accent)' }} />
           </div>
           <div className="kpi-value" style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.02em' }}>
-            Rp {summary.financials.completed_amount.toLocaleString('id-ID')}
+            Rp {Number(summary.financials.completed_amount || 0).toLocaleString('id-ID')}
           </div>
           <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
             Akumulasi payout berhasil
@@ -425,16 +454,16 @@ const Payouts = () => {
           <div style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border)', padding: '10px 14px', borderRadius: '10px' }}>
             <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Omzet QRIS Platform (Kotor)</div>
             <div className="tabular-nums" style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--text-main)', marginTop: '2px' }}>
-              Rp {(summary.financials.gross_qris_sales || 0).toLocaleString('id-ID')}
+              Rp {Number(summary.financials.gross_qris_sales || 0).toLocaleString('id-ID')}
             </div>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>Total Transaksi Masuk</div>
           </div>
 
-          {(summary.financials.qris_returns > 0) && (
+          {(Number(summary.financials.qris_returns || 0) > 0) && (
             <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)', padding: '10px 14px', borderRadius: '10px' }}>
               <div style={{ fontSize: '0.74rem', color: 'var(--danger)', fontWeight: 600 }}>Retur Penjualan</div>
               <div className="tabular-nums" style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--danger)', marginTop: '2px' }}>
-                -Rp {(summary.financials.qris_returns || 0).toLocaleString('id-ID')}
+                -Rp {Number(summary.financials.qris_returns || 0).toLocaleString('id-ID')}
               </div>
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>Refund / Dibatalkan Kasir</div>
             </div>
@@ -443,7 +472,7 @@ const Payouts = () => {
           <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)', padding: '10px 14px', borderRadius: '10px' }}>
             <div style={{ fontSize: '0.74rem', color: 'var(--danger)', fontWeight: 600 }}>MDR Midtrans / BI ({summary.financials.mdr_fee_percent ?? 0.7}%)</div>
             <div className="tabular-nums" style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--danger)', marginTop: '2px' }}>
-              -Rp {(summary.financials.mdr_fee_total ?? Math.round(((summary.financials.gross_qris_sales || 0) - (summary.financials.qris_returns || 0)) * (summary.financials.mdr_fee_percent ?? 0.7) / 100)).toLocaleString('id-ID')}
+              -Rp {Number(summary.financials.mdr_fee_total ?? Math.round((Number(summary.financials.gross_qris_sales || 0) - Number(summary.financials.qris_returns || 0)) * Number(summary.financials.mdr_fee_percent ?? 0.7) / 100)).toLocaleString('id-ID')}
             </div>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>Jaringan Bank Indonesia</div>
           </div>
@@ -451,15 +480,15 @@ const Payouts = () => {
           <div style={{ background: 'var(--purple-soft)', border: '1px solid var(--purple-border)', padding: '10px 14px', borderRadius: '10px' }}>
             <div style={{ fontSize: '0.74rem', color: 'var(--purple)', fontWeight: 600 }}>Layanan POS ({summary.financials.platform_fee_percent ?? 0.3}%)</div>
             <div className="tabular-nums" style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--purple)', marginTop: '2px' }}>
-              -Rp {(summary.financials.platform_fee_total ?? Math.round(((summary.financials.gross_qris_sales || 0) - (summary.financials.qris_returns || 0)) * (summary.financials.platform_fee_percent ?? 0.3) / 100)).toLocaleString('id-ID')}
+              -Rp {Number(summary.financials.platform_fee_total ?? Math.round((Number(summary.financials.gross_qris_sales || 0) - Number(summary.financials.qris_returns || 0)) * Number(summary.financials.platform_fee_percent ?? 0.3) / 100)).toLocaleString('id-ID')}
             </div>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>Server & Sistem Kasir</div>
           </div>
 
           <div style={{ background: 'var(--success-soft)', border: '1px solid var(--success-border)', padding: '10px 14px', borderRadius: '10px' }}>
-            <div style={{ fontSize: '0.74rem', color: 'var(--success)', fontWeight: 700 }}>Bersih Milik Toko ({(100 - (summary.financials.mdr_fee_percent ?? 0.7) - (summary.financials.platform_fee_percent ?? 0.3)).toFixed(1)}%)</div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--success)', fontWeight: 700 }}>Bersih Milik Toko ({(100 - Number(summary.financials.mdr_fee_percent ?? 0.7) - Number(summary.financials.platform_fee_percent ?? 0.3)).toFixed(1)}%)</div>
             <div className="tabular-nums" style={{ fontSize: '1.02rem', fontWeight: 800, color: 'var(--success)', marginTop: '2px' }}>
-              Rp {(summary.financials.net_qris_earned || 0).toLocaleString('id-ID')}
+              Rp {Number(summary.financials.net_qris_earned || 0).toLocaleString('id-ID')}
             </div>
             <div style={{ fontSize: '0.7rem', color: 'var(--success)', marginTop: '2px' }}>Siap Ditransfer ke Bank</div>
           </div>
@@ -472,7 +501,7 @@ const Payouts = () => {
             <span><b>Midtrans Mandiri Toko:</b> Seluruh transaksi via akun Midtrans toko Anda <b>100% BEBAS BIAYA PLATFORM (Fee Platform Rp 0)</b>.</span>
           </div>
           <div className="tabular-nums" style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
-            Omzet Mandiri Anda: <b style={{ color: 'var(--success)' }}>Rp {(summary.financials.store_custom_net || 0).toLocaleString('id-ID')}</b>
+            Omzet Mandiri Anda: <b style={{ color: 'var(--success)' }}>Rp {Number(summary.financials.store_custom_net || 0).toLocaleString('id-ID')}</b>
           </div>
         </div>
       </div>
@@ -546,13 +575,13 @@ const Payouts = () => {
                     </td>
                     <td className="dt-num">
                       <div style={{ fontWeight: 700, color: 'var(--text-main)' }}>
-                        Rp {parseFloat(item.amount).toLocaleString('id-ID')}
+                        Rp {Number(item.amount || 0).toLocaleString('id-ID')}
                       </div>
                       <div style={{ fontSize: '11.5px', color: 'var(--success)', fontWeight: 600, marginTop: '2px' }}>
-                        Diterima: Rp {parseFloat(item.net_amount || (item.amount - (item.fee_amount || 0))).toLocaleString('id-ID')}
-                        {parseFloat(item.fee_amount || 0) > 0 && (
+                        Diterima: Rp {Number(item.net_amount ?? (Number(item.amount || 0) - Number(item.fee_amount || 0))).toLocaleString('id-ID')}
+                        {Number(item.fee_amount || 0) > 0 && (
                           <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: '4px' }}>
-                            (Admin: Rp {parseFloat(item.fee_amount).toLocaleString('id-ID')})
+                            (Admin: Rp {Number(item.fee_amount || 0).toLocaleString('id-ID')})
                           </span>
                         )}
                       </div>
@@ -594,7 +623,7 @@ const Payouts = () => {
 
       {/* Modal Tarik Saldo */}
       {isModalOpen && (
-        <div className="modal-overlay" onClick={() => setIsModalOpen(false)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(9, 9, 11, 0.55)', zIndex: 1050, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
+        <div className="modal-overlay" onClick={() => { if (!isSubmitting) setIsModalOpen(false); }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(9, 9, 11, 0.55)', zIndex: 1050, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
           <div className="modal-content animate-slide-up" onClick={(e) => e.stopPropagation()} style={{ backgroundColor: 'var(--bg-panel)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-xl)', padding: '1.75rem', borderRadius: '16px', width: '100%', maxWidth: '480px', position: 'relative' }}>
             <h2 style={{ margin: '0 0 1.25rem 0', fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <ArrowUpRight size={20} style={{ color: 'var(--success)' }} />
@@ -640,21 +669,22 @@ const Payouts = () => {
                 <input
                   type="number"
                   required
+                  disabled={isSubmitting}
                   step="1"
-                  min={Math.floor(summary.financials.min_payout_threshold)}
-                  max={Math.floor(summary.financials.available_balance)}
+                  min={Math.floor(Number(summary.financials.min_payout_threshold || 0))}
+                  max={Math.floor(Number(summary.financials.available_balance || 0))}
                   value={withdrawAmount}
                   onChange={e => setWithdrawAmount(e.target.value)}
                   className="premium-input tabular-nums"
                   style={{ fontSize: '1.15rem', fontWeight: 700 }}
                 />
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                  <span>Min: Rp {Math.floor(summary.financials.min_payout_threshold).toLocaleString('id-ID')}</span>
+                  <span>Min: Rp {Math.floor(Number(summary.financials.min_payout_threshold || 0)).toLocaleString('id-ID')}</span>
                   <span
-                    style={{ cursor: 'pointer', color: 'var(--accent)', fontWeight: 700 }}
-                    onClick={() => setWithdrawAmount(Math.floor(summary.financials.available_balance).toString())}
+                    style={{ cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.6 : 1, color: 'var(--accent)', fontWeight: 700 }}
+                    onClick={() => { if (!isSubmitting) setWithdrawAmount(Math.floor(Number(summary.financials.available_balance || 0)).toString()); }}
                   >
-                    Tarik Semua (Rp {Math.floor(summary.financials.available_balance).toLocaleString('id-ID')})
+                    Tarik Semua (Rp {Math.floor(Number(summary.financials.available_balance || 0)).toLocaleString('id-ID')})
                   </span>
                 </div>
               </div>
@@ -681,22 +711,22 @@ const Payouts = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                   <span>Biaya Admin Transfer Bank:</span>
                   <span className="tabular-nums" style={{ fontWeight: 700, color: 'var(--danger)' }}>
-                    -Rp {(summary.financials.payout_admin_fee ?? 2500).toLocaleString('id-ID')}
+                    -Rp {Number(summary.financials.payout_admin_fee ?? 2500).toLocaleString('id-ID')}
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', paddingTop: '6px', borderTop: '1px dashed var(--border)' }}>
                   <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>Total Bersih Masuk Rekening:</span>
                   <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--success)', fontSize: '1.02rem' }}>
-                    Rp {Math.max(0, Number(withdrawAmount || 0) - (summary.financials.payout_admin_fee ?? 2500)).toLocaleString('id-ID')}
+                    Rp {Math.max(0, Number(withdrawAmount || 0) - Number(summary.financials.payout_admin_fee ?? 2500)).toLocaleString('id-ID')}
                   </span>
                 </div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px', lineHeight: '1.4' }}>
-                  * Biaya admin transfer bank sebesar Rp {(summary.financials.payout_admin_fee ?? 2500).toLocaleString('id-ID')} per transaksi penarikan.
+                  * Biaya admin transfer bank sebesar Rp {Number(summary.financials.payout_admin_fee ?? 2500).toLocaleString('id-ID')} per transaksi penarikan.
                 </div>
               </div>
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '0.5rem' }}>
-                <button type="button" onClick={() => setIsModalOpen(false)} className="btn-outline" style={{ flex: 1, justifyContent: 'center' }} disabled={isSubmitting}>Batal</button>
+                <button type="button" onClick={() => { if (!isSubmitting) setIsModalOpen(false); }} className="btn-outline" style={{ flex: 1, justifyContent: 'center' }} disabled={isSubmitting}>Batal</button>
                 <button type="submit" className="btn-primary" style={{ flex: 1, justifyContent: 'center', backgroundColor: 'var(--success)', borderColor: 'var(--success)' }} disabled={isSubmitting}>
                   {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <ArrowUpRight size={16} />}
                   <span>{isSubmitting ? 'Memproses...' : 'Konfirmasi Tarik'}</span>
@@ -709,7 +739,7 @@ const Payouts = () => {
 
       {/* Modal Pencairan Saldo Midtrans Mandiri */}
       {isCustomModalOpen && (
-        <div className="modal-overlay" onClick={() => setIsCustomModalOpen(false)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(9, 9, 11, 0.55)', zIndex: 1050, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
+        <div className="modal-overlay" onClick={() => { if (!isSubmitting) setIsCustomModalOpen(false); }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(9, 9, 11, 0.55)', zIndex: 1050, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
           <div className="modal-content animate-slide-up" onClick={(e) => e.stopPropagation()} style={{ backgroundColor: 'var(--bg-panel)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-xl)', padding: '1.75rem', borderRadius: '16px', width: '100%', maxWidth: '480px', position: 'relative' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '1.25rem' }}>
               <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: 'var(--success-soft)', color: 'var(--success)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -769,9 +799,10 @@ const Payouts = () => {
                 <input
                   type="number"
                   required
+                  disabled={isSubmitting}
                   step="1"
                   min={10000}
-                  max={Math.floor(summary.financials.store_custom_net || 0)}
+                  max={Math.floor(Number(summary.financials.store_custom_net || 0))}
                   value={customWithdrawAmount}
                   onChange={e => setCustomWithdrawAmount(e.target.value)}
                   className="premium-input tabular-nums"
@@ -780,10 +811,10 @@ const Payouts = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                   <span>Min: Rp 10.000</span>
                   <span
-                    style={{ cursor: 'pointer', color: 'var(--success)', fontWeight: 700 }}
-                    onClick={() => setCustomWithdrawAmount(Math.floor(summary.financials.store_custom_net || 0).toString())}
+                    style={{ cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.6 : 1, color: 'var(--success)', fontWeight: 700 }}
+                    onClick={() => { if (!isSubmitting) setCustomWithdrawAmount(Math.floor(Number(summary.financials.store_custom_net || 0)).toString()); }}
                   >
-                    Cairkan Semua (Rp {Math.floor(summary.financials.store_custom_net || 0).toLocaleString('id-ID')})
+                    Cairkan Semua (Rp {Math.floor(Number(summary.financials.store_custom_net || 0)).toLocaleString('id-ID')})
                   </span>
                 </div>
               </div>
@@ -825,7 +856,7 @@ const Payouts = () => {
               </div>
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '0.5rem' }}>
-                <button type="button" onClick={() => setIsCustomModalOpen(false)} className="btn-outline" style={{ flex: 1, justifyContent: 'center' }} disabled={isSubmitting}>Batal</button>
+                <button type="button" onClick={() => { if (!isSubmitting) setIsCustomModalOpen(false); }} className="btn-outline" style={{ flex: 1, justifyContent: 'center' }} disabled={isSubmitting}>Batal</button>
                 <button type="submit" className="btn-primary" style={{ flex: 1, justifyContent: 'center', backgroundColor: 'var(--success)', borderColor: 'var(--success)' }} disabled={isSubmitting}>
                   {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <Zap size={16} />}
                   <span>{isSubmitting ? 'Mengeksekusi...' : 'Konfirmasi Pencairan'}</span>

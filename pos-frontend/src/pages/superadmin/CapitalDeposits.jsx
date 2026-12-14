@@ -83,8 +83,13 @@ const CapitalDeposits = () => {
         setIsModalOpen(true);
     };
 
-    const handleCloseModal = () => {
+    const resetAndCloseModal = () => {
         setIsModalOpen(false);
+    };
+
+    const handleCloseModal = () => {
+        if (isSubmitting) return;
+        resetAndCloseModal();
     };
 
     const handleBankChange = (bankId) => {
@@ -100,8 +105,13 @@ const CapitalDeposits = () => {
         
         if (isSubmitting) return;
 
-        if (!amountNumber || amountNumber <= 0) {
+        if (!Number.isFinite(amountNumber) || amountNumber <= 0) {
             toast.error('Masukkan nominal yang valid');
+            return;
+        }
+
+        if (amountNumber > 999999999999) {
+            toast.error('Nominal melebihi batas maksimal yang diizinkan');
             return;
         }
 
@@ -186,7 +196,7 @@ const CapitalDeposits = () => {
             }
 
             fetchData();
-            handleCloseModal();
+            resetAndCloseModal();
         } catch (error) {
             const errorMsg = error.response?.data?.message || 'Gagal memproses transaksi modal';
             toast.error(errorMsg, { duration: 4000 });
@@ -207,6 +217,7 @@ const CapitalDeposits = () => {
     const formatDate = (dateString) => {
         if (!dateString) return '-';
         const date = new Date(dateString);
+        if (isNaN(date.getTime())) return '-';
         return new Intl.DateTimeFormat('id-ID', {
             day: '2-digit',
             month: 'short',
@@ -225,6 +236,14 @@ const CapitalDeposits = () => {
 
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
+    const totalPages = Math.max(1, Math.ceil(filteredDeposits.length / itemsPerPage));
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
+
     const paginatedData = filteredDeposits.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
     return (
@@ -469,6 +488,15 @@ const CapitalDeposits = () => {
                     }
                 }
 
+                const maxQuickAmount =
+                    actionType === 'tarik'
+                        ? Math.max(0, Math.min(sourceBalance, modalBalance))
+                        : sourceBalance;
+                const isOverSource = (actionType === 'mutasi' || actionType === 'tarik') && amountNumber > sourceBalance;
+                const isOverEquity = actionType === 'tarik' && Boolean(equityAccount) && amountNumber > modalBalance;
+                const isOverMaxAmount = amountNumber > 999999999999;
+                const isSubmitDisabled = isSubmitting || amountNumber <= 0 || isOverSource || isOverEquity || isOverMaxAmount;
+
                 return (
                     <div
                         className="modal-overlay"
@@ -549,6 +577,7 @@ const CapitalDeposits = () => {
                                             {/* Kartu 1: Suntik Modal */}
                                             <button
                                                 type="button"
+                                                disabled={isSubmitting}
                                                 onClick={() => setActionType('suntik')}
                                                 style={{
                                                     display: 'flex',
@@ -559,7 +588,8 @@ const CapitalDeposits = () => {
                                                     borderRadius: '12px',
                                                     border: actionType === 'suntik' ? '2px solid var(--success)' : '1px solid var(--border)',
                                                     backgroundColor: actionType === 'suntik' ? 'rgba(34, 197, 94, 0.08)' : 'var(--bg-main)',
-                                                    cursor: 'pointer',
+                                                    cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                    opacity: isSubmitting ? 0.65 : 1,
                                                     transition: 'all 0.2s ease',
                                                 }}
                                             >
@@ -587,6 +617,7 @@ const CapitalDeposits = () => {
                                             {/* Kartu 2: Tarik Modal */}
                                             <button
                                                 type="button"
+                                                disabled={isSubmitting}
                                                 onClick={() => setActionType('tarik')}
                                                 style={{
                                                     display: 'flex',
@@ -597,7 +628,8 @@ const CapitalDeposits = () => {
                                                     borderRadius: '12px',
                                                     border: actionType === 'tarik' ? '2px solid var(--danger)' : '1px solid var(--border)',
                                                     backgroundColor: actionType === 'tarik' ? 'rgba(239, 68, 68, 0.08)' : 'var(--bg-main)',
-                                                    cursor: 'pointer',
+                                                    cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                    opacity: isSubmitting ? 0.65 : 1,
                                                     transition: 'all 0.2s ease',
                                                 }}
                                             >
@@ -626,6 +658,7 @@ const CapitalDeposits = () => {
                                             {bankAccounts.length > 0 && (
                                                 <button
                                                     type="button"
+                                                    disabled={isSubmitting}
                                                     onClick={() => setActionType('mutasi')}
                                                     style={{
                                                         display: 'flex',
@@ -636,7 +669,8 @@ const CapitalDeposits = () => {
                                                         borderRadius: '12px',
                                                         border: actionType === 'mutasi' ? '2px solid var(--accent)' : '1px solid var(--border)',
                                                         backgroundColor: actionType === 'mutasi' ? 'rgba(59, 130, 246, 0.08)' : 'var(--bg-main)',
-                                                        cursor: 'pointer',
+                                                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                        opacity: isSubmitting ? 0.65 : 1,
                                                         transition: 'all 0.2s ease',
                                                     }}
                                                 >
@@ -678,6 +712,7 @@ const CapitalDeposits = () => {
                                                 {/* Kas Laci Kasir */}
                                                 <button
                                                     type="button"
+                                                    disabled={isSubmitting}
                                                     onClick={() => setCapitalTargetAccountId(kasFisikAccount?.id)}
                                                     style={{
                                                         display: 'flex',
@@ -688,7 +723,8 @@ const CapitalDeposits = () => {
                                                         borderRadius: '10px',
                                                         border: String(capitalTargetAccount?.id) === String(kasFisikAccount?.id) ? '2px solid var(--success)' : '1px solid var(--border)',
                                                         backgroundColor: String(capitalTargetAccount?.id) === String(kasFisikAccount?.id) ? 'rgba(34, 197, 94, 0.08)' : 'var(--bg-panel)',
-                                                        cursor: 'pointer',
+                                                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                        opacity: isSubmitting ? 0.65 : 1,
                                                         transition: 'all 0.2s ease'
                                                     }}
                                                 >
@@ -706,6 +742,7 @@ const CapitalDeposits = () => {
                                                     <button
                                                         key={b.id}
                                                         type="button"
+                                                        disabled={isSubmitting}
                                                         onClick={() => setCapitalTargetAccountId(b.id)}
                                                         style={{
                                                             display: 'flex',
@@ -716,7 +753,8 @@ const CapitalDeposits = () => {
                                                             borderRadius: '10px',
                                                             border: String(capitalTargetAccount?.id) === String(b.id) ? '2px solid var(--success)' : '1px solid var(--border)',
                                                             backgroundColor: String(capitalTargetAccount?.id) === String(b.id) ? 'rgba(34, 197, 94, 0.08)' : 'var(--bg-panel)',
-                                                            cursor: 'pointer',
+                                                            cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                            opacity: isSubmitting ? 0.65 : 1,
                                                             transition: 'all 0.2s ease'
                                                         }}
                                                     >
@@ -747,6 +785,7 @@ const CapitalDeposits = () => {
                                                 {/* Kas Laci Kasir */}
                                                 <button
                                                     type="button"
+                                                    disabled={isSubmitting}
                                                     onClick={() => setCapitalTargetAccountId(kasFisikAccount?.id)}
                                                     style={{
                                                         display: 'flex',
@@ -757,7 +796,8 @@ const CapitalDeposits = () => {
                                                         borderRadius: '10px',
                                                         border: String(capitalTargetAccount?.id) === String(kasFisikAccount?.id) ? '2px solid var(--danger)' : '1px solid var(--border)',
                                                         backgroundColor: String(capitalTargetAccount?.id) === String(kasFisikAccount?.id) ? 'rgba(239, 68, 68, 0.08)' : 'var(--bg-panel)',
-                                                        cursor: 'pointer',
+                                                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                        opacity: isSubmitting ? 0.65 : 1,
                                                         transition: 'all 0.2s ease'
                                                     }}
                                                 >
@@ -775,6 +815,7 @@ const CapitalDeposits = () => {
                                                     <button
                                                         key={b.id}
                                                         type="button"
+                                                        disabled={isSubmitting}
                                                         onClick={() => setCapitalTargetAccountId(b.id)}
                                                         style={{
                                                             display: 'flex',
@@ -785,7 +826,8 @@ const CapitalDeposits = () => {
                                                             borderRadius: '10px',
                                                             border: String(capitalTargetAccount?.id) === String(b.id) ? '2px solid var(--danger)' : '1px solid var(--border)',
                                                             backgroundColor: String(capitalTargetAccount?.id) === String(b.id) ? 'rgba(239, 68, 68, 0.08)' : 'var(--bg-panel)',
-                                                            cursor: 'pointer',
+                                                            cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                            opacity: isSubmitting ? 0.65 : 1,
                                                             transition: 'all 0.2s ease'
                                                         }}
                                                     >
@@ -814,14 +856,18 @@ const CapitalDeposits = () => {
                                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
                                                     
                                                     {/* Opsi A: Setor Kas Laci ke Bank */}
-                                                    <div
+                                                    <button
+                                                        type="button"
+                                                        disabled={isSubmitting}
                                                         onClick={() => setMutasiDirection('kas_to_bank')}
                                                         style={{
+                                                            textAlign: 'left',
                                                             padding: '0.85rem 0.75rem',
                                                             borderRadius: '10px',
                                                             border: mutasiDirection === 'kas_to_bank' ? '2px solid var(--accent)' : '1px solid var(--border)',
                                                             backgroundColor: mutasiDirection === 'kas_to_bank' ? 'rgba(59, 130, 246, 0.08)' : 'var(--bg-panel)',
-                                                            cursor: 'pointer',
+                                                            cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                            opacity: isSubmitting ? 0.65 : 1,
                                                             transition: 'all 0.2s ease'
                                                         }}
                                                     >
@@ -837,17 +883,21 @@ const CapitalDeposits = () => {
                                                         <div style={{ fontSize: '0.68rem', fontWeight: '600', color: 'var(--text-muted)', marginTop: '6px', paddingTop: '4px', borderTop: '1px dashed var(--border)' }}>
                                                             Dari: Laci ({formatCurrency(kasBalance)})
                                                         </div>
-                                                    </div>
+                                                    </button>
 
                                                     {/* Opsi B: Ambil Bank untuk Kasir Laci */}
-                                                    <div
+                                                    <button
+                                                        type="button"
+                                                        disabled={isSubmitting}
                                                         onClick={() => setMutasiDirection('bank_to_kas')}
                                                         style={{
+                                                            textAlign: 'left',
                                                             padding: '0.85rem 0.75rem',
                                                             borderRadius: '10px',
                                                             border: mutasiDirection === 'bank_to_kas' ? '2px solid var(--accent)' : '1px solid var(--border)',
                                                             backgroundColor: mutasiDirection === 'bank_to_kas' ? 'rgba(59, 130, 246, 0.08)' : 'var(--bg-panel)',
-                                                            cursor: 'pointer',
+                                                            cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                            opacity: isSubmitting ? 0.65 : 1,
                                                             transition: 'all 0.2s ease'
                                                         }}
                                                     >
@@ -868,7 +918,7 @@ const CapitalDeposits = () => {
                                                                 </>
                                                             ) : `Dari: Bank (${formatCurrency(activeBank?.balance || 0)})`}
                                                         </div>
-                                                    </div>
+                                                    </button>
 
                                                 </div>
                                             </div>
@@ -880,6 +930,7 @@ const CapitalDeposits = () => {
                                                         Rekening Bank Toko yang Terkait:
                                                     </label>
                                                     <CustomSelect
+                                                        disabled={isSubmitting}
                                                         value={selectedBankId}
                                                         onChange={(e) => handleBankChange(e.target.value)}
                                                         options={bankAccounts.map(b => ({
@@ -909,6 +960,7 @@ const CapitalDeposits = () => {
 
                                         <CurrencyInput
                                             required
+                                            disabled={isSubmitting}
                                             value={amount}
                                             onChange={(val) => setAmount(val)}
                                             placeholder="Contoh: 100000"
@@ -920,6 +972,7 @@ const CapitalDeposits = () => {
                                                 <button
                                                     key={val}
                                                     type="button"
+                                                    disabled={isSubmitting}
                                                     onClick={() => setAmount(String(val))}
                                                     style={{
                                                         padding: '4px 10px',
@@ -929,17 +982,19 @@ const CapitalDeposits = () => {
                                                         backgroundColor: 'var(--bg-main)',
                                                         border: '1px solid var(--border)',
                                                         color: 'var(--text-main)',
-                                                        cursor: 'pointer',
+                                                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                        opacity: isSubmitting ? 0.6 : 1,
                                                         transition: 'all 0.15s ease'
                                                     }}
                                                 >
                                                     +{formatCurrency(val)}
                                                 </button>
                                             ))}
-                                            {sourceBalance > 0 && (
+                                            {maxQuickAmount > 0 && (
                                                 <button
                                                     type="button"
-                                                    onClick={() => setAmount(String(sourceBalance))}
+                                                    disabled={isSubmitting}
+                                                    onClick={() => setAmount(String(maxQuickAmount))}
                                                     style={{
                                                         padding: '4px 10px',
                                                         borderRadius: '8px',
@@ -948,11 +1003,12 @@ const CapitalDeposits = () => {
                                                         backgroundColor: 'rgba(59, 130, 246, 0.1)',
                                                         border: '1px solid rgba(59, 130, 246, 0.3)',
                                                         color: 'var(--accent)',
-                                                        cursor: 'pointer',
+                                                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                                        opacity: isSubmitting ? 0.6 : 1,
                                                         transition: 'all 0.15s ease'
                                                     }}
                                                 >
-                                                    Semua Saldo Tersedia ({formatCurrency(sourceBalance)})
+                                                    Semua Saldo Tersedia ({formatCurrency(maxQuickAmount)})
                                                 </button>
                                             )}
                                         </div>
@@ -1116,6 +1172,12 @@ const CapitalDeposits = () => {
                                                 <span>Nominal melebihi total modal pemilik yang tercatat di toko ({formatCurrency(modalBalance)})!</span>
                                             </div>
                                         )}
+                                        {isOverMaxAmount && (
+                                            <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '4px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                                <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                                                <span>Nominal melebihi batas maksimal yang diizinkan (Rp 999.999.999.999)!</span>
+                                            </div>
+                                        )}
                                     </div>
 
                                     {/* 5. Catatan / Keterangan */}
@@ -1124,6 +1186,7 @@ const CapitalDeposits = () => {
                                             Keterangan (Opsional)
                                         </label>
                                         <textarea
+                                            disabled={isSubmitting}
                                             value={description}
                                             onChange={(e) => setDescription(e.target.value)}
                                             className="premium-input"
@@ -1174,7 +1237,8 @@ const CapitalDeposits = () => {
                                             backgroundColor: 'transparent',
                                             border: '1px solid var(--border)',
                                             color: 'var(--text-main)',
-                                            cursor: 'pointer'
+                                            cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                                            opacity: isSubmitting ? 0.6 : 1
                                         }}
                                         disabled={isSubmitting}
                                     >
@@ -1190,11 +1254,11 @@ const CapitalDeposits = () => {
                                             backgroundColor: 'var(--accent)',
                                             color: '#ffffff',
                                             border: 'none',
-                                            cursor: isSubmitting ? 'not-allowed' : 'pointer',
-                                            opacity: isSubmitting ? 0.7 : 1,
+                                            cursor: isSubmitDisabled ? 'not-allowed' : 'pointer',
+                                            opacity: isSubmitDisabled ? 0.6 : 1,
                                             boxShadow: '0 4px 12px rgba(59, 130, 246, 0.25)'
                                         }}
-                                        disabled={isSubmitting}
+                                        disabled={isSubmitDisabled}
                                     >
                                         <span>{isSubmitting ? 'Menyimpan...' : 'Simpan Transaksi'}</span>
                                     </button>

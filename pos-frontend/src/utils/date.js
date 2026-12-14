@@ -65,7 +65,19 @@ export function parseLocalDate(ymd) {
  */
 export function toLocalDateTimeInputValue(value) {
   if (!value) return '';
-  const d = value instanceof Date ? value : new Date(value);
+  let d;
+  if (value instanceof Date) {
+    d = value;
+  } else {
+    const str = String(value).trim();
+    const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+    if (dateOnlyMatch) {
+      d = new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]), 0, 0);
+    } else {
+      const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(str) ? str.replace(' ', 'T') : str;
+      d = new Date(normalized);
+    }
+  }
   if (Number.isNaN(d.getTime())) return '';
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }

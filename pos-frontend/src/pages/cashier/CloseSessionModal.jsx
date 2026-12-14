@@ -3,6 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { X, AlertTriangle, ShieldCheck, Loader2 } from 'lucide-react';
 import api from '../../api';
 
+const MAX_CLOSING_BALANCE = 999999999999;
+
 const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
   const [summary, setSummary] = useState(null);
   const [closingBalance, setClosingBalance] = useState('');
@@ -10,7 +12,11 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
 
   useEffect(() => {
     if (isOpen) {
+      setSummary(null);
+      setClosingBalance('');
       fetchSummary();
+    } else {
+      setSummary(null);
       setClosingBalance('');
     }
   }, [isOpen]);
@@ -31,21 +37,24 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
   const handleClose = (e) => {
     e.preventDefault();
     if (loading) return;
-    if (!closingBalance) return toast.error('Masukkan saldo akhir fisik laci kasir.');
-    const balance = parseFloat(closingBalance);
+    if (closingBalance === '') return toast.error('Masukkan saldo akhir fisik laci kasir.');
+    const balance = Number(closingBalance);
 
-    if (isNaN(balance) || balance < 0) {
+    if (Number.isNaN(balance) || balance < 0) {
       return toast.error('Saldo fisik tidak boleh negatif');
     }
+    if (balance > MAX_CLOSING_BALANCE) {
+      return toast.error('Nominal saldo fisik maksimal Rp 999.999.999.999');
+    }
 
-    executeClose();
+    executeClose(balance);
   };
 
-  const executeClose = async () => {
+  const executeClose = async (balance) => {
     if (loading) return;
     setLoading(true);
     try {
-      await api.post('/cashier-sessions/close', { closing_balance: parseFloat(closingBalance) });
+      await api.post('/cashier-sessions/close', { closing_balance: balance });
       toast.success('Sesi berhasil ditutup!');
       onSessionClosed();
     } catch (e) {
@@ -55,9 +64,60 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
     }
   };
 
-  if (!isOpen || !summary) return null;
+  if (!isOpen) return null;
 
-  const diff = parseFloat(closingBalance || 0) - summary.expected_cash;
+  if (loading && !summary) {
+    return (
+      <div
+        className="modal-overlay"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(9, 9, 11, 0.55)',
+          zIndex: 1050,
+          display: 'flex',
+          alignItems: 'flex-start',
+          justifyContent: 'center',
+          padding: '1rem',
+          paddingTop: 'clamp(2.5rem, 8vh, 4.5rem)',
+          overflowY: 'auto',
+        }}
+      >
+        <div
+          className="animate-slide-up"
+          style={{
+            borderRadius: '14px',
+            width: '100%',
+            maxWidth: '470px',
+            background: 'var(--bg-panel)',
+            border: '1px solid var(--border)',
+            boxShadow: 'var(--shadow-xl)',
+            padding: '2.25rem 1.5rem',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '0.75rem',
+            color: 'var(--text-muted)',
+          }}
+        >
+          <Loader2 size={24} className="animate-spin" style={{ color: 'var(--accent)' }} />
+          <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-main)' }}>
+            Memuat ringkasan sesi kasir...
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!summary) return null;
+
+  const openingBalanceVal = Number(summary.opening_balance || 0);
+  const cashSalesVal = Number(summary.total_cash_sales || 0);
+  const nonCashSalesVal = Number(summary.total_non_cash_sales || 0);
+  const expensesVal = Number(summary.total_expenses || 0);
+  const returnsVal = Number(summary.total_returns || 0);
+  const expectedCashVal = Number(summary.expected_cash || 0);
+  const diff = Number(closingBalance || 0) - expectedCashVal;
 
   return (
     <div
@@ -157,24 +217,24 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: 'var(--text-muted)' }}>Saldo Awal</span>
-                <strong style={{ color: 'var(--text-main)' }}>Rp {summary.opening_balance.toLocaleString('id-ID')}</strong>
+                <strong style={{ color: 'var(--text-main)' }}>Rp {openingBalanceVal.toLocaleString('id-ID')}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: 'var(--text-muted)' }}>Penjualan (Tunai)</span>
-                <strong style={{ color: 'var(--success)' }}>+ Rp {summary.total_cash_sales.toLocaleString('id-ID')}</strong>
+                <strong style={{ color: 'var(--success)' }}>+ Rp {cashSalesVal.toLocaleString('id-ID')}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: 'var(--text-muted)' }}>Penjualan (Non-Tunai)</span>
-                <strong style={{ color: 'var(--text-main)' }}>Rp {summary.total_non_cash_sales.toLocaleString('id-ID')}</strong>
+                <strong style={{ color: 'var(--text-main)' }}>Rp {nonCashSalesVal.toLocaleString('id-ID')}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: 'var(--text-muted)' }}>Pengeluaran (Biaya Laci)</span>
-                <strong style={{ color: 'var(--danger)' }}>- Rp {summary.total_expenses.toLocaleString('id-ID')}</strong>
+                <strong style={{ color: 'var(--danger)' }}>- Rp {expensesVal.toLocaleString('id-ID')}</strong>
               </div>
-              {summary.total_returns > 0 && (
+              {returnsVal > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Pengembalian Retur (Tunai)</span>
-                  <strong style={{ color: 'var(--danger)' }}>- Rp {summary.total_returns.toLocaleString('id-ID')}</strong>
+                  <strong style={{ color: 'var(--danger)' }}>- Rp {returnsVal.toLocaleString('id-ID')}</strong>
                 </div>
               )}
               <div
@@ -198,7 +258,7 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
                     fontSize: '0.98rem',
                   }}
                 >
-                  Rp {summary.expected_cash.toLocaleString('id-ID')}
+                  Rp {expectedCashVal.toLocaleString('id-ID')}
                 </strong>
               </div>
             </div>
@@ -223,8 +283,8 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
                 <input
                   type="text"
                   className="premium-input tabular-nums"
-                  value={closingBalance ? Number(closingBalance).toLocaleString('id-ID') : ''}
-                  onChange={(e) => setClosingBalance(e.target.value.replace(/\D/g, ''))}
+                  value={closingBalance !== '' ? Number(closingBalance).toLocaleString('id-ID') : ''}
+                  onChange={(e) => setClosingBalance(e.target.value.replace(/\D/g, '').slice(0, 12))}
                   placeholder="0"
                   autoFocus
                   required
@@ -232,7 +292,7 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
                 />
               </div>
 
-              {closingBalance && (
+              {closingBalance !== '' && (
                 <div
                   className="tabular-nums"
                   style={{

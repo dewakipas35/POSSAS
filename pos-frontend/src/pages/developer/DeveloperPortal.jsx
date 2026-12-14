@@ -38,6 +38,9 @@ import CustomSelect from '../../components/CustomSelect';
 import Pagination from '../../components/Pagination';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import { useSettings } from '../../SettingsContext';
+import { copyTextToClipboard } from '../../utils/clipboard';
+
+const ALLOWED_LOGO_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
 const DeveloperPortal = () => {
   const { updateSettingsState } = useSettings();
@@ -151,8 +154,15 @@ const DeveloperPortal = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (!ALLOWED_LOGO_MIME_TYPES.includes(file.type)) {
+      toast.error('Format logo harus berupa gambar PNG, JPG, WEBP, atau GIF.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
     if (file.size > 2 * 1024 * 1024) {
       toast.error('Ukuran file logo maksimal 2MB');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
 
@@ -171,21 +181,72 @@ const DeveloperPortal = () => {
   };
 
   const handleSaveSettings = async (e) => {
-    e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (isSaving) return;
+
+    const trimmedAppName = String(settings.app_name ?? '').trim();
+    if (!trimmedAppName) {
+      toast.error('Nama aplikasi / brand platform wajib diisi.');
+      return;
+    }
+    if (trimmedAppName.length > 100) {
+      toast.error('Nama aplikasi maksimal 100 karakter.');
+      return;
+    }
+
+    const rawFeePercent = String(settings.platform_fee_percent ?? '').trim();
+    const feePercent = rawFeePercent === '' ? NaN : Number(rawFeePercent);
+    if (!Number.isFinite(feePercent) || feePercent < 0 || feePercent > 10) {
+      toast.error('Biaya komisi platform per QRIS harus berupa angka antara 0 hingga 10%.');
+      return;
+    }
+
+    const rawMinPayout = String(settings.platform_min_payout ?? '').trim();
+    const minPayout = rawMinPayout === '' ? NaN : Number(rawMinPayout);
+    if (!Number.isFinite(minPayout) || minPayout < 0 || minPayout > 999999999) {
+      toast.error('Minimal saldo pencairan toko harus berupa angka antara Rp 0 hingga Rp 999.999.999.');
+      return;
+    }
+
+    const rawPayoutFee = String(settings.platform_payout_fee ?? '').trim();
+    const payoutFee = rawPayoutFee === '' ? NaN : Number(rawPayoutFee);
+    if (!Number.isFinite(payoutFee) || payoutFee < 0 || payoutFee > 999999999) {
+      toast.error('Biaya admin transfer penarikan harus berupa angka antara Rp 0 hingga Rp 999.999.999.');
+      return;
+    }
+
+    if (minPayout > 0 && payoutFee >= minPayout) {
+      toast.error('Biaya admin transfer penarikan harus lebih kecil dari minimal saldo pencairan toko.');
+      return;
+    }
+
+    const payload = {
+      ...settings,
+      app_name: trimmedAppName,
+      midtrans_server_key: String(settings.midtrans_server_key ?? '').trim(),
+      midtrans_client_key: String(settings.midtrans_client_key ?? '').trim(),
+      midtrans_merchant_id: String(settings.midtrans_merchant_id ?? '').trim(),
+      platform_fee_percent: feePercent,
+      platform_fee_fixed: Number.isFinite(Number(settings.platform_fee_fixed))
+        ? Number(settings.platform_fee_fixed)
+        : 0,
+      platform_min_payout: minPayout,
+      platform_payout_fee: payoutFee,
+    };
+
     setIsSaving(true);
     try {
-      await api.post('/developer/settings', settings);
+      await api.post('/developer/settings', payload);
 
       updateSettingsState({
-        app_name: settings.app_name,
+        app_name: trimmedAppName,
         app_logo: settings.app_logo,
       });
 
       toast.success('Pengaturan Branding & Master Gateway berhasil disimpan!');
       await Promise.all([fetchSettings(), fetchStatsAndPayouts(true)]);
-    } catch (e) {
-      toast.error(e.response?.data?.message || 'Gagal menyimpan pengaturan Developer');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Gagal menyimpan pengaturan Developer');
     } finally {
       setIsSaving(false);
     }
@@ -204,7 +265,7 @@ const DeveloperPortal = () => {
 
   const handleProcessSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedPayout) return;
+    if (!selectedPayout || isProcessingPayout) return;
     setIsProcessingPayout(true);
     try {
       const res = await api.post(`/developer/payouts/${selectedPayout.id}/process`, {
@@ -228,7 +289,7 @@ const DeveloperPortal = () => {
   };
 
   const handleConfirmDisburse = async () => {
-    if (!disbursePayoutTarget) return;
+    if (!disbursePayoutTarget || isDisbursing) return;
     setIsDisbursing(true);
     try {
       const res = await api.post(`/developer/payouts/${disbursePayoutTarget.id}/disburse-iris`);
@@ -273,16 +334,21 @@ const DeveloperPortal = () => {
 
   const handleResolveSubmit = async (e) => {
     e.preventDefault();
-    if (!resolveTarget) return;
-    if (!resolveNote.trim() || resolveNote.trim().length < 3) {
+    if (!resolveTarget || isResolvingPayout) return;
+    const trimmedNote = resolveNote.trim();
+    if (!trimmedNote || trimmedNote.length < 3) {
       toast.error('Catatan / nomor referensi rekonsiliasi wajib diisi (minimal 3 karakter).');
+      return;
+    }
+    if (trimmedNote.length > 500) {
+      toast.error('Catatan rekonsiliasi maksimal 500 karakter.');
       return;
     }
     setIsResolvingPayout(true);
     try {
       const res = await api.post(`/developer/payouts/${resolveTarget.id}/resolve`, {
         resolution: resolveDecision,
-        reference_note: resolveNote.trim(),
+        reference_note: trimmedNote,
       });
       toast.success(res.data?.message || 'Rekonsiliasi pencairan berhasil diselesaikan!');
       setResolveModalOpen(false);
@@ -300,11 +366,15 @@ const DeveloperPortal = () => {
     ? `${backendApiBase}/midtrans/callback`
     : `${window.location.origin.replace('5173', '8000')}${backendApiBase}/midtrans/callback`;
 
-  const copyWebhook = () => {
-    navigator.clipboard.writeText(webhookUrl);
-    setCopiedWebhook(true);
-    toast.success('URL Webhook berhasil disalin!');
-    setTimeout(() => setCopiedWebhook(false), 2500);
+  const copyWebhook = async () => {
+    const ok = await copyTextToClipboard(webhookUrl);
+    if (ok) {
+      setCopiedWebhook(true);
+      toast.success('URL Webhook berhasil disalin!');
+      setTimeout(() => setCopiedWebhook(false), 2500);
+    } else {
+      toast.error('Gagal menyalin URL Webhook.');
+    }
   };
 
   const labelStyle = {
@@ -373,9 +443,18 @@ const DeveloperPortal = () => {
     );
   });
 
+  const payoutTotalPages = Math.max(1, Math.ceil(filteredPayouts.length / payoutPerPage));
+  const safePayoutPage = Math.min(payoutPage, payoutTotalPages);
+
+  useEffect(() => {
+    if (payoutPage > payoutTotalPages) {
+      setPayoutPage(payoutTotalPages);
+    }
+  }, [payoutPage, payoutTotalPages]);
+
   const paginatedPayouts = filteredPayouts.slice(
-    (payoutPage - 1) * payoutPerPage,
-    payoutPage * payoutPerPage
+    (safePayoutPage - 1) * payoutPerPage,
+    safePayoutPage * payoutPerPage
   );
 
   const payoutStatusTabs = [
@@ -823,7 +902,7 @@ const DeveloperPortal = () => {
         </div>
 
         <Pagination
-          currentPage={payoutPage}
+          currentPage={safePayoutPage}
           totalItems={filteredPayouts.length}
           itemsPerPage={payoutPerPage}
           onPageChange={setPayoutPage}
@@ -878,6 +957,7 @@ const DeveloperPortal = () => {
               <input
                 type="text"
                 required
+                maxLength={100}
                 value={settings.app_name}
                 onChange={(e) => setSettings({ ...settings, app_name: e.target.value })}
                 className="premium-input"
@@ -894,7 +974,7 @@ const DeveloperPortal = () => {
                 type="file"
                 ref={fileInputRef}
                 onChange={handleLogoUpload}
-                accept="image/*,.ico,.svg"
+                accept="image/png,image/jpeg,image/webp,image/gif"
                 style={{ display: 'none' }}
               />
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -920,7 +1000,7 @@ const DeveloperPortal = () => {
                 )}
               </div>
               <span style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'block', marginTop: '6px' }}>
-                Format didukung: PNG, JPG, SVG, ICO (Maksimal 2MB, rasio persegi 1:1 direkomendasikan).
+                Format didukung: PNG, JPG, WEBP, GIF (Maksimal 2MB, rasio persegi 1:1 direkomendasikan).
               </span>
             </div>
           </div>
@@ -1298,12 +1378,12 @@ const DeveloperPortal = () => {
               <div style={{ position: 'relative' }}>
                 <input
                   type="number"
-                  step="0.05"
+                  step="any"
                   min="0"
                   max="10"
-                  value={settings.platform_fee_percent}
+                  value={settings.platform_fee_percent ?? ''}
                   onChange={(e) =>
-                    setSettings({ ...settings, platform_fee_percent: parseFloat(e.target.value) || 0 })
+                    setSettings({ ...settings, platform_fee_percent: e.target.value })
                   }
                   className="premium-input tabular-nums"
                   placeholder="0.3"
@@ -1331,11 +1411,12 @@ const DeveloperPortal = () => {
               <label style={labelStyle}>Minimal Saldo Pencairan Toko (Rp)</label>
               <input
                 type="number"
-                step="5000"
-                min="10000"
-                value={settings.platform_min_payout}
+                step="1"
+                min="0"
+                max="999999999"
+                value={settings.platform_min_payout ?? ''}
                 onChange={(e) =>
-                  setSettings({ ...settings, platform_min_payout: parseFloat(e.target.value) || 0 })
+                  setSettings({ ...settings, platform_min_payout: e.target.value })
                 }
                 className="premium-input tabular-nums"
                 placeholder="50000"
@@ -1349,11 +1430,12 @@ const DeveloperPortal = () => {
               <label style={labelStyle}>Biaya Admin Transfer Penarikan Toko (Rp)</label>
               <input
                 type="number"
-                step="500"
+                step="1"
                 min="0"
-                value={settings.platform_payout_fee ?? 2500}
+                max="999999999"
+                value={settings.platform_payout_fee ?? ''}
                 onChange={(e) =>
-                  setSettings({ ...settings, platform_payout_fee: parseFloat(e.target.value) || 0 })
+                  setSettings({ ...settings, platform_payout_fee: e.target.value })
                 }
                 className="premium-input tabular-nums"
                 placeholder="2500"
@@ -1490,7 +1572,7 @@ const DeveloperPortal = () => {
       {processModalOpen && selectedPayout && (
         <div
           className="modal-overlay"
-          onClick={() => setProcessModalOpen(false)}
+          onClick={() => !isProcessingPayout && setProcessModalOpen(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -1533,7 +1615,8 @@ const DeveloperPortal = () => {
               </h2>
               <button
                 type="button"
-                onClick={() => setProcessModalOpen(false)}
+                disabled={isProcessingPayout}
+                onClick={() => !isProcessingPayout && setProcessModalOpen(false)}
                 className="btn-icon"
                 style={{ width: '30px', height: '30px' }}
                 aria-label="Tutup modal"
@@ -1579,6 +1662,7 @@ const DeveloperPortal = () => {
                 <label style={labelStyle}>No. Referensi Transfer / Catatan</label>
                 <input
                   type="text"
+                  maxLength={255}
                   value={referenceNote}
                   onChange={(e) => setReferenceNote(e.target.value)}
                   className="premium-input"
@@ -1812,6 +1896,7 @@ const DeveloperPortal = () => {
               </h2>
               <button
                 type="button"
+                disabled={isResolvingPayout}
                 onClick={() => !isResolvingPayout && setResolveModalOpen(false)}
                 className="btn-icon"
                 style={{ width: '30px', height: '30px' }}
@@ -1857,6 +1942,7 @@ const DeveloperPortal = () => {
                 <label style={labelStyle}>Catatan & No. Referensi Verifikasi *</label>
                 <textarea
                   rows={3}
+                  maxLength={500}
                   value={resolveNote}
                   onChange={(e) => setResolveNote(e.target.value)}
                   className="premium-input"

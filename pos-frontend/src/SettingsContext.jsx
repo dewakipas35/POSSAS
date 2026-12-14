@@ -17,31 +17,43 @@ const DEFAULT_SETTINGS = {
 };
 
 export const SettingsProvider = ({ children }) => {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [loadingSettings, setLoadingSettings] = useState(true);
   const hasLoadedOnceRef = useRef(false);
+  const defaultFaviconHrefRef = useRef(
+    typeof document !== 'undefined'
+      ? document.querySelector("link[rel~='icon']")?.getAttribute('href') || '/favicon.svg'
+      : '/favicon.svg'
+  );
 
   const applyIdentity = useCallback((appName, appLogo, storeName, storeLogo) => {
     const finalAppName = appName?.trim() || 'POS Kasir Pintar';
     const finalLogo = appLogo || storeLogo;
 
-    // 1. Dynamic Tab Title
-    if (storeName && storeName.trim()) {
-      document.title = `${storeName.trim()} - ${finalAppName}`;
+    // 1. Dynamic Tab Title (prevent duplicated title when storeName === appName)
+    const trimmedStoreName = storeName?.trim() || '';
+    if (trimmedStoreName && trimmedStoreName.toLowerCase() !== finalAppName.toLowerCase()) {
+      document.title = `${trimmedStoreName} - ${finalAppName}`;
     } else {
       document.title = finalAppName;
     }
 
-    // 2. Dynamic Favicon
+    // 2. Dynamic Favicon (reset to initial default icon when logo is cleared)
+    let link = document.querySelector("link[rel~='icon']");
     if (finalLogo) {
-      let link = document.querySelector("link[rel~='icon']");
       if (!link) {
         link = document.createElement('link');
         link.rel = 'icon';
         document.head.appendChild(link);
       }
       link.href = finalLogo;
+    } else if (link) {
+      if (defaultFaviconHrefRef.current) {
+        link.href = defaultFaviconHrefRef.current;
+      } else {
+        link.remove();
+      }
     }
   }, []);
 
@@ -75,12 +87,13 @@ export const SettingsProvider = ({ children }) => {
   const userStoreId = user?.store_id ?? user?.store?.id ?? null;
 
   useEffect(() => {
+    if (authLoading) return;
     if (!userId) {
       setSettings(DEFAULT_SETTINGS);
       applyIdentity(DEFAULT_SETTINGS.app_name, DEFAULT_SETTINGS.app_logo, '', '');
     }
     fetchSettings(hasLoadedOnceRef.current);
-  }, [userId, userStoreId, fetchSettings, applyIdentity]);
+  }, [authLoading, userId, userStoreId, fetchSettings, applyIdentity]);
 
   // Real-time sync when settings change on backend (via Laravel Reverb)
   useEffect(() => {

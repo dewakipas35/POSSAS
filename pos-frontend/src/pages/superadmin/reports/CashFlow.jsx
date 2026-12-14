@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Calendar, FileText, Search, ArrowUpCircle, ArrowDownCircle, Printer, Wallet } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../../api';
@@ -22,6 +22,7 @@ const CashFlow = () => {
         net_cash_flow: 0
     });
     const [loading, setLoading] = useState(false);
+    const requestIdRef = useRef(0);
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
 
@@ -30,18 +31,25 @@ const CashFlow = () => {
             if (!silent) toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
             return;
         }
+        const requestId = ++requestIdRef.current;
         if (!silent) setLoading(true);
         try {
             const params = {};
             if (startDate) params.start_date = startDate;
             if (endDate) params.end_date = endDate;
             const response = await api.get('/reports/cash-flow', { params });
-            setData(response.data?.data || response.data);
+            if (requestId !== requestIdRef.current) return;
+            const raw = response.data?.data ?? response.data;
+            const payload = raw && typeof raw === 'object' ? raw : {};
+            setData(payload);
         } catch (error) {
+            if (requestId !== requestIdRef.current) return;
             console.error('Error fetching cash flow:', error);
             if (!silent) toast.error('Gagal memuat laporan arus kas');
         } finally {
-            if (!silent) setLoading(false);
+            if (requestId === requestIdRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -55,9 +63,34 @@ const CashFlow = () => {
         return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR' }).format(amount || 0);
     };
 
+    const getLocalYmd = (val) => {
+        if (!val) return '';
+        const str = String(val).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+        const d = new Date(str);
+        if (!isNaN(d.getTime())) return getLocalDateString(d);
+        const match = /^(\d{4}-\d{2}-\d{2})/.exec(str);
+        return match ? match[1] : '';
+    };
+
+    const formatDateOnly = (dateString) => {
+        if (!dateString) return '-';
+        const parsed = parseLocalDate(dateString);
+        if (!parsed) return dateString;
+        return new Intl.DateTimeFormat('id-ID', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric'
+        }).format(parsed);
+    };
+
     const formatDateTime = (dateString) => {
         if (!dateString) return '-';
-        const date = new Date(dateString);
+        const str = String(dateString).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+            return formatDateOnly(str);
+        }
+        const date = new Date(str);
         if (isNaN(date.getTime())) return dateString;
         return new Intl.DateTimeFormat('id-ID', {
             day: '2-digit',
@@ -68,7 +101,22 @@ const CashFlow = () => {
         }).format(date);
     };
 
-    const transactions = Array.isArray(data) ? data : (data.transactions || []);
+    const formatEntryDate = (entry) => {
+        const entryDateStr = entry?.date ? String(entry.date).trim() : '';
+        const entryYmd = getLocalYmd(entryDateStr);
+        const createdYmd = getLocalYmd(entry?.created_at);
+        const useEntryDate = Boolean(entry?.is_manual_date) || (entryYmd && createdYmd && entryYmd !== createdYmd);
+        if (useEntryDate && entryDateStr) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(entryDateStr)) {
+                return formatDateOnly(entryDateStr);
+            }
+            const hasNonMidnightTime = /[T ]\d{2}:\d{2}/.test(entryDateStr) && !/[T ]00:00(:00(\.0+)?)?(Z|[+-]\d{2}:?\d{2})?$/.test(entryDateStr);
+            return hasNonMidnightTime ? formatDateTime(entryDateStr) : formatDateOnly(entryDateStr);
+        }
+        return formatDateTime(entry?.created_at || entry?.date);
+    };
+
+    const transactions = Array.isArray(data) ? data : (Array.isArray(data?.transactions) ? data.transactions : []);
     const filteredTransactions = transactions.filter(trx =>
         (trx.account?.name || trx.account_name || '')?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (trx.description || '')?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -79,6 +127,14 @@ const CashFlow = () => {
     const totalDebit = filteredTransactions.reduce((sum, trx) => sum + (Number(trx.debit) || 0), 0);
     const totalCredit = filteredTransactions.reduce((sum, trx) => sum + (Number(trx.credit) || 0), 0);
     const netCashFlow = totalDebit - totalCredit;
+
+    const totalPages = Math.max(1, Math.ceil(filteredTransactions.length / itemsPerPage));
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
 
     const paginatedTransactions = filteredTransactions.slice(
         (currentPage - 1) * itemsPerPage,
@@ -171,7 +227,12 @@ const CashFlow = () => {
                                     <DatePicker
                                         selected={parseLocalDate(startDate)}
                                         onChange={(date) => {
-                                            setStartDate(date ? getLocalDateString(date) : '');
+                                            const nextStart = date ? getLocalDateString(date) : '';
+                                            if (nextStart && endDate && nextStart > endDate) {
+                                                toast.error('Tanggal Mulai tidak boleh melewati Tanggal Akhir');
+                                                return;
+                                            }
+                                            setStartDate(nextStart);
                                             setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -194,7 +255,12 @@ const CashFlow = () => {
                                     <DatePicker
                                         selected={parseLocalDate(endDate)}
                                         onChange={(date) => {
-                                            setEndDate(date ? getLocalDateString(date) : '');
+                                            const nextEnd = date ? getLocalDateString(date) : '';
+                                            if (startDate && nextEnd && startDate > nextEnd) {
+                                                toast.error('Tanggal Akhir tidak boleh lebih awal dari Tanggal Mulai');
+                                                return;
+                                            }
+                                            setEndDate(nextEnd);
                                             setCurrentPage(1);
                                         }}
                                         dateFormat="dd/MM/yyyy"
@@ -262,7 +328,7 @@ const CashFlow = () => {
                                     {paginatedTransactions.map((trx, index) => (
                                         <tr key={trx.id || index} className="fin-sub-row">
                                             <td style={{ color: 'var(--text-muted)', fontSize: '12.5px', whiteSpace: 'nowrap' }}>
-                                                {formatDateTime(trx.created_at || trx.date)}
+                                                {formatEntryDate(trx)}
                                             </td>
                                             <td>
                                                 <StatusBadge variant="neutral">

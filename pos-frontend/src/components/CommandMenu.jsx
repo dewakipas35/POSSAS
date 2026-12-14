@@ -48,11 +48,11 @@ const CommandMenu = ({ isOpen, onClose, groups = [], onNavigate }) => {
   }, [groups, query, theme, toggleTheme, onClose]);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      setActiveIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 20);
-    }
+    if (!isOpen) return undefined;
+    setQuery('');
+    setActiveIndex(0);
+    const timerId = setTimeout(() => inputRef.current?.focus(), 20);
+    return () => clearTimeout(timerId);
   }, [isOpen]);
 
   useEffect(() => {

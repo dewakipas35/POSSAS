@@ -85,18 +85,28 @@ const Settings = () => {
     if (!file) return;
 
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+      e.target.value = '';
       toast.error('File harus berupa gambar PNG, JPG, GIF, atau WebP (SVG tidak diizinkan demi keamanan).');
       return;
     }
 
     if (file.size > 3 * 1024 * 1024) {
+      e.target.value = '';
       toast.error('Ukuran gambar maksimal 3MB');
       return;
     }
 
     const reader = new FileReader();
+    reader.onerror = () => {
+      e.target.value = '';
+      toast.error('Gagal membaca file gambar. Silakan coba file lain.');
+    };
     reader.onload = (event) => {
       const img = new Image();
+      img.onerror = () => {
+        e.target.value = '';
+        toast.error('File gambar tidak valid atau rusak.');
+      };
       img.onload = () => {
         const canvas = document.createElement('canvas');
         const MAX_SIZE = 256;
@@ -121,6 +131,11 @@ const Settings = () => {
         ctx.drawImage(img, 0, 0, width, height);
 
         const base64 = canvas.toDataURL('image/png', 0.9);
+        if (base64.length > 524288) {
+          e.target.value = '';
+          toast.error('Ukuran logo setelah diproses terlalu besar (maksimal 512KB). Gunakan gambar yang lebih sederhana.');
+          return;
+        }
         setSettings(prev => ({ ...prev, store_logo: base64 }));
         toast.success('Logo berhasil dipilih. Jangan lupa klik Simpan Pengaturan!');
       };
@@ -141,6 +156,10 @@ const Settings = () => {
     const trimmedStoreName = (settings.store_name || '').trim();
     if (!trimmedStoreName) {
       toast.error('Nama toko wajib diisi.');
+      return;
+    }
+    if (trimmedStoreName.length > 150) {
+      toast.error('Nama toko maksimal 150 karakter.');
       return;
     }
 
@@ -164,6 +183,23 @@ const Settings = () => {
         toast.error('Nomor rekening bank harus berupa angka.');
         return;
       }
+      if (accountNumber.length < 5 || accountNumber.length > 30) {
+        toast.error('Nomor rekening bank harus terdiri dari 5 hingga 30 digit.');
+        return;
+      }
+      if (accountHolder.length > 100) {
+        toast.error('Nama pemilik rekening maksimal 100 karakter.');
+        return;
+      }
+    }
+
+    if ((settings.store_address || '').length > 500) {
+      toast.error('Alamat toko maksimal 500 karakter.');
+      return;
+    }
+    if ((settings.receipt_footer || '').length > 500) {
+      toast.error('Catatan kaki struk maksimal 500 karakter.');
+      return;
     }
 
     setIsSaving(true);
@@ -193,7 +229,12 @@ const Settings = () => {
       }
 
       await api.post('/settings', { settings: payload });
-      updateSettingsState(payload);
+      const {
+        midtrans_server_key: _serverKey,
+        midtrans_client_key: _clientKey,
+        ...safeSettingsState
+      } = payload;
+      updateSettingsState(safeSettingsState);
       toast.success('Pengaturan & identitas toko berhasil disimpan!');
       fetchSettings(true);
     } catch (error) {
@@ -444,6 +485,7 @@ const Settings = () => {
               <label style={labelStyle}>Nama Toko</label>
               <input
                 type="text"
+                maxLength={150}
                 value={settings.store_name}
                 onChange={e => setSettings({ ...settings, store_name: e.target.value })}
                 className="premium-input"
@@ -456,6 +498,7 @@ const Settings = () => {
             <div>
               <label style={labelStyle}>Alamat Toko</label>
               <textarea
+                maxLength={500}
                 value={settings.store_address}
                 onChange={e => setSettings({ ...settings, store_address: e.target.value })}
                 className="premium-input"
@@ -501,6 +544,7 @@ const Settings = () => {
               <label style={labelStyle}>Catatan Kaki Struk</label>
               <input
                 type="text"
+                maxLength={500}
                 value={settings.receipt_footer}
                 onChange={e => setSettings({ ...settings, receipt_footer: e.target.value })}
                 className="premium-input"
@@ -550,6 +594,7 @@ const Settings = () => {
                 value={settings.payout_bank_name}
                 onChange={e => setSettings({ ...settings, payout_bank_name: e?.target?.value ?? e })}
                 options={[
+                  { value: '', label: '-- Belum Diatur / Kosongkan --' },
                   { value: 'BCA', label: 'Bank Central Asia (BCA)' },
                   { value: 'Mandiri', label: 'Bank Mandiri' },
                   { value: 'BRI', label: 'Bank Rakyat Indonesia (BRI)' },
@@ -585,6 +630,7 @@ const Settings = () => {
               <label style={labelStyle}>Nomor Rekening Bank</label>
               <input
                 type="text"
+                maxLength={30}
                 value={settings.payout_account_number}
                 onChange={e => setSettings({ ...settings, payout_account_number: e.target.value })}
                 className="premium-input tabular-nums"
@@ -597,6 +643,7 @@ const Settings = () => {
               <label style={labelStyle}>Nama Pemilik Rekening (Sesuai Buku Tabungan)</label>
               <input
                 type="text"
+                maxLength={100}
                 value={settings.payout_account_holder}
                 onChange={e => setSettings({ ...settings, payout_account_holder: e.target.value })}
                 className="premium-input"

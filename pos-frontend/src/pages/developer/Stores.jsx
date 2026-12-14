@@ -69,7 +69,9 @@ const Stores = () => {
   // User Form State
   const [userForm, setUserForm] = useState({
     name: '',
+    username: '',
     email: '',
+    phone: '',
     password: '',
     current_password: '',
     otp: '',
@@ -77,6 +79,7 @@ const Stores = () => {
     store_id: '',
   });
   const [contactOtpSent, setContactOtpSent] = useState(false);
+  const [contactOtpTarget, setContactOtpTarget] = useState('');
   const [isSendingContactOtp, setIsSendingContactOtp] = useState(false);
 
   const fetchData = async (silent = false) => {
@@ -112,6 +115,35 @@ const Stores = () => {
   // Handle Store Form Submit
   const handleStoreSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
+    const trimmedStoreName = (storeForm.store_name || '').trim();
+    const trimmedStoreAddress = (storeForm.store_address || '').trim();
+    const trimmedOwnerName = (storeForm.owner_name || '').trim();
+    const trimmedOwnerEmail = (storeForm.owner_email || '').trim();
+    const requiresOwnerFields = !editingStore || Boolean(editingStore.owner_id);
+
+    if (!trimmedStoreName) {
+      return toast.error('Nama toko wajib diisi!');
+    }
+    if (trimmedStoreName.length > 100) {
+      return toast.error('Nama toko maksimal 100 karakter.');
+    }
+    if (trimmedStoreAddress.length > 255) {
+      return toast.error('Alamat toko maksimal 255 karakter.');
+    }
+    if (requiresOwnerFields && !trimmedOwnerName) {
+      return toast.error('Nama pemilik toko wajib diisi!');
+    }
+    if (trimmedOwnerName.length > 100) {
+      return toast.error('Nama pemilik maksimal 100 karakter.');
+    }
+    if (requiresOwnerFields && !trimmedOwnerEmail) {
+      return toast.error('Email pemilik toko wajib diisi!');
+    }
+    if (trimmedOwnerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedOwnerEmail)) {
+      return toast.error('Format email pemilik tidak valid!');
+    }
     if (!editingStore && (!storeForm.password || storeForm.password.length < 8)) {
       return toast.error('Password minimal 8 karakter untuk role Superadmin/Developer!');
     }
@@ -127,12 +159,18 @@ const Stores = () => {
     if (hasAnyBankField && !hasAllBankFields) {
       return toast.error('Lengkapi ketiga data rekening bank (Nama Bank, Nomor Rekening, dan Nama Pemilik) atau kosongkan semuanya!');
     }
+    if (bankNumber && !/^\d{5,30}$/.test(bankNumber)) {
+      return toast.error('Nomor rekening harus berupa 5–30 digit angka.');
+    }
 
-    if (isSubmitting) return;
     setIsSubmitting(true);
     try {
       const payload = {
-        ...storeForm,
+        store_name: trimmedStoreName,
+        store_address: trimmedStoreAddress,
+        owner_name: trimmedOwnerName || undefined,
+        owner_email: trimmedOwnerEmail || undefined,
+        password: storeForm.password || undefined,
         payout_bank_name: bankName,
         payout_account_number: bankNumber,
         payout_account_holder: bankHolder,
@@ -193,23 +231,32 @@ const Stores = () => {
     isEditingSelf &&
       (userForm.email || '').trim().toLowerCase() !== (editingUser?.email || '').trim().toLowerCase()
   );
+  const isSelfPhoneChanged = Boolean(
+    isEditingSelf &&
+      (userForm.phone || '').trim() !== (editingUser?.phone || '').trim()
+  );
+  const isSelfContactChanged = Boolean(isSelfEmailChanged || isSelfPhoneChanged);
+  const hasExistingContact = Boolean(
+    (editingUser?.email || '').trim() || (editingUser?.phone || '').trim()
+  );
+  const requiresSelfContactOtp = Boolean(isSelfContactChanged && hasExistingContact);
+  const requiresCurrentPassword = Boolean(
+    isEditingSelf && (userForm.password || (isSelfContactChanged && !hasExistingContact))
+  );
 
   const handleRequestSelfContactOtp = async () => {
-    const newEmail = (userForm.email || '').trim();
-    if (!newEmail || !newEmail.includes('@')) {
-      return toast.error('Masukkan alamat email baru yang valid terlebih dahulu.');
+    if (!hasExistingContact) {
+      return toast.error('Akun belum memiliki kontak terdaftar. Gunakan Password Saat Ini untuk menyimpan kontak baru.');
     }
     if (isSendingContactOtp) return;
     setIsSendingContactOtp(true);
     try {
-      const res = await api.post('/users/request-contact-otp', {
-        type: 'email',
-        value: newEmail,
-      });
+      const res = await api.post('/users/request-contact-otp');
       setContactOtpSent(true);
-      toast.success(res.data?.message || 'Kode OTP telah dikirim ke email baru Anda.');
+      setContactOtpTarget(res.data?.target || '');
+      toast.success(res.data?.message || 'Kode OTP telah dikirim ke kontak terdaftar Anda.');
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Gagal mengirim OTP verifikasi email.');
+      toast.error(e.response?.data?.message || 'Gagal mengirim OTP verifikasi kontak.');
     } finally {
       setIsSendingContactOtp(false);
     }
@@ -218,6 +265,8 @@ const Stores = () => {
   // Handle User Submit
   const handleUserSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     const selectedRole = userForm.roles?.[0] || 'Kasir';
     const isPrivilegedRole = selectedRole === 'Superadmin' || selectedRole === 'Developer';
     const minPasswordLength = isPrivilegedRole ? 8 : 6;
@@ -225,9 +274,26 @@ const Stores = () => {
       ? 'Password minimal 8 karakter untuk role Superadmin/Developer!'
       : 'PIN / Password Kasir minimal 6 karakter!';
 
-    if (!userForm.name.trim()) return toast.error('Nama lengkap wajib diisi!');
-    if (selectedRole !== 'Kasir' && !userForm.email.trim()) {
+    const trimmedName = (userForm.name || '').trim();
+    const trimmedUsername = (userForm.username || '').trim();
+    const trimmedEmail = (userForm.email || '').trim();
+    const trimmedPhone = (userForm.phone || '').trim();
+
+    if (!trimmedName) return toast.error('Nama lengkap wajib diisi!');
+    if (!trimmedUsername && !trimmedEmail && !trimmedPhone) {
+      return toast.error('Minimal salah satu dari Username, Email, atau No. Handphone harus diisi!');
+    }
+    if (selectedRole !== 'Kasir' && !trimmedEmail) {
       return toast.error('Email wajib diisi untuk role Superadmin/Developer!');
+    }
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      return toast.error('Format email tidak valid!');
+    }
+    if (trimmedPhone) {
+      const phoneDigits = trimmedPhone.replace(/\D/g, '');
+      if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+        return toast.error('Nomor HP harus terdiri dari 8 hingga 15 digit angka.');
+      }
     }
     if (!editingUser && (!userForm.password || userForm.password.length < minPasswordLength)) {
       return toast.error(minPasswordError);
@@ -235,24 +301,31 @@ const Stores = () => {
     if (editingUser && userForm.password && userForm.password.length < minPasswordLength) {
       return toast.error(minPasswordError);
     }
-    if (isEditingSelf && (userForm.password || isSelfEmailChanged) && !userForm.current_password) {
-      return toast.error('Password saat ini wajib diisi untuk mengubah email atau password akun Anda sendiri.');
+    if (requiresCurrentPassword && !userForm.current_password) {
+      return toast.error(
+        isSelfContactChanged && !hasExistingContact
+          ? 'Password saat ini wajib diisi untuk menambahkan kontak pertama kali.'
+          : 'Password saat ini wajib diisi untuk mengubah password akun Anda sendiri.'
+      );
     }
-    if (isEditingSelf && isSelfEmailChanged && !(userForm.otp || '').trim()) {
-      return toast.error('Masukkan kode OTP verifikasi yang dikirim ke email baru Anda.');
+    if (requiresSelfContactOtp) {
+      const trimmedOtp = (userForm.otp || '').trim();
+      if (!/^\d{6}$/.test(trimmedOtp)) {
+        return toast.error('Masukkan 6 digit kode OTP yang dikirim ke kontak terdaftar Anda.');
+      }
     }
 
     if (selectedRole !== 'Developer' && !userForm.store_id) {
       return toast.error('Pilih toko untuk pengguna dengan role Kasir atau Superadmin!');
     }
 
-    if (isSubmitting) return;
     setIsSubmitting(true);
     try {
-      const trimmedEmail = (userForm.email || '').trim();
       const payload = {
-        name: userForm.name.trim(),
+        name: trimmedName,
+        username: trimmedUsername === '' ? null : trimmedUsername,
         email: trimmedEmail === '' ? null : trimmedEmail,
+        phone: trimmedPhone === '' ? null : trimmedPhone,
         roles: [selectedRole],
         store_id: selectedRole === 'Developer' ? null : Number(userForm.store_id),
       };
@@ -262,7 +335,7 @@ const Stores = () => {
       if (isEditingSelf && userForm.current_password) {
         payload.current_password = userForm.current_password;
       }
-      if (isEditingSelf && isSelfEmailChanged && (userForm.otp || '').trim()) {
+      if (requiresSelfContactOtp && (userForm.otp || '').trim()) {
         payload.otp = userForm.otp.trim();
       }
 
@@ -276,6 +349,7 @@ const Stores = () => {
       setIsUserModalOpen(false);
       setEditingUser(null);
       setContactOtpSent(false);
+      setContactOtpTarget('');
       fetchData(true);
     } catch (e) {
       toast.error(e.response?.data?.message || 'Gagal menyimpan pengguna');
@@ -320,17 +394,36 @@ const Stores = () => {
   const filteredUsers = users.filter(
     (u) =>
       u.name?.toLowerCase().includes(q) ||
-      u.email?.toLowerCase().includes(q)
+      u.username?.toLowerCase().includes(q) ||
+      u.email?.toLowerCase().includes(q) ||
+      u.phone?.toLowerCase().includes(q)
   );
 
+  const storesTotalPages = Math.max(1, Math.ceil(filteredStores.length / storesPerPage));
+  const safeStoresPage = Math.min(storesPage, storesTotalPages);
+  const usersTotalPages = Math.max(1, Math.ceil(filteredUsers.length / usersPerPage));
+  const safeUsersPage = Math.min(usersPage, usersTotalPages);
+
+  useEffect(() => {
+    if (storesPage > storesTotalPages) {
+      setStoresPage(storesTotalPages);
+    }
+  }, [storesPage, storesTotalPages]);
+
+  useEffect(() => {
+    if (usersPage > usersTotalPages) {
+      setUsersPage(usersTotalPages);
+    }
+  }, [usersPage, usersTotalPages]);
+
   const paginatedStores = filteredStores.slice(
-    (storesPage - 1) * storesPerPage,
-    storesPage * storesPerPage
+    (safeStoresPage - 1) * storesPerPage,
+    safeStoresPage * storesPerPage
   );
 
   const paginatedUsers = filteredUsers.slice(
-    (usersPage - 1) * usersPerPage,
-    usersPage * usersPerPage
+    (safeUsersPage - 1) * usersPerPage,
+    safeUsersPage * usersPerPage
   );
 
   const labelStyle = {
@@ -359,7 +452,18 @@ const Stores = () => {
               onClick={() => {
                 setEditingUser(null);
                 setContactOtpSent(false);
-                setUserForm({ name: '', email: '', password: '', current_password: '', otp: '', roles: ['Kasir'], store_id: '' });
+                setContactOtpTarget('');
+                setUserForm({
+                  name: '',
+                  username: '',
+                  email: '',
+                  phone: '',
+                  password: '',
+                  current_password: '',
+                  otp: '',
+                  roles: ['Kasir'],
+                  store_id: '',
+                });
                 setIsUserModalOpen(true);
               }}
               className="btn-primary"
@@ -630,7 +734,7 @@ const Stores = () => {
             </div>
 
             <Pagination
-              currentPage={storesPage}
+              currentPage={safeStoresPage}
               totalItems={filteredStores.length}
               itemsPerPage={storesPerPage}
               onPageChange={setStoresPage}
@@ -662,8 +766,16 @@ const Stores = () => {
                       <tr key={u.id}>
                         <td>
                           <div className="dt-cell-title">{u.name}</div>
+                          {u.username && (
+                            <div className="dt-cell-sub">@{u.username}</div>
+                          )}
                         </td>
-                        <td style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>{u.email}</td>
+                        <td style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
+                          <div>{u.email || '-'}</div>
+                          {u.phone && (
+                            <div className="dt-cell-sub">{u.phone}</div>
+                          )}
+                        </td>
                         <td>
                           <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                             {u.roles?.map((r) => {
@@ -694,9 +806,12 @@ const Stores = () => {
                                 const resolvedStoreId = u.store_id ?? u.store?.id ?? '';
                                 setEditingUser(u);
                                 setContactOtpSent(false);
+                                setContactOtpTarget('');
                                 setUserForm({
                                   name: u.name || '',
+                                  username: u.username || '',
                                   email: u.email || '',
+                                  phone: u.phone || '',
                                   password: '',
                                   current_password: '',
                                   otp: '',
@@ -746,7 +861,7 @@ const Stores = () => {
             </div>
 
             <Pagination
-              currentPage={usersPage}
+              currentPage={safeUsersPage}
               totalItems={filteredUsers.length}
               itemsPerPage={usersPerPage}
               onPageChange={setUsersPage}
@@ -760,7 +875,7 @@ const Stores = () => {
       {/* Modal 1: Tambah / Edit Toko */}
       {isStoreModalOpen && (
         <div
-          onClick={() => setIsStoreModalOpen(false)}
+          onClick={() => !isSubmitting && setIsStoreModalOpen(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -768,10 +883,10 @@ const Stores = () => {
             display: 'flex',
             alignItems: 'flex-start',
             justifyContent: 'center',
+            padding: '1rem',
             paddingTop: 'clamp(2rem, 5vh, 4rem)',
             overflowY: 'auto',
             zIndex: 1050,
-            padding: '1rem',
           }}
         >
           <div
@@ -807,7 +922,8 @@ const Stores = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setIsStoreModalOpen(false)}
+                disabled={isSubmitting}
+                onClick={() => !isSubmitting && setIsStoreModalOpen(false)}
                 className="btn-icon"
                 style={{ width: '30px', height: '30px' }}
                 aria-label="Tutup modal"
@@ -822,6 +938,7 @@ const Stores = () => {
                 <input
                   type="text"
                   required
+                  maxLength={100}
                   value={storeForm.store_name}
                   onChange={(e) => setStoreForm({ ...storeForm, store_name: e.target.value })}
                   className="premium-input"
@@ -833,6 +950,7 @@ const Stores = () => {
                 <label style={labelStyle}>Alamat Toko</label>
                 <input
                   type="text"
+                  maxLength={255}
                   value={storeForm.store_address}
                   onChange={(e) => setStoreForm({ ...storeForm, store_address: e.target.value })}
                   className="premium-input"
@@ -842,10 +960,13 @@ const Stores = () => {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                 <div>
-                  <label style={labelStyle}>Nama Pemilik *</label>
+                  <label style={labelStyle}>
+                    Nama Pemilik {!editingStore || Boolean(editingStore.owner_id) ? '*' : '(Opsional)'}
+                  </label>
                   <input
                     type="text"
-                    required
+                    required={!editingStore || Boolean(editingStore.owner_id)}
+                    maxLength={100}
                     value={storeForm.owner_name}
                     onChange={(e) => setStoreForm({ ...storeForm, owner_name: e.target.value })}
                     className="premium-input"
@@ -853,10 +974,13 @@ const Stores = () => {
                   />
                 </div>
                 <div>
-                  <label style={labelStyle}>Email Pemilik *</label>
+                  <label style={labelStyle}>
+                    Email Pemilik {!editingStore || Boolean(editingStore.owner_id) ? '*' : '(Opsional)'}
+                  </label>
                   <input
                     type="email"
-                    required
+                    required={!editingStore || Boolean(editingStore.owner_id)}
+                    maxLength={255}
                     value={storeForm.owner_email}
                     onChange={(e) => setStoreForm({ ...storeForm, owner_email: e.target.value })}
                     className="premium-input"
@@ -873,6 +997,7 @@ const Stores = () => {
                   type="password"
                   required={!editingStore}
                   minLength={8}
+                  maxLength={128}
                   value={storeForm.password}
                   onChange={(e) => setStoreForm({ ...storeForm, password: e.target.value })}
                   className="premium-input"
@@ -948,9 +1073,10 @@ const Stores = () => {
                     <label style={labelStyle}>Nomor Rekening</label>
                     <input
                       type="text"
+                      maxLength={30}
                       value={storeForm.payout_account_number}
                       onChange={(e) =>
-                        setStoreForm({ ...storeForm, payout_account_number: e.target.value })
+                        setStoreForm({ ...storeForm, payout_account_number: e.target.value.replace(/\D/g, '') })
                       }
                       className="premium-input tabular-nums"
                       placeholder="8820192812"
@@ -960,6 +1086,7 @@ const Stores = () => {
                     <label style={labelStyle}>Nama Pemilik Rekening</label>
                     <input
                       type="text"
+                      maxLength={100}
                       value={storeForm.payout_account_holder}
                       onChange={(e) =>
                         setStoreForm({ ...storeForm, payout_account_holder: e.target.value })
@@ -974,7 +1101,8 @@ const Stores = () => {
               <div style={{ display: 'flex', gap: '10px', marginTop: '0.35rem' }}>
                 <button
                   type="button"
-                  onClick={() => setIsStoreModalOpen(false)}
+                  disabled={isSubmitting}
+                  onClick={() => !isSubmitting && setIsStoreModalOpen(false)}
                   className="btn-outline"
                   style={{ flex: 1 }}
                 >
@@ -995,7 +1123,7 @@ const Stores = () => {
       {/* Modal 2: Tambah / Edit Pengguna */}
       {isUserModalOpen && (
         <div
-          onClick={() => setIsUserModalOpen(false)}
+          onClick={() => !isSubmitting && setIsUserModalOpen(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -1003,10 +1131,10 @@ const Stores = () => {
             display: 'flex',
             alignItems: 'flex-start',
             justifyContent: 'center',
+            padding: '1rem',
             paddingTop: 'clamp(2rem, 5vh, 4rem)',
             overflowY: 'auto',
             zIndex: 1050,
-            padding: '1rem',
           }}
         >
           <div
@@ -1017,7 +1145,7 @@ const Stores = () => {
               borderRadius: '14px',
               border: '1px solid var(--border)',
               boxShadow: 'var(--shadow-xl)',
-              maxWidth: '440px',
+              maxWidth: '460px',
               width: '100%',
               padding: '1.5rem',
             }}
@@ -1037,7 +1165,8 @@ const Stores = () => {
               </h3>
               <button
                 type="button"
-                onClick={() => setIsUserModalOpen(false)}
+                disabled={isSubmitting}
+                onClick={() => !isSubmitting && setIsUserModalOpen(false)}
                 className="btn-icon"
                 style={{ width: '30px', height: '30px' }}
                 aria-label="Tutup modal"
@@ -1052,11 +1181,42 @@ const Stores = () => {
                 <input
                   type="text"
                   required
+                  maxLength={100}
                   value={userForm.name}
                   onChange={(e) => setUserForm({ ...userForm, name: e.target.value })}
                   className="premium-input"
                   placeholder="Nama Pengguna"
                 />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div>
+                  <label style={labelStyle}>
+                    Username {(userForm.roles[0] || 'Kasir') === 'Kasir' ? '(Untuk Login Kasir)' : '(Opsional)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={50}
+                    value={userForm.username}
+                    onChange={(e) => setUserForm({ ...userForm, username: e.target.value })}
+                    className="premium-input"
+                    placeholder="Contoh: kasir1"
+                  />
+                </div>
+                <div>
+                  <label style={labelStyle}>No. Handphone / WA</label>
+                  <input
+                    type="tel"
+                    maxLength={25}
+                    value={userForm.phone}
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, phone: e.target.value, otp: '' });
+                      setContactOtpSent(false);
+                    }}
+                    className="premium-input"
+                    placeholder="08123456789"
+                  />
+                </div>
               </div>
 
               <div>
@@ -1067,6 +1227,7 @@ const Stores = () => {
                   <input
                     type="email"
                     required={(userForm.roles[0] || 'Kasir') !== 'Kasir'}
+                    maxLength={255}
                     value={userForm.email}
                     onChange={(e) => {
                       setUserForm({ ...userForm, email: e.target.value, otp: '' });
@@ -1075,7 +1236,7 @@ const Stores = () => {
                     className="premium-input"
                     placeholder="email@pos.com"
                   />
-                  {isSelfEmailChanged && (
+                  {requiresSelfContactOtp && (
                     <button
                       type="button"
                       onClick={handleRequestSelfContactOtp}
@@ -1089,9 +1250,12 @@ const Stores = () => {
                 </div>
               </div>
 
-              {isSelfEmailChanged && (
+              {requiresSelfContactOtp && (
                 <div>
-                  <label style={labelStyle}>Kode OTP Verifikasi Email Baru *</label>
+                  <label style={labelStyle}>
+                    Kode OTP Verifikasi Kontak Terdaftar{' '}
+                    {contactOtpTarget ? `(${contactOtpTarget})` : ''} *
+                  </label>
                   <input
                     type="text"
                     maxLength={6}
@@ -1101,15 +1265,19 @@ const Stores = () => {
                     className="premium-input tabular-nums"
                     placeholder="Masukkan 6 digit kode OTP"
                   />
+                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', display: 'block', marginTop: '4px' }}>
+                    Kode OTP dikirim ke kontak (No. HP / Email) yang sebelumnya terdaftar pada akun Anda.
+                  </span>
                 </div>
               )}
 
-              {isEditingSelf && (userForm.password || isSelfEmailChanged) && (
+              {requiresCurrentPassword && (
                 <div>
                   <label style={labelStyle}>Password Saat Ini (Konfirmasi Keamanan) *</label>
                   <input
                     type="password"
                     required
+                    maxLength={128}
                     value={userForm.current_password}
                     onChange={(e) => setUserForm({ ...userForm, current_password: e.target.value })}
                     className="premium-input"
@@ -1125,6 +1293,7 @@ const Stores = () => {
                 <input
                   type="password"
                   required={!editingUser}
+                  maxLength={128}
                   minLength={
                     (userForm.roles[0] || 'Kasir') === 'Superadmin' ||
                     (userForm.roles[0] || 'Kasir') === 'Developer'
@@ -1198,7 +1367,8 @@ const Stores = () => {
               <div style={{ display: 'flex', gap: '10px', marginTop: '0.35rem' }}>
                 <button
                   type="button"
-                  onClick={() => setIsUserModalOpen(false)}
+                  disabled={isSubmitting}
+                  onClick={() => !isSubmitting && setIsUserModalOpen(false)}
                   className="btn-outline"
                   style={{ flex: 1 }}
                 >

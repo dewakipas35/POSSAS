@@ -57,6 +57,7 @@ const Login = () => {
 
   const handleCashierSubmit = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     if (!storeCode.trim() || !username.trim() || !cashierPin) {
       toast.error('Mohon isi Kode Toko, Username, dan PIN / Password kasir.');
       return;
@@ -64,15 +65,10 @@ const Login = () => {
 
     setIsLoading(true);
     try {
-      if (rememberStoreCode) {
-        localStorage.setItem('pos_saved_store_code', storeCode.trim().toUpperCase());
-      } else {
-        localStorage.removeItem('pos_saved_store_code');
-      }
-
+      const normalizedStoreCode = storeCode.trim().toUpperCase();
       const res = await login(
         {
-          store_code: storeCode.trim().toUpperCase(),
+          store_code: normalizedStoreCode,
           username: username.trim(),
           password: cashierPin,
         },
@@ -81,6 +77,11 @@ const Login = () => {
       if (!res.success) {
         toast.error(res.message || 'Gagal login kasir.');
       } else {
+        if (rememberStoreCode) {
+          localStorage.setItem('pos_saved_store_code', normalizedStoreCode);
+        } else {
+          localStorage.removeItem('pos_saved_store_code');
+        }
         toast.success('Login kasir berhasil!');
       }
     } catch {
@@ -92,6 +93,7 @@ const Login = () => {
 
   const handleOwnerSubmit = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     if (!email.trim() || !password) {
       toast.error('Mohon isi Email dan Password.');
       return;
@@ -763,10 +765,10 @@ const Login = () => {
             display: 'flex',
             alignItems: 'flex-start',
             justifyContent: 'center',
+            padding: '1rem',
             paddingTop: 'clamp(3rem, 10vh, 5rem)',
             overflowY: 'auto',
             zIndex: 9999,
-            padding: '1rem',
           }}
         >
           <div

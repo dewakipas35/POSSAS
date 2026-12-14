@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Pagination from '../../components/Pagination';
 import CustomSelect from '../../components/CustomSelect';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
@@ -18,6 +18,7 @@ const ProductionPlannings = () => {
     const [products, setProducts] = useState([]);
     const [materials, setMaterials] = useState([]);
     const [loading, setLoading] = useState(true);
+    const requestIdRef = useRef(0);
     const [showModal, setShowModal] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [confirmConfig, setConfirmConfig] = useState({
@@ -41,6 +42,7 @@ const ProductionPlannings = () => {
 
     const fetchData = async (silent = false) => {
         if (startDate && endDate && startDate > endDate) return;
+        const requestId = ++requestIdRef.current;
         if (!silent) setLoading(true);
         try {
             const params = {};
@@ -52,15 +54,19 @@ const ProductionPlannings = () => {
                 api.get('/products'),
                 api.get('/materials')
             ]);
-            
+
+            if (requestId !== requestIdRef.current) return;
             setProductions(prodRes.data?.data || prodRes.data || []);
             setProducts(productsRes.data?.data || productsRes.data || []);
             setMaterials(materialsRes.data?.data || materialsRes.data || []);
         } catch (error) {
-            toast.error('Failed to load data');
+            if (requestId !== requestIdRef.current) return;
+            if (!silent) toast.error(error.response?.data?.message || 'Gagal memuat data produksi');
             console.error(error);
         } finally {
-            if (!silent) setLoading(false);
+            if (requestId === requestIdRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -80,6 +86,12 @@ const ProductionPlannings = () => {
         setQuantityTarget('');
         setSelectedMaterials([{ material_id: '', quantity_used: '' }]);
         setShowModal(true);
+    };
+
+    const handleCloseModal = () => {
+        if (isSubmitting) return;
+        setShowModal(false);
+        resetForm();
     };
 
     const handleComplete = (id) => {
@@ -153,10 +165,12 @@ const ProductionPlannings = () => {
     };
 
     const handleAddMaterialRow = () => {
+        if (isSubmitting) return;
         setSelectedMaterials([...selectedMaterials, { material_id: '', quantity_used: '' }]);
     };
 
     const handleMaterialChange = (index, field, value) => {
+        if (isSubmitting) return;
         if (field === 'material_id' && value !== '' && value !== null && value !== undefined) {
             const isDuplicate = selectedMaterials.some(
                 (m, idx) => idx !== index && String(m.material_id) === String(value)
@@ -172,6 +186,7 @@ const ProductionPlannings = () => {
     };
 
     const handleRemoveMaterialRow = (index) => {
+        if (isSubmitting) return;
         if (selectedMaterials.length <= 1) return;
         const updated = [...selectedMaterials];
         updated.splice(index, 1);
@@ -214,12 +229,18 @@ const ProductionPlannings = () => {
         }
 
         const targetQtyNum = Number(quantityTarget);
-        if (quantityTarget === '' || !Number.isFinite(targetQtyNum) || !Number.isInteger(targetQtyNum) || targetQtyNum < 1) {
-            toast.error('Jumlah target produksi harus berupa bilangan bulat minimal 1');
+        if (
+            quantityTarget === '' ||
+            !Number.isFinite(targetQtyNum) ||
+            !Number.isInteger(targetQtyNum) ||
+            targetQtyNum < 1 ||
+            targetQtyNum > 1000000
+        ) {
+            toast.error('Jumlah target produksi harus berupa bilangan bulat antara 1 hingga 1.000.000');
             return;
         }
 
-        // Validate material rows: no duplicates, quantity_used > 0, and sufficient stock
+        // Validate material rows: no duplicates, quantity_used in 0.0001..1000000, and sufficient stock
         const seenMaterialIds = new Set();
         for (let i = 0; i < selectedMaterials.length; i++) {
             const m = selectedMaterials[i];
@@ -235,8 +256,8 @@ const ProductionPlannings = () => {
             seenMaterialIds.add(matKey);
 
             const qtyUsed = Number(m.quantity_used);
-            if (m.quantity_used === '' || !Number.isFinite(qtyUsed) || qtyUsed <= 0) {
-                toast.error(`Baris bahan ke-${i + 1}: Jumlah bahan baku harus lebih dari 0`);
+            if (m.quantity_used === '' || !Number.isFinite(qtyUsed) || qtyUsed < 0.0001 || qtyUsed > 1000000) {
+                toast.error(`Baris bahan ke-${i + 1}: Jumlah bahan baku harus antara 0,0001 hingga 1.000.000`);
                 return;
             }
             const mat = materials.find(x => x.id == m.material_id);
@@ -548,7 +569,7 @@ const ProductionPlannings = () => {
 
             {/* Modal */}
             {showModal && (
-                <div className="modal-overlay" onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>
+                <div className="modal-overlay" onClick={handleCloseModal} style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050 }}>
                     <div className="modal-content ui-card animate-slide-up custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '820px', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '14px', position: 'relative' }}>
                         
                         {/* Header */}
@@ -565,7 +586,7 @@ const ProductionPlannings = () => {
                             <button 
                                 type="button"
                                 disabled={isSubmitting}
-                                onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }}
+                                onClick={handleCloseModal}
                                 style={{ background: 'var(--bg-hover)', border: 'none', color: 'var(--text-muted)', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.5 : 1, width: '36px', height: '36px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s' }}
                             >
                                 <X size={20} />
@@ -589,6 +610,7 @@ const ProductionPlannings = () => {
                                             onChange={(e) => setProductId(e.target.value)}
                                             options={products.map(p => ({ value: p.id, label: p.name }))}
                                             placeholder="Pilih Produk Target..."
+                                            disabled={isSubmitting}
                                             required
                                         />
                                     </div>
@@ -601,8 +623,10 @@ const ProductionPlannings = () => {
                                             className="premium-input"
                                             value={quantityTarget}
                                             onChange={(e) => setQuantityTarget(e.target.value)}
+                                            disabled={isSubmitting}
                                             required
                                             min="1"
+                                            max="1000000"
                                             step="1"
                                             placeholder="Contoh: 100"
                                             style={{ width: '100%', height: '42px' }}
@@ -661,6 +685,7 @@ const ProductionPlannings = () => {
                                                                 sublabel: `Stok: ${Number(m.stock).toLocaleString('id-ID')} ${m.unit || ''} • Rp ${Number(m.cost || 0).toLocaleString('id-ID')}/${m.unit || 'unit'}`
                                                             }))}
                                                             placeholder="Pilih Bahan Baku..."
+                                                            disabled={isSubmitting}
                                                             required
                                                         />
                                                     </div>
@@ -673,12 +698,14 @@ const ProductionPlannings = () => {
                                                             <input 
                                                                 type="number"
                                                                 className="premium-input"
-                                                                placeholder="0.00"
+                                                                placeholder="0.0001"
                                                                 value={item.quantity_used}
                                                                 onChange={(e) => handleMaterialChange(index, 'quantity_used', e.target.value)}
+                                                                disabled={isSubmitting}
                                                                 required
-                                                                min="0.01"
-                                                                step="0.01"
+                                                                min="0.0001"
+                                                                max="1000000"
+                                                                step="any"
                                                                 style={{ width: '100%', height: '42px', paddingRight: selectedMat?.unit ? '60px' : '12px' }}
                                                             />
                                                             {selectedMat?.unit && (
@@ -790,7 +817,7 @@ const ProductionPlannings = () => {
                                 <button 
                                     type="button"
                                     disabled={isSubmitting}
-                                    onClick={() => { if (!isSubmitting) { setShowModal(false); resetForm(); } }}
+                                    onClick={handleCloseModal}
                                     className="btn-outline"
                                     style={{ 
                                         flex: 1, 

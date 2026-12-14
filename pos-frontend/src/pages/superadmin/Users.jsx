@@ -36,7 +36,7 @@ const Users = () => {
       const res = await api.get('/users');
       setUsers(res.data.data || res.data || []);
     } catch (error) {
-      toast.error('Gagal mengambil data pengguna');
+      if (!silent) toast.error('Gagal mengambil data pengguna');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -49,8 +49,14 @@ const Users = () => {
   useAutoRefresh(fetchUsers, 15000);
 
   const handleOpenModal = (user = null) => {
-    setSelectedUser(user);
     if (user) {
+      const isPeerSuperadmin =
+        (user.roles || []).includes('Superadmin') &&
+        String(user.id) !== String(currentUser?.id);
+      if (isPeerSuperadmin) {
+        return toast.error('Akun Superadmin lain tidak dapat diubah.');
+      }
+      setSelectedUser(user);
       setFormData({
         id: user.id,
         name: user.name,
@@ -62,31 +68,56 @@ const Users = () => {
         role: (user.roles && user.roles[0]) || 'Kasir'
       });
     } else {
+      setSelectedUser(null);
       setFormData(initialFormState);
     }
     setIsModalOpen(true);
   };
 
-  const handleCloseModal = () => {
+  const resetAndCloseModal = () => {
     setIsModalOpen(false);
     setIsOtpModalOpen(false);
     setSelectedUser(null);
     setOtpCode('');
+    setOtpTarget('');
+    setDebugOtp(null);
     setPendingPayload(null);
     setFormData(initialFormState);
+  };
+
+  const handleCloseModal = () => {
+    if (isSubmitting) return;
+    resetAndCloseModal();
   };
 
   const isEditingSelf = Boolean(formData.id && currentUser && String(formData.id) === String(currentUser.id));
   const isPrivilegedRole = formData.role === 'Superadmin' || formData.role === 'Developer';
   const minPasswordLength = isPrivilegedRole ? 8 : 6;
+  const hasExistingContact = Boolean((selectedUser?.email || '').trim() || (selectedUser?.phone || '').trim());
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.name.trim()) return toast.error('Nama wajib diisi!');
+    const trimmedName = (formData.name || '').trim();
+    if (!trimmedName) return toast.error('Nama wajib diisi!');
+    if (trimmedName.length > 255) return toast.error('Nama maksimal 255 karakter!');
 
     const trimmedUsername = (formData.username || '').trim();
     const trimmedEmail = (formData.email || '').trim();
     const trimmedPhone = (formData.phone || '').trim();
+
+    if (trimmedUsername.length > 50) {
+      return toast.error('Username maksimal 50 karakter!');
+    }
+
+    if (trimmedPhone) {
+      if (trimmedPhone.length > 25) {
+        return toast.error('Nomor HP maksimal 25 karakter!');
+      }
+      const phoneDigits = trimmedPhone.replace(/[\s\-+()]/g, '');
+      if (!/^\d{8,15}$/.test(phoneDigits)) {
+        return toast.error('Nomor HP harus terdiri dari 8 hingga 15 digit angka!');
+      }
+    }
 
     if (!trimmedUsername && !trimmedEmail && !trimmedPhone) {
       return toast.error('Minimal satu identitas login (Username, Email, atau Nomor HP) wajib diisi!');
@@ -109,11 +140,28 @@ const Users = () => {
       }
     }
 
+    // Cek apakah akun Superadmin/Pemilik sedang mengubah password atau kontak
+    const isSuperadminOrSelf = Boolean(
+      selectedUser &&
+      ((selectedUser.roles && selectedUser.roles.includes('Superadmin')) ||
+        String(selectedUser.id) === String(currentUser?.id))
+    );
+    const isEmailChanging = Boolean(selectedUser && trimmedEmail !== (selectedUser.email || '').trim());
+    const isPhoneChanging = Boolean(selectedUser && trimmedPhone !== (selectedUser.phone || '').trim());
+
+    if (formData.id && isSuperadminOrSelf && formData.password && !formData.current_password) {
+      return toast.error('Password Lama wajib diisi untuk mengubah password Superadmin.');
+    }
+
+    if (formData.id && isSuperadminOrSelf && (isEmailChanging || isPhoneChanging) && !hasExistingContact && !formData.current_password) {
+      return toast.error('Password Lama wajib diisi untuk menambahkan Email atau Nomor HP pertama kali pada akun Superadmin.');
+    }
+
     if (isSubmitting) return;
 
     try {
       const payload = {
-        name: formData.name.trim(),
+        name: trimmedName,
         username: trimmedUsername || (formData.id ? '' : undefined),
         email: trimmedEmail || (formData.id ? '' : undefined),
         phone: trimmedPhone || (formData.id ? '' : undefined),
@@ -122,22 +170,17 @@ const Users = () => {
 
       if (formData.password) {
         payload.password = formData.password;
-        if (formData.current_password) {
-          payload.current_password = formData.current_password;
-        }
+      }
+      if (formData.current_password) {
+        payload.current_password = formData.current_password;
       }
 
-      // Cek apakah akun Superadmin/Pemilik sedang mengubah atau mengosongkan Email atau Nomor HP
-      const isSuperadminOrSelf = selectedUser && ((selectedUser.roles && selectedUser.roles.includes('Superadmin')) || selectedUser.id === currentUser?.id);
-      const isEmailChanging = selectedUser && trimmedEmail !== (selectedUser.email || '').trim();
-      const isPhoneChanging = selectedUser && trimmedPhone !== (selectedUser.phone || '').trim();
-
-      if (formData.id && isSuperadminOrSelf && (isEmailChanging || isPhoneChanging)) {
+      if (formData.id && isSuperadminOrSelf && (isEmailChanging || isPhoneChanging) && hasExistingContact) {
         setIsSubmitting(true);
         try {
           const otpRes = await api.post('/users/request-contact-otp');
           setOtpTarget(otpRes.data.target || 'kontak terdaftar');
-          if (otpRes.data.debug_otp) setDebugOtp(otpRes.data.debug_otp);
+          setDebugOtp(otpRes.data.debug_otp || null);
           setPendingPayload(payload);
           setIsOtpModalOpen(true);
           setOtpCode('');
@@ -150,7 +193,7 @@ const Users = () => {
         }
       }
 
-      // Untuk Kasir atau perubahan non-kontak: Simpan langsung tanpa OTP!
+      // Untuk Kasir, perubahan non-kontak, atau Superadmin yang belum memiliki kontak terdaftar: Simpan langsung tanpa OTP!
       setIsSubmitting(true);
       if (formData.id) {
         await api.put(`/users/${formData.id}`, payload);
@@ -159,7 +202,7 @@ const Users = () => {
         await api.post('/users', payload);
         toast.success('Pengguna / Kasir berhasil ditambahkan!');
       }
-      handleCloseModal();
+      resetAndCloseModal();
       fetchUsers();
     } catch (error) {
       const msg = error.response?.data?.message || 'Gagal menyimpan pengguna';
@@ -171,16 +214,17 @@ const Users = () => {
 
   const handleConfirmOtpAndSave = async (e) => {
     e.preventDefault();
-    if (!otpCode || otpCode.length !== 6) {
+    if (isSubmitting) return;
+    const trimmedOtp = (otpCode || '').trim();
+    if (!/^\d{6}$/.test(trimmedOtp)) {
       return toast.error('Mohon masukkan 6 digit kode OTP.');
     }
     setIsSubmitting(true);
     try {
-      const payloadWithOtp = { ...pendingPayload, otp: otpCode.trim() };
+      const payloadWithOtp = { ...pendingPayload, otp: trimmedOtp };
       await api.put(`/users/${formData.id}`, payloadWithOtp);
       toast.success('Kontak dan data Superadmin berhasil diperbarui!');
-      setIsOtpModalOpen(false);
-      handleCloseModal();
+      resetAndCloseModal();
       fetchUsers();
     } catch (error) {
       const msg = error.response?.data?.message || 'Kode OTP salah atau telah kadaluarsa.';
@@ -190,11 +234,17 @@ const Users = () => {
     }
   };
 
-  const handleDelete = (id, name) => {
-    if (currentUser && currentUser.id === id) {
+  const handleDelete = (user) => {
+    if (currentUser && String(currentUser.id) === String(user.id)) {
       return toast.error('Anda tidak bisa menghapus akun Anda sendiri!');
     }
-    setDeleteTarget({ id, name });
+    const isPeerSuperadmin =
+      (user.roles || []).includes('Superadmin') &&
+      String(user.id) !== String(currentUser?.id);
+    if (isPeerSuperadmin) {
+      return toast.error('Akun Superadmin lain tidak dapat dihapus!');
+    }
+    setDeleteTarget({ id: user.id, name: user.name });
   };
 
   const handleConfirmDelete = async () => {
@@ -214,12 +264,30 @@ const Users = () => {
 
   const storeCode = currentUser?.store?.code || '';
 
-  const copyStoreCode = () => {
+  const copyStoreCode = async () => {
     if (!storeCode) return;
-    navigator.clipboard.writeText(storeCode);
-    setCopiedCode(true);
-    toast.success('Kode Toko berhasil disalin!');
-    setTimeout(() => setCopiedCode(false), 2500);
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(storeCode);
+      } else {
+        const textArea = document.createElement('textarea');
+        textArea.value = storeCode;
+        textArea.style.position = 'fixed';
+        textArea.style.left = '-9999px';
+        textArea.style.top = '-9999px';
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        const copied = document.execCommand('copy');
+        document.body.removeChild(textArea);
+        if (!copied) throw new Error('Copy fallback failed');
+      }
+      setCopiedCode(true);
+      toast.success('Kode Toko berhasil disalin!');
+      setTimeout(() => setCopiedCode(false), 2500);
+    } catch {
+      toast.error('Gagal menyalin Kode Toko secara otomatis. Silakan salin secara manual.');
+    }
   };
 
   const filteredUsers = users.filter(u => 
@@ -230,6 +298,14 @@ const Users = () => {
   
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / itemsPerPage));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const paginatedData = filteredUsers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   const getRoleBadge = (roles) => {
@@ -340,7 +416,11 @@ const Users = () => {
                   colSpan={6}
                 />
               ) : (
-                paginatedData.map(user => (
+                paginatedData.map(user => {
+                  const isPeerSuperadmin =
+                    (user.roles || []).includes('Superadmin') &&
+                    String(user.id) !== String(currentUser?.id);
+                  return (
                   <tr key={user.id}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -360,28 +440,37 @@ const Users = () => {
                     </td>
                     <td style={{ textAlign: 'right' }}>
                       <div className="dt-actions">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenModal(user)}
-                          className="dt-action-btn icon-only"
-                          title="Edit Pengguna"
-                          aria-label="Edit Pengguna"
-                        >
-                          <Edit2 size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(user.id, user.name)}
-                          className="dt-action-btn icon-only danger"
-                          title="Hapus Pengguna"
-                          aria-label="Hapus Pengguna"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        {!isPeerSuperadmin ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenModal(user)}
+                              className="dt-action-btn icon-only"
+                              title="Edit Pengguna"
+                              aria-label="Edit Pengguna"
+                            >
+                              <Edit2 size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(user)}
+                              className="dt-action-btn icon-only danger"
+                              title="Hapus Pengguna"
+                              aria-label="Hapus Pengguna"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </>
+                        ) : (
+                          <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }} title="Akun Superadmin lain dilindungi">
+                            Terproteksi
+                          </span>
+                        )}
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -401,7 +490,7 @@ const Users = () => {
       {isModalOpen && (
         <div className="modal-overlay" onClick={handleCloseModal} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1050, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
           <div className="modal-content animate-slide-up ui-card custom-scrollbar" onClick={(e) => e.stopPropagation()} style={{ padding: '1.5rem', borderRadius: '14px', width: '100%', maxWidth: '500px', position: 'relative', maxHeight: '90vh', overflowY: 'auto' }}>
-            <button type="button" onClick={handleCloseModal} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup">
+            <button type="button" onClick={handleCloseModal} disabled={isSubmitting} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px', opacity: isSubmitting ? 0.5 : 1 }} aria-label="Tutup">
               <X size={16} />
             </button>
             <h2 style={{ margin: '0 0 1.25rem 0', fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-main)' }}>
@@ -417,6 +506,7 @@ const Users = () => {
                   value={formData.name}
                   onChange={e => setFormData({ ...formData, name: e.target.value })}
                   className="premium-input"
+                  maxLength={255}
                   required
                   disabled={isSubmitting}
                   placeholder="Contoh: Siti Kasir Pagi"
@@ -432,6 +522,7 @@ const Users = () => {
                   value={formData.username}
                   onChange={e => setFormData({ ...formData, username: e.target.value.toLowerCase().replace(/\s+/g, '') })}
                   className="premium-input"
+                  maxLength={50}
                   disabled={isSubmitting}
                   placeholder="Contoh: kasir / kasir1 / siti"
                 />
@@ -463,6 +554,7 @@ const Users = () => {
                   value={formData.phone}
                   onChange={e => setFormData({ ...formData, phone: e.target.value })}
                   className="premium-input"
+                  maxLength={25}
                   disabled={isSubmitting}
                   placeholder="Contoh: 08123456789"
                 />
@@ -487,10 +579,10 @@ const Users = () => {
               </div>
 
               {/* Field Password Lama (Khusus Akun Superadmin yang sedang diedit) */}
-              {formData.id && (formData.role === 'Superadmin' || selectedUser?.roles?.includes('Superadmin') || selectedUser?.id === currentUser?.id) && (
+              {formData.id && (formData.role === 'Superadmin' || selectedUser?.roles?.includes('Superadmin') || String(selectedUser?.id) === String(currentUser?.id)) && (
                 <div>
                   <label style={{ display: 'block', marginBottom: '0.4rem', fontWeight: 600, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                    Password Lama <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem', fontWeight: 'normal' }}>(Wajib jika ingin mengganti password Superadmin)</span>
+                    Password Lama <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem', fontWeight: 'normal' }}>({hasExistingContact ? 'Wajib jika ingin mengganti password Superadmin' : 'Wajib untuk mengganti password atau menambah Email/HP pertama kali'})</span>
                   </label>
                   <input
                     type="password"
@@ -551,7 +643,7 @@ const Users = () => {
       {isOtpModalOpen && (
         <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 9, 11, 0.55)', zIndex: 1100, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '1rem', paddingTop: 'clamp(2rem, 5vh, 4rem)', overflowY: 'auto' }}>
           <div className="modal-content animate-slide-up ui-card" style={{ padding: '1.5rem', borderRadius: '14px', width: '100%', maxWidth: '440px', position: 'relative' }}>
-            <button type="button" onClick={() => setIsOtpModalOpen(false)} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px' }} aria-label="Tutup">
+            <button type="button" disabled={isSubmitting} onClick={() => { if (!isSubmitting) setIsOtpModalOpen(false); }} className="btn-icon" style={{ position: 'absolute', right: '1.25rem', top: '1.25rem', width: '32px', height: '32px', opacity: isSubmitting ? 0.5 : 1 }} aria-label="Tutup">
               <X size={16} />
             </button>
 
@@ -579,6 +671,7 @@ const Users = () => {
                   type="text"
                   maxLength={6}
                   required
+                  disabled={isSubmitting}
                   value={otpCode}
                   onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
                   className="premium-input"
@@ -605,7 +698,8 @@ const Users = () => {
               <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
                 <button
                   type="button"
-                  onClick={() => setIsOtpModalOpen(false)}
+                  disabled={isSubmitting}
+                  onClick={() => { if (!isSubmitting) setIsOtpModalOpen(false); }}
                   className="btn-outline"
                 >
                   Batal

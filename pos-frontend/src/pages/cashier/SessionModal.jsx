@@ -1,40 +1,56 @@
 import toast from 'react-hot-toast';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Play, Wallet, Loader2 } from 'lucide-react';
 import api from '../../api';
+
+const MAX_BALANCE = 999999999999;
 
 const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
   const [openingBalance, setOpeningBalance] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setOpeningBalance('');
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleOpenSession = (e) => {
     e.preventDefault();
     if (isLoading) return;
-    const balance = parseFloat(openingBalance);
+    if (openingBalance === '') {
+      return toast.error('Nominal saldo awal kasir wajib diisi.');
+    }
+    const balance = Number(openingBalance);
 
-    if (isNaN(balance) || balance < 0) {
+    if (Number.isNaN(balance) || balance < 0) {
       return toast.error('Saldo awal tidak boleh negatif');
     }
+    if (balance > MAX_BALANCE) {
+      return toast.error('Nominal saldo awal maksimal Rp 999.999.999.999');
+    }
 
-    executeOpenSession();
+    executeOpenSession(balance);
   };
 
-  const executeOpenSession = async () => {
+  const executeOpenSession = async (balance) => {
     if (isLoading) return;
     setIsLoading(true);
     try {
       await api.post('/cashier-sessions/open', {
-        opening_balance: parseFloat(openingBalance) || 0,
+        opening_balance: balance,
       });
       toast.success('Sesi kasir berhasil dibuka!');
       if (onSessionOpened) onSessionOpened();
       if (onClose) onClose();
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Gagal membuka sesi. Mungkin sesi sudah aktif?');
-      if (onSessionOpened) onSessionOpened();
-      if (onClose) onClose();
+      toast.error(error.response?.data?.message || 'Gagal membuka sesi kasir.');
+      if (error.response?.status === 409) {
+        if (onSessionOpened) onSessionOpened();
+        if (onClose) onClose();
+      }
     } finally {
       setIsLoading(false);
     }
@@ -43,9 +59,6 @@ const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
   return (
     <div
       className="modal-overlay"
-      onClick={() => {
-        if (!isLoading && onClose) onClose();
-      }}
       style={{
         position: 'fixed',
         inset: 0,
@@ -136,8 +149,8 @@ const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
               <input
                 type="text"
                 className="premium-input tabular-nums"
-                value={openingBalance ? Number(openingBalance).toLocaleString('id-ID') : ''}
-                onChange={(e) => setOpeningBalance(e.target.value.replace(/\D/g, ''))}
+                value={openingBalance !== '' ? Number(openingBalance).toLocaleString('id-ID') : ''}
+                onChange={(e) => setOpeningBalance(e.target.value.replace(/\D/g, '').slice(0, 12))}
                 placeholder="0"
                 autoFocus
                 required

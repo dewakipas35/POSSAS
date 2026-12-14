@@ -3,6 +3,17 @@ import { Loader2, QrCode, CheckCircle, AlertCircle, X, ShieldCheck } from 'lucid
 import toast from 'react-hot-toast';
 import api from '../api';
 
+const TERMINAL_ERROR_STATUS_MESSAGES = {
+  needs_reconciliation:
+    'Pembayaran memerlukan rekonsiliasi. Periksa riwayat transaksi sebelum menagih ulang pelanggan.',
+  refunded:
+    'Pembayaran transaksi ini telah direfund di gateway Midtrans. Periksa riwayat transaksi.',
+  partial_refund:
+    'Pembayaran transaksi ini mengalami refund parsial di gateway Midtrans. Periksa riwayat transaksi.',
+  chargeback:
+    'Pembayaran transaksi ini berstatus chargeback. Periksa riwayat transaksi sebelum melanjutkan.',
+};
+
 const MidtransPayModal = ({
   isOpen,
   onClose,
@@ -24,8 +35,16 @@ const MidtransPayModal = ({
   const isCancellingRef = useRef(false);
   const isMountedRef = useRef(true);
   const timeLeftRef = useRef(300);
+  const onPaymentSuccessRef = useRef(onPaymentSuccess);
+  const successDeliveredRef = useRef(false);
+  const resolvedSaleRef = useRef(null);
+
+  useEffect(() => {
+    onPaymentSuccessRef.current = onPaymentSuccess;
+  }, [onPaymentSuccess]);
 
   const isDemoMode = snapData?.is_demo || snapData?.token?.startsWith('DEMO-');
+  const displayTotal = Number(sale?.final_amount ?? snapData?.gross_amount ?? finalTotal ?? 0);
 
   const clearAllTimers = () => {
     if (countdownTimerRef.current) {
@@ -38,6 +57,29 @@ const MidtransPayModal = ({
     }
     timeoutsRef.current.forEach((id) => clearTimeout(id));
     timeoutsRef.current.clear();
+  };
+
+  const deliverSuccess = (salePayload) => {
+    if (successDeliveredRef.current) return;
+    successDeliveredRef.current = true;
+    clearAllTimers();
+    if (typeof onPaymentSuccessRef.current === 'function') {
+      onPaymentSuccessRef.current(salePayload || resolvedSaleRef.current || sale);
+    }
+  };
+
+  const handleTerminalErrorStatus = (statusCode, serverMessage = '') => {
+    const normalized = String(statusCode || '').toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(TERMINAL_ERROR_STATUS_MESSAGES, normalized)) {
+      return false;
+    }
+    clearAllTimers();
+    isResolvedRef.current = true;
+    const msg = serverMessage || TERMINAL_ERROR_STATUS_MESSAGES[normalized];
+    setErrorMessage(msg);
+    setStatus('error');
+    toast.error(msg);
+    return true;
   };
 
   const scheduleTimeout = (fn, delay) => {
@@ -68,13 +110,16 @@ const MidtransPayModal = ({
       const res = await api.get(`/sales/${saleId}/status`);
       if (isResolvedRef.current || !isMountedRef.current) return;
 
-      if (res.data?.status === 'paid') {
+      const resStatus = String(res.data?.status || '').toLowerCase();
+      if (resStatus === 'paid') {
         handlePaid(res.data?.sale || sale);
-      } else if (res.data?.status === 'expired' || res.data?.status === 'cancelled') {
+      } else if (resStatus === 'expired' || resStatus === 'cancelled') {
         clearAllTimers();
         isResolvedRef.current = true;
         setStatus('expired');
         toast.error('Pembayaran kedaluwarsa atau dibatalkan.');
+      } else if (handleTerminalErrorStatus(resStatus, res.data?.message)) {
+        return;
       } else {
         if (attempt === 1) {
           toast('Memverifikasi status pembayaran ke server...', { icon: '⏳' });
@@ -187,6 +232,8 @@ const MidtransPayModal = ({
     let isEffectCancelled = false;
     isResolvedRef.current = false;
     isCancellingRef.current = false;
+    successDeliveredRef.current = false;
+    resolvedSaleRef.current = null;
     timeLeftRef.current = 300;
     setStatus('waiting');
     setErrorMessage('');
@@ -218,12 +265,15 @@ const MidtransPayModal = ({
           const res = await api.get(`/sales/${saleId}/status`, { skipDedup: true });
           if (isResolvedRef.current || isEffectCancelled) return;
 
-          if (res.data?.status === 'paid') {
+          const pollStatus = String(res.data?.status || '').toLowerCase();
+          if (pollStatus === 'paid') {
             handlePaid(res.data?.sale || sale);
-          } else if (res.data?.status === 'expired' || res.data?.status === 'cancelled') {
+          } else if (pollStatus === 'expired' || pollStatus === 'cancelled') {
             clearAllTimers();
             isResolvedRef.current = true;
             setStatus('expired');
+          } else {
+            handleTerminalErrorStatus(pollStatus, res.data?.message);
           }
         } catch (e) {
           if (e?.response?.status === 401) {
@@ -325,6 +375,8 @@ const MidtransPayModal = ({
   const handlePaid = (saleData = null) => {
     if (isResolvedRef.current || !isMountedRef.current) return;
     isResolvedRef.current = true;
+    const confirmedSale = saleData || sale;
+    resolvedSaleRef.current = confirmedSale;
 
     clearAllTimers();
 
@@ -332,7 +384,7 @@ const MidtransPayModal = ({
     toast.dismiss();
     toast.success('🎉 Pembayaran QRIS / Midtrans Berhasil!');
     scheduleTimeout(() => {
-      onPaymentSuccess(saleData || sale);
+      deliverSuccess(confirmedSale);
     }, 1000);
   };
 
@@ -343,23 +395,45 @@ const MidtransPayModal = ({
 
     setIsChecking(true);
     try {
-      const res = await api.get(`/sales/${saleId}/status`);
-      if (isResolvedRef.current) return;
+      const res = await api.get(`/sales/${saleId}/status`, { skipDedup: true });
+      if (isResolvedRef.current || !isMountedRef.current) return;
 
-      if (res.data?.status === 'paid') {
+      const checkStatus = String(res.data?.status || '').toLowerCase();
+      if (checkStatus === 'paid') {
         handlePaid(res.data?.sale || sale);
-      } else if (res.data?.status === 'expired' || res.data?.status === 'cancelled') {
-        if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      } else if (checkStatus === 'expired' || checkStatus === 'cancelled') {
+        clearAllTimers();
         isResolvedRef.current = true;
         setStatus('expired');
+      } else if (handleTerminalErrorStatus(checkStatus, res.data?.message)) {
+        return;
       } else {
         toast('Status: Masih menunggu pembayaran dari pelanggan...', { icon: '⏳' });
       }
     } catch (e) {
-      toast.error('Gagal mengecek status pembayaran.');
+      if (!isMountedRef.current) return;
+      const errStatus = e?.response?.status;
+      if (errStatus === 401) {
+        clearAllTimers();
+        isResolvedRef.current = true;
+        const msg = e.response?.data?.message || 'Sesi login berakhir. Silakan login kembali.';
+        setErrorMessage(msg);
+        setStatus('error');
+        toast.error(msg);
+      } else if (errStatus === 422) {
+        clearAllTimers();
+        isResolvedRef.current = true;
+        const msg = e.response?.data?.message || 'Nominal pembayaran tidak sesuai dengan transaksi.';
+        setErrorMessage(msg);
+        setStatus('error');
+        toast.error(msg);
+      } else {
+        toast.error(e.response?.data?.message || 'Gagal mengecek status pembayaran.');
+      }
     } finally {
-      setIsChecking(false);
+      if (isMountedRef.current) {
+        setIsChecking(false);
+      }
     }
   };
 
@@ -387,6 +461,10 @@ const MidtransPayModal = ({
 
   const handleCloseOrCancel = async () => {
     if (isCancellingRef.current) return;
+    if (status === 'paid') {
+      deliverSuccess(resolvedSaleRef.current || sale);
+      return;
+    }
     if (status === 'waiting' && !isResolvedRef.current) {
       await cancelPendingSaleSafely({ fromTimeout: false });
       return;
@@ -425,10 +503,10 @@ const MidtransPayModal = ({
         display: 'flex',
         alignItems: 'flex-start',
         justifyContent: 'center',
+        padding: '1rem',
         paddingTop: 'clamp(2rem, 6vh, 4rem)',
         overflowY: 'auto',
-        zIndex: 1050,
-        padding: '1rem'
+        zIndex: 1050
       }}
     >
       <div
@@ -468,19 +546,25 @@ const MidtransPayModal = ({
               <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>Order: {snapData?.order_id || 'POS-ORDER'}</p>
             </div>
           </div>
-          <button
-            onClick={handleCloseOrCancel}
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              color: 'var(--text-muted, #64748b)',
-              padding: '4px',
-              borderRadius: '6px'
-            }}
-          >
-            <X size={20} />
-          </button>
+          {status !== 'paid' && (
+            <button
+              type="button"
+              onClick={handleCloseOrCancel}
+              disabled={isCancelling || status === 'paid'}
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: isCancelling ? 'not-allowed' : 'pointer',
+                color: 'var(--text-muted, #64748b)',
+                padding: '4px',
+                borderRadius: '6px',
+                opacity: isCancelling ? 0.45 : 1,
+              }}
+              aria-label="Tutup modal pembayaran"
+            >
+              <X size={20} />
+            </button>
+          )}
         </div>
 
         {/* Body */}
@@ -498,7 +582,7 @@ const MidtransPayModal = ({
                   Total Pembayaran:
                 </div>
                 <div style={{ fontSize: '1.75rem', fontWeight: '800', color: 'var(--accent, #0284c7)' }}>
-                  Rp {(finalTotal || 0).toLocaleString('id-ID')}
+                  Rp {displayTotal.toLocaleString('id-ID')}
                 </div>
               </div>
 
@@ -519,7 +603,7 @@ const MidtransPayModal = ({
                     QRIS • STANDAR PEMBAYARAN NASIONAL
                   </div>
                   <img 
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=QRIS-TEST-${finalTotal}-${sale?.id || 1}`} 
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=QRIS-TEST-${displayTotal}-${sale?.id || 1}`} 
                     alt="QRIS Code" 
                     style={{ width: '160px', height: '160px', borderRadius: '8px', margin: '4px 0' }}
                   />

@@ -15,16 +15,25 @@ const SlideToConfirm = ({
   const [isConfirmed, setIsConfirmed] = useState(false);
   const startXRef = useRef(0);
   const maxDragRef = useRef(0);
+  const confirmedRef = useRef(false);
+  const dragProgressRef = useRef(0);
+  const onConfirmRef = useRef(onConfirm);
+
+  useEffect(() => {
+    onConfirmRef.current = onConfirm;
+  }, [onConfirm]);
 
   // Reset slider if resetTrigger changes or when disabled
   useEffect(() => {
+    confirmedRef.current = false;
+    dragProgressRef.current = 0;
     setDragProgress(0);
     setIsConfirmed(false);
     setIsDragging(false);
   }, [resetTrigger, disabled]);
 
   const handleStart = (clientX) => {
-    if (disabled || isLoading || isConfirmed) return;
+    if (disabled || isLoading || confirmedRef.current || isConfirmed) return;
     const container = containerRef.current;
     if (!container) return;
 
@@ -36,34 +45,38 @@ const SlideToConfirm = ({
   };
 
   const handleMove = useCallback((clientX) => {
-    if (!isDragging || disabled || isLoading || isConfirmed) return;
+    if (!isDragging || disabled || isLoading || confirmedRef.current) return;
     const maxDrag = maxDragRef.current;
     if (maxDrag <= 0) return;
 
     const deltaX = clientX - startXRef.current;
     const progress = Math.min(Math.max(deltaX / maxDrag, 0), 1);
+    dragProgressRef.current = progress;
     setDragProgress(progress);
 
-    if (progress >= 0.92) {
+    if (progress >= 0.92 && !confirmedRef.current) {
+      confirmedRef.current = true;
+      dragProgressRef.current = 1;
       setIsDragging(false);
       setDragProgress(1);
       setIsConfirmed(true);
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
         navigator.vibrate(50);
       }
-      if (onConfirm) {
-        onConfirm();
+      if (typeof onConfirmRef.current === 'function') {
+        onConfirmRef.current();
       }
     }
-  }, [isDragging, disabled, isLoading, isConfirmed, onConfirm]);
+  }, [isDragging, disabled, isLoading]);
 
   const handleEnd = useCallback(() => {
     if (!isDragging) return;
     setIsDragging(false);
-    if (dragProgress < 0.92) {
+    if (!confirmedRef.current && dragProgressRef.current < 0.92) {
+      dragProgressRef.current = 0;
       setDragProgress(0);
     }
-  }, [isDragging, dragProgress]);
+  }, [isDragging]);
 
   // Mouse Listeners
   const onMouseDown = (e) => {
@@ -92,6 +105,7 @@ const SlideToConfirm = ({
       window.addEventListener('mouseup', onMouseUp);
       window.addEventListener('touchmove', onTouchMove);
       window.addEventListener('touchend', onTouchEnd);
+      window.addEventListener('touchcancel', onTouchEnd);
     }
 
     return () => {
@@ -99,6 +113,7 @@ const SlideToConfirm = ({
       window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
     };
   }, [isDragging, handleMove, handleEnd]);
 

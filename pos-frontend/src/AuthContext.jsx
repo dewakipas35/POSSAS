@@ -56,8 +56,13 @@ export const AuthProvider = ({ children }) => {
       toast.error('Sesi berakhir. Silakan login kembali.');
     };
     const handleStorageSync = (e) => {
-      if (e.key === 'token' && !e.newValue) {
+      if ((e.key === null && !localStorage.getItem('token')) || (e.key === 'token' && !e.newValue)) {
         resetClientSession();
+      } else if (e.key === 'token' && e.newValue && e.newValue !== e.oldValue) {
+        disconnectRealtime();
+        clearApiCache();
+        queryClient.clear();
+        fetchUser();
       }
     };
     window.addEventListener('auth:session-expired', handleSessionExpired);
