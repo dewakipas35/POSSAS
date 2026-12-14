@@ -20,7 +20,7 @@ class StoreSupplierRequest extends FormRequest
             'name' => 'required|string|max:255',
             'contact_person' => 'nullable|string|max:255',
             'phone' => 'nullable|string|max:20',
-            'address' => 'nullable|string',
+            'address' => 'nullable|string|max:2000',
         ];
     }
 }

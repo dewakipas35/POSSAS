@@ -28,6 +28,11 @@ class OtpVerificationService
         // Hilangkan semua karakter non-angka
         $cleaned = preg_replace('/[^0-9]/', '', $phone);
 
+        // Normalisasi typo umum seperti '+620812...' -> '62812...'
+        if (str_starts_with($cleaned, '620')) {
+            return '62' . ltrim(substr($cleaned, 2), '0');
+        }
+
         if (str_starts_with($cleaned, '0')) {
             return '62' . substr($cleaned, 1);
         }

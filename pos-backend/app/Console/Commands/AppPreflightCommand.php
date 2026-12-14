@@ -66,17 +66,32 @@ class AppPreflightCommand extends Command
             $failures[] = "TRUSTED_PROXIES tidak boleh menggunakan wildcard ('*'/'**'). Daftar IP/CIDR reverse proxy secara eksplisit.";
         }
 
-        // 8. Key Midtrans (config atau global settings) tidak boleh kosong; di production tidak boleh key sandbox/test
-        $midtransKey = trim((string) config('midtrans.server_key', ''));
-        if ($midtransKey === '' && Schema::hasTable('settings')) {
-            $midtransKey = trim((string) (Setting::withoutGlobalScopes()
+        // Ambil pengaturan Midtrans global (store_id IS NULL) terlebih dahulu sesuai urutan prioritas runtime MidtransService & MidtransIrisService
+        $globalMidtransSettings = collect();
+        if (Schema::hasTable('settings')) {
+            $globalMidtransSettings = Setting::withoutGlobalScopes()
                 ->whereNull('store_id')
-                ->where('key', 'midtrans_server_key')
-                ->value('value') ?? ''));
+                ->whereIn('key', [
+                    'midtrans_server_key',
+                    'midtrans_iris_api_key',
+                    'midtrans_is_production',
+                ])
+                ->pluck('value', 'key');
         }
-        $midtransIsProd = (bool) config('midtrans.is_production', false);
+
+        $dbIsProd = $globalMidtransSettings->get('midtrans_is_production');
+        $midtransIsProd = ($dbIsProd !== null && trim((string) $dbIsProd) !== '')
+            ? filter_var($dbIsProd, FILTER_VALIDATE_BOOLEAN)
+            : (bool) config('midtrans.is_production', false);
+
+        // 8. Key Midtrans (pengaturan global DB terlebih dahulu, fallback ke config) tidak boleh kosong; di production tidak boleh key sandbox/test
+        $dbMidtransKey = trim((string) ($globalMidtransSettings->get('midtrans_server_key') ?? ''));
+        $midtransKey = $dbMidtransKey !== ''
+            ? $dbMidtransKey
+            : trim((string) config('midtrans.server_key', ''));
+
         if ($midtransKey === '') {
-            $failures[] = 'MIDTRANS_SERVER_KEY kosong (baik di config/midtrans maupun pengaturan global).';
+            $failures[] = 'MIDTRANS_SERVER_KEY kosong (baik di pengaturan global maupun config/midtrans).';
         } elseif (($isProduction || $midtransIsProd) && (
             str_contains($midtransKey, 'SB-Mid-server')
             || str_contains(strtoupper($midtransKey), 'TEST')
@@ -85,14 +100,12 @@ class AppPreflightCommand extends Command
             $failures[] = 'MIDTRANS_SERVER_KEY masih menggunakan key Sandbox/Test/Demo pada mode production.';
         }
 
-        // 9. Key Midtrans IRIS (payout disbursement) — wajib terisi & non-test pada mode production
-        $irisKey = trim((string) config('midtrans.iris_api_key', ''));
-        if ($irisKey === '' && Schema::hasTable('settings')) {
-            $irisKey = trim((string) (Setting::withoutGlobalScopes()
-                ->whereNull('store_id')
-                ->where('key', 'midtrans_iris_api_key')
-                ->value('value') ?? ''));
-        }
+        // 9. Key Midtrans IRIS (pengaturan global DB terlebih dahulu, fallback ke config) — wajib terisi & non-test pada mode production
+        $dbIrisKey = trim((string) ($globalMidtransSettings->get('midtrans_iris_api_key') ?? ''));
+        $irisKey = $dbIrisKey !== ''
+            ? $dbIrisKey
+            : trim((string) config('midtrans.iris_api_key', ''));
+
         if ($irisKey === '') {
             if ($isProduction || $midtransIsProd) {
                 $failures[] = 'MIDTRANS_IRIS_API_KEY kosong pada mode production (diperlukan untuk pencairan dana IRIS).';

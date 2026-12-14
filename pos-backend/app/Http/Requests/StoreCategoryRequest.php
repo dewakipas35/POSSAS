@@ -17,16 +17,16 @@ class StoreCategoryRequest extends FormRequest
     }
     public function rules(): array
     {
-        $storeId = Auth::user()->store_id;
+        $storeId = Auth::user()?->store_id;
 
         return [
             'name' => [
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('categories', 'name')->where(fn($q) => $q->where('store_id', $storeId)),
+                Rule::unique('categories', 'name')->where(fn ($q) => $q->where('store_id', $storeId)->whereNull('deleted_at')),
             ],
-            'description' => 'nullable|string',
+            'description' => 'nullable|string|max:2000',
         ];
     }
 }

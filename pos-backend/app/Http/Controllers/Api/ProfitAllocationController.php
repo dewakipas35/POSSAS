@@ -23,9 +23,46 @@ class ProfitAllocationController extends Controller
         $validated = $request->validated();
 
         DB::transaction(function () use ($validated, $request, $storeId) {
-            $retainedEarningsAccount = Account::where('code', '3102')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
-            $kasFisik = Account::where('code', '1101')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
-            $equityAccount = Account::where('code', '3101')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
+            $actionType = $validated['action_type'] ?? null;
+
+            // Kumpulkan seluruh akun yang dibutuhkan dan kunci dalam urutan id ASC agar bebas deadlock AB-BA
+            $targetAccountIds = [];
+            if (in_array($actionType, ['tarik_bank', 'tabung_bank'], true) && !empty($validated['account_id'])) {
+                $targetAccountIds[] = (int) $validated['account_id'];
+            } elseif (!$actionType && !empty($validated['allocations'])) {
+                foreach ($validated['allocations'] as $allocation) {
+                    if (!empty($allocation['account_id'])) {
+                        $targetAccountIds[] = (int) $allocation['account_id'];
+                    }
+                }
+            }
+            $targetAccountIds = array_values(array_unique($targetAccountIds));
+
+            $lockedAccounts = Account::where('store_id', $storeId)
+                ->where(function ($q) use ($targetAccountIds) {
+                    $q->whereIn('code', ['1101', '3101', '3102']);
+                    if (!empty($targetAccountIds)) {
+                        $q->orWhereIn('id', $targetAccountIds);
+                    }
+                })
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $accountsByCode = $lockedAccounts->keyBy('code');
+            $accountsById = $lockedAccounts->keyBy('id');
+
+            $retainedEarningsAccount = $accountsByCode->get('3102');
+            $kasFisik = $accountsByCode->get('1101');
+            $equityAccount = $accountsByCode->get('3101');
+            if (!$retainedEarningsAccount || !$kasFisik || !$equityAccount) {
+                abort(404, 'Akun sistem (1101, 3101, 3102) tidak ditemukan untuk toko ini.');
+            }
+
+            $clampDesc = static function (string $base, string $suffix = ''): string {
+                $maxBase = max(0, 255 - mb_strlen($suffix));
+                return mb_substr($base, 0, $maxBase) . $suffix;
+            };
 
             // 1. Hitung laba ditahan saat ini secara Net (Pendapatan Net - Biaya Net - Alokasi Sebelumnya)
             $netRevenue = JournalEntry::where('store_id', $storeId)
@@ -40,13 +77,11 @@ class ProfitAllocationController extends Controller
                 ->where('account_id', $retainedEarningsAccount->id)
                 ->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as net')
                 ->value('net') ?? 0;
-            $retainedEarnings = ($netRevenue - $netExpense) - $priorAllocations;
-
-            $actionType = $validated['action_type'] ?? null;
+            $retainedEarnings = round((float) (($netRevenue - $netExpense) - $priorAllocations), 2);
 
             // JIKA MENGGUNAKAN MODE BARU (action_type)
             if ($actionType) {
-                $amount = (float) ($validated['amount'] ?? 0);
+                $amount = round((float) ($validated['amount'] ?? 0), 2);
                 $desc = trim($validated['description'] ?? '');
 
                 if ($amount <= 0) {
@@ -61,15 +96,18 @@ class ProfitAllocationController extends Controller
 
                 if ($actionType === 'tarik_tunai') {
                     // AMBIL LABA TUNAI KE DOMPET BOS (DIVIDEN)
-                    if ($kasFisik->balance < $amount) {
+                    $kasBalance = round((float) $kasFisik->balance, 2);
+                    if ($kasBalance < $amount) {
                         throw ValidationException::withMessages([
-                            'amount' => 'Uang tunai di laci kasir tidak mencukupi (Tersedia: Rp ' . number_format($kasFisik->balance, 0, ',', '.') . ').'
+                            'amount' => 'Uang tunai di laci kasir tidak mencukupi (Tersedia: Rp ' . number_format($kasBalance, 0, ',', '.') . ').'
                         ]);
                     }
 
-                    $finalDesc = $desc === ''
-                        ? 'Ambil Laba Tunai dari Kasir (Dividen Pemilik)'
-                        : (str_starts_with(strtolower($desc), 'ambil laba tunai') ? $desc : "Ambil Laba Tunai: {$desc}");
+                    $finalDesc = $clampDesc(
+                        $desc === ''
+                            ? 'Ambil Laba Tunai dari Kasir (Dividen Pemilik)'
+                            : (str_starts_with(strtolower($desc), 'ambil laba tunai') ? $desc : "Ambil Laba Tunai: {$desc}")
+                    );
 
                     // Debit Laba Ditahan (Laba berkurang)
                     JournalEntry::create([
@@ -97,28 +135,38 @@ class ProfitAllocationController extends Controller
 
                 } elseif ($actionType === 'tarik_bank') {
                     // CAIRKAN UANG DARI BANK TOKO KE REKENING PRIBADI BOS
-                    $bankAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($validated['account_id']);
+                    $bankAccount = $accountsById->get((int) $validated['account_id']);
+                    if (!$bankAccount) {
+                        abort(404, 'Akun bank tidak ditemukan.');
+                    }
                     if (!$bankAccount->isLiquidCashOrBank()) {
                         throw ValidationException::withMessages([
                             'account_id' => "Akun '{$bankAccount->name}' bukan akun kas atau bank yang valid untuk pencairan."
                         ]);
                     }
-                    if ($bankAccount->balance < $amount) {
+                    if ($bankAccount->id === $kasFisik->id || $bankAccount->code === '1101') {
                         throw ValidationException::withMessages([
-                            'amount' => "Saldo di {$bankAccount->name} tidak mencukupi (Tersedia: Rp " . number_format($bankAccount->balance, 0, ',', '.') . ')'
+                            'account_id' => 'Akun sumber pencairan bank tidak boleh Kas Tunai (1101); gunakan mode Ambil Tunai.'
+                        ]);
+                    }
+                    $bankBalance = round((float) $bankAccount->balance, 2);
+                    if ($bankBalance < $amount) {
+                        throw ValidationException::withMessages([
+                            'amount' => "Saldo di {$bankAccount->name} tidak mencukupi (Tersedia: Rp " . number_format($bankBalance, 0, ',', '.') . ')'
                         ]);
                     }
 
-                    $fromRetained = min(max(0, $retainedEarnings), $amount);
-                    $fromEquity = $amount - $fromRetained;
+                    $fromRetained = round(min(max(0.0, $retainedEarnings), $amount), 2);
+                    $fromEquity = round($amount - $fromRetained, 2);
 
-                    if ($fromEquity > $equityAccount->balance) {
+                    $equityBalance = round((float) $equityAccount->balance, 2);
+                    if ($fromEquity > 0 && $fromEquity > $equityBalance) {
                         throw ValidationException::withMessages([
                             'amount' => 'Nominal pencairan melebihi total modal dan laba yang tersedia di toko.'
                         ]);
                     }
 
-                    $finalDesc = $desc === ''
+                    $rawFinalDesc = $desc === ''
                         ? "Cairkan Uang dari {$bankAccount->name} ke Rekening Pribadi"
                         : (str_starts_with(strtolower($desc), 'cairkan') ? $desc : "Cairkan Laba Bank ({$bankAccount->name}): {$desc}");
 
@@ -130,7 +178,7 @@ class ProfitAllocationController extends Controller
                             'date' => now(),
                             'debit' => $fromRetained,
                             'credit' => 0,
-                            'description' => $finalDesc . ' (Potong Laba)',
+                            'description' => $clampDesc($rawFinalDesc, ' (Potong Laba)'),
                             'journalable_id' => $retainedEarningsAccount->id,
                             'journalable_type' => Account::class,
                         ]);
@@ -144,7 +192,7 @@ class ProfitAllocationController extends Controller
                             'date' => now(),
                             'debit' => $fromEquity,
                             'credit' => 0,
-                            'description' => $finalDesc . ' (Potong Modal Pokok)',
+                            'description' => $clampDesc($rawFinalDesc, ' (Potong Modal Pokok)'),
                             'journalable_id' => $equityAccount->id,
                             'journalable_type' => Account::class,
                         ]);
@@ -157,14 +205,17 @@ class ProfitAllocationController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $amount,
-                        'description' => $finalDesc,
+                        'description' => $clampDesc($rawFinalDesc),
                         'journalable_id' => $bankAccount->id,
                         'journalable_type' => Account::class,
                     ]);
 
                 } elseif ($actionType === 'tabung_bank') {
                     // TABUNG LABA DARI LACI KASIR KE BANK TOKO SEBAGAI MODAL RESMI USAHA
-                    $bankAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($validated['account_id']);
+                    $bankAccount = $accountsById->get((int) $validated['account_id']);
+                    if (!$bankAccount) {
+                        abort(404, 'Akun bank tidak ditemukan.');
+                    }
                     if (!$bankAccount->isLiquidCashOrBank()) {
                         throw ValidationException::withMessages([
                             'account_id' => "Akun '{$bankAccount->name}' bukan akun kas atau bank yang valid untuk penyetoran tabungan laba."
@@ -175,17 +226,20 @@ class ProfitAllocationController extends Controller
                             'account_id' => 'Akun tujuan tabungan tidak boleh sama dengan akun sumber (Kas Tunai 1101).'
                         ]);
                     }
-                    if ($kasFisik->balance < $amount) {
+                    $kasBalance = round((float) $kasFisik->balance, 2);
+                    if ($kasBalance < $amount) {
                         throw ValidationException::withMessages([
-                            'amount' => 'Uang tunai di laci kasir tidak mencukupi untuk disetor ke bank (Tersedia: Rp ' . number_format($kasFisik->balance, 0, ',', '.') . ').'
+                            'amount' => 'Uang tunai di laci kasir tidak mencukupi untuk disetor ke bank (Tersedia: Rp ' . number_format($kasBalance, 0, ',', '.') . ').'
                         ]);
                     }
 
-                    $finalDesc = $desc === ''
-                        ? "Penyetoran Tabungan Laba Kasir ke {$bankAccount->name} (Modal Usaha)"
-                        : ((str_starts_with(strtolower($desc), 'penyetoran tabungan') || str_starts_with(strtolower($desc), 'tabung'))
-                            ? $desc
-                            : "Penyetoran Tabungan Laba ({$bankAccount->name}): {$desc}");
+                    $finalDesc = $clampDesc(
+                        $desc === ''
+                            ? "Penyetoran Tabungan Laba Kasir ke {$bankAccount->name} (Modal Usaha)"
+                            : ((str_starts_with(strtolower($desc), 'penyetoran tabungan') || str_starts_with(strtolower($desc), 'tabung'))
+                                ? $desc
+                                : "Penyetoran Tabungan Laba ({$bankAccount->name}): {$desc}")
+                    );
 
                     // 1. Pindahkan Fisik Uang: Kas Laci (Kredit) -> Bank Toko (Debit)
                     JournalEntry::create([
@@ -235,9 +289,11 @@ class ProfitAllocationController extends Controller
 
                 } elseif ($actionType === 'reinvestasi') {
                     // REINVESTASI LABA JADI MODAL RESMI USAHA TOKO
-                    $finalDesc = $desc === ''
-                        ? 'Reinvestasi Laba menjadi Modal Usaha Toko'
-                        : (str_starts_with(strtolower($desc), 'reinvestasi') ? $desc : "Reinvestasi Laba: {$desc}");
+                    $finalDesc = $clampDesc(
+                        $desc === ''
+                            ? 'Reinvestasi Laba menjadi Modal Usaha Toko'
+                            : (str_starts_with(strtolower($desc), 'reinvestasi') ? $desc : "Reinvestasi Laba: {$desc}")
+                    );
 
                     // Debit Laba Ditahan (Laba berkurang)
                     JournalEntry::create([
@@ -268,7 +324,10 @@ class ProfitAllocationController extends Controller
             }
 
             // JIKA MENGGUNAKAN MODE LAMA (allocations array)
-            $totalAllocation = collect($validated['allocations'] ?? [])->sum('amount');
+            $totalAllocation = round(
+                (float) collect($validated['allocations'] ?? [])->sum(fn ($a) => round((float) $a['amount'], 2)),
+                2
+            );
             if ($totalAllocation > $retainedEarnings) {
                 throw ValidationException::withMessages([
                     'allocations' => 'Total alokasi (Rp ' . number_format($totalAllocation, 0, ',', '.') . ') melebihi laba ditahan yang tersedia (Rp ' . number_format($retainedEarnings, 0, ',', '.') . ').',
@@ -276,9 +335,13 @@ class ProfitAllocationController extends Controller
             }
 
             foreach ($validated['allocations'] as $allocation) {
-                $targetAccount = Account::where('store_id', $storeId)->lockForUpdate()->findOrFail($allocation['account_id']);
-                $amount = (float) $allocation['amount'];
+                $targetAccount = $accountsById->get((int) $allocation['account_id']);
+                if (!$targetAccount) {
+                    abort(404, 'Akun tujuan alokasi tidak ditemukan.');
+                }
+                $amount = round((float) $allocation['amount'], 2);
                 $desc = $validated['description'] ?? 'Alokasi Laba';
+                $clampedDesc = $clampDesc($desc);
 
                 if ($targetAccount->code === '3101') {
                     // Reinvestasi ke modal
@@ -288,7 +351,7 @@ class ProfitAllocationController extends Controller
                         'date' => now(),
                         'debit' => $amount,
                         'credit' => 0,
-                        'description' => $desc,
+                        'description' => $clampedDesc,
                         'journalable_id' => $retainedEarningsAccount->id,
                         'journalable_type' => Account::class,
                     ]);
@@ -298,13 +361,13 @@ class ProfitAllocationController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $amount,
-                        'description' => $desc,
+                        'description' => $clampedDesc,
                         'journalable_id' => $targetAccount->id,
                         'journalable_type' => Account::class,
                     ]);
                 } elseif ($targetAccount->code === '1101') {
                     // Tarik tunai dari laci
-                    if ($kasFisik->balance < $amount) {
+                    if (round((float) $kasFisik->balance, 2) < $amount) {
                         throw ValidationException::withMessages(['allocations' => 'Uang tunai di laci kasir tidak mencukupi.']);
                     }
                     JournalEntry::create([
@@ -313,7 +376,7 @@ class ProfitAllocationController extends Controller
                         'date' => now(),
                         'debit' => $amount,
                         'credit' => 0,
-                        'description' => $desc,
+                        'description' => $clampedDesc,
                         'journalable_id' => $retainedEarningsAccount->id,
                         'journalable_type' => Account::class,
                     ]);
@@ -323,7 +386,7 @@ class ProfitAllocationController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $amount,
-                        'description' => $desc,
+                        'description' => $clampedDesc,
                         'journalable_id' => $targetAccount->id,
                         'journalable_type' => Account::class,
                     ]);
@@ -339,9 +402,12 @@ class ProfitAllocationController extends Controller
                             'allocations' => 'Akun tujuan tidak boleh sama dengan akun sumber (Kas Tunai 1101).'
                         ]);
                     }
-                    if ($kasFisik->balance < $amount) {
+                    if (round((float) $kasFisik->balance, 2) < $amount) {
                         throw ValidationException::withMessages(['allocations' => 'Uang tunai di laci kasir tidak mencukupi untuk disetor ke bank.']);
                     }
+
+                    $setorDesc = $clampDesc("Penyetoran Tabungan Laba: {$desc}");
+                    $terimaDesc = $clampDesc("Penerimaan Tabungan Laba: {$desc}");
 
                     // 1. Pindahkan Fisik Uang: Kas Laci (Kredit) -> Bank Toko (Debit)
                     JournalEntry::create([
@@ -350,7 +416,7 @@ class ProfitAllocationController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $amount,
-                        'description' => "Penyetoran Tabungan Laba: {$desc}",
+                        'description' => $setorDesc,
                         'journalable_id' => $kasFisik->id,
                         'journalable_type' => Account::class,
                     ]);
@@ -360,7 +426,7 @@ class ProfitAllocationController extends Controller
                         'date' => now(),
                         'debit' => $amount,
                         'credit' => 0,
-                        'description' => "Penerimaan Tabungan Laba: {$desc}",
+                        'description' => $terimaDesc,
                         'journalable_id' => $targetAccount->id,
                         'journalable_type' => Account::class,
                     ]);
@@ -372,7 +438,7 @@ class ProfitAllocationController extends Controller
                         'date' => now(),
                         'debit' => $amount,
                         'credit' => 0,
-                        'description' => "Penyetoran Tabungan Laba: {$desc}",
+                        'description' => $setorDesc,
                         'journalable_id' => $retainedEarningsAccount->id,
                         'journalable_type' => Account::class,
                     ]);
@@ -382,13 +448,13 @@ class ProfitAllocationController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $amount,
-                        'description' => "Penyetoran Tabungan Laba: {$desc}",
+                        'description' => $setorDesc,
                         'journalable_id' => $equityAccount->id,
                         'journalable_type' => Account::class,
                     ]);
                 }
             }
-        });
+        }, 3);
 
         StoreBroadcaster::dispatch(
             $request->user()?->store_id,
@@ -432,7 +498,8 @@ class ProfitAllocationController extends Controller
                                         ->where('description', 'not like', '%Penyetoran%')
                                         ->where('description', 'not like', '%Transfer%')
                                         ->where('description', 'not like', '%Cairkan%')
-                                        ->where('description', 'not like', '%Potong%');
+                                        ->where('description', 'not like', '%(Potong Laba)')
+                                        ->where('description', 'not like', '%(Potong Modal Pokok)');
                                 });
                         });
                 })
@@ -454,7 +521,8 @@ class ProfitAllocationController extends Controller
                               ->orWhere('description', 'like', '%Ambil via Bank%');
                         })
                         ->where('credit', '>', 0)
-                        ->where('description', 'not like', '%Potong%');
+                        ->where('description', 'not like', '%(Potong Laba)')
+                        ->where('description', 'not like', '%(Potong Modal Pokok)');
                 });
             })
             ->with('account')

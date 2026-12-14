@@ -28,7 +28,15 @@ class SaleReturn extends Model
 {
     use BelongsToStore;
     use HasFactory;
-    protected $guarded = [];
+
+    protected $fillable = [
+        'store_id',
+        'sale_id',
+        'user_id',
+        'cashier_session_id',
+        'total_refund_amount',
+        'notes',
+    ];
 
     public function sale()
     {
@@ -37,7 +45,12 @@ class SaleReturn extends Model
 
     public function user()
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withTrashed();
+    }
+
+    public function cashierSession()
+    {
+        return $this->belongsTo(CashierSession::class);
     }
 
     public function details()

@@ -20,7 +20,7 @@ class UpdateSupplierRequest extends FormRequest
             'name' => 'sometimes|required|string|max:255',
             'contact_person' => 'sometimes|nullable|string|max:255',
             'phone' => 'sometimes|nullable|string|max:20',
-            'address' => 'sometimes|nullable|string',
+            'address' => 'sometimes|nullable|string|max:2000',
         ];
     }
 }

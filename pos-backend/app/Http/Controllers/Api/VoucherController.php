@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreVoucherRequest;
 use App\Http\Requests\UpdateVoucherRequest;
 use App\Http\Resources\VoucherResource;
+use App\Models\Sale;
 use App\Models\Voucher;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use OpenApi\Annotations as OA;
 
 class VoucherController extends Controller
@@ -25,7 +27,30 @@ class VoucherController extends Controller
      */
     public function index()
     {
-        return VoucherResource::collection(Voucher::latest()->get());
+        $vouchers = Voucher::latest()->get();
+
+        if ($vouchers->isNotEmpty()) {
+            $storeIds = $vouchers->pluck('store_id')->filter()->unique()->values()->all();
+            $codes = $vouchers->pluck('code')->filter()->unique()->values()->all();
+
+            $usageMap = empty($codes)
+                ? collect()
+                : Sale::withoutGlobalScopes()
+                    ->when(!empty($storeIds), fn ($q) => $q->whereIn('store_id', $storeIds))
+                    ->whereIn('voucher_code', $codes)
+                    ->whereNotIn('payment_status', ['expired', 'cancelled'])
+                    ->selectRaw('store_id, voucher_code, COUNT(*) as used_count')
+                    ->groupBy('store_id', 'voucher_code')
+                    ->get()
+                    ->keyBy(fn ($row) => $row->store_id . '|' . $row->voucher_code);
+
+            foreach ($vouchers as $voucher) {
+                $key = $voucher->store_id . '|' . $voucher->code;
+                VoucherResource::setUsedCount($voucher, (int) ($usageMap->get($key)?->used_count ?? 0));
+            }
+        }
+
+        return VoucherResource::collection($vouchers);
     }
     /**
      * @OA\Post(
@@ -42,7 +67,12 @@ class VoucherController extends Controller
      */
     public function store(StoreVoucherRequest $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint voucher hanya tersedia untuk akun toko.');
+        }
+
         $voucher = Voucher::create($request->validated());
+        VoucherResource::setUsedCount($voucher, 0);
 
         StoreBroadcaster::dispatch(
             $voucher->store_id,
@@ -67,6 +97,13 @@ class VoucherController extends Controller
      */
     public function show(Voucher $voucher)
     {
+        $usedCount = Sale::withoutGlobalScopes()
+            ->where('store_id', $voucher->store_id)
+            ->where('voucher_code', $voucher->code)
+            ->whereNotIn('payment_status', ['expired', 'cancelled'])
+            ->count();
+        VoucherResource::setUsedCount($voucher, $usedCount);
+
         return new VoucherResource($voucher);
     }
     /**
@@ -85,7 +122,18 @@ class VoucherController extends Controller
      */
     public function update(UpdateVoucherRequest $request, Voucher $voucher)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint voucher hanya tersedia untuk akun toko.');
+        }
+
         $voucher->update($request->validated());
+
+        $usedCount = Sale::withoutGlobalScopes()
+            ->where('store_id', $voucher->store_id)
+            ->where('voucher_code', $voucher->code)
+            ->whereNotIn('payment_status', ['expired', 'cancelled'])
+            ->count();
+        VoucherResource::setUsedCount($voucher, $usedCount);
 
         StoreBroadcaster::dispatch(
             $voucher->store_id,
@@ -107,22 +155,39 @@ class VoucherController extends Controller
      * @OA\Response(response=204, description="Voucher deleted successfully")
      * )
      */
-    public function destroy(Voucher $voucher)
+    public function destroy(Request $request, Voucher $voucher)
     {
-        if (\App\Models\Sale::where('voucher_code', $voucher->code)->exists()) {
-            return response()->json(['message' => 'Tidak bisa menghapus voucher yang sudah pernah digunakan di transaksi.'], 422);
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint voucher hanya tersedia untuk akun toko.');
         }
 
-        $storeId = $voucher->store_id;
-        $voucherId = $voucher->id;
-        $voucher->delete();
+        $result = DB::transaction(function () use ($voucher) {
+            $locked = Voucher::lockForUpdate()->findOrFail($voucher->id);
+
+            if (Sale::withoutGlobalScopes()
+                ->where('store_id', $locked->store_id)
+                ->where('voucher_code', $locked->code)
+                ->exists()) {
+                return ['error' => 'Tidak bisa menghapus voucher yang sudah pernah digunakan di transaksi.'];
+            }
+
+            $storeId = $locked->store_id;
+            $voucherId = $locked->id;
+            $locked->delete();
+
+            return ['store_id' => $storeId, 'voucher_id' => $voucherId];
+        });
+
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']], 422);
+        }
 
         StoreBroadcaster::dispatch(
-            $storeId,
+            $result['store_id'],
             StoreBroadcaster::EVENT_DATA_UPDATED,
             'vouchers',
             'deleted',
-            $voucherId
+            $result['voucher_id']
         );
 
         return response()->noContent();
@@ -130,6 +195,10 @@ class VoucherController extends Controller
 
     public function checkVoucher(Request $request, $code)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint voucher hanya tersedia untuk akun toko.');
+        }
+
         $voucher = Voucher::where('code', $code)->first();
         if (!$voucher) {
             return response()->json(['message' => 'Voucher tidak valid atau tidak ditemukan.'], 422);
@@ -144,7 +213,9 @@ class VoucherController extends Controller
             return response()->json(['message' => 'Voucher sudah kedaluwarsa.'], 422);
         }
         if ($voucher->max_uses !== null) {
-            $usedCount = \App\Models\Sale::where('voucher_code', $code)
+            $usedCount = Sale::withoutGlobalScopes()
+                ->where('store_id', $voucher->store_id)
+                ->where('voucher_code', $voucher->code)
                 ->whereNotIn('payment_status', ['expired', 'cancelled'])
                 ->count();
             if ($usedCount >= $voucher->max_uses) {

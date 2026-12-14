@@ -8,7 +8,9 @@ use App\Http\Requests\UpdateCategoryRequest;
 use App\Http\Resources\CategoryResource;
 use App\Models\Category;
 use App\Support\StoreBroadcaster;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use OpenApi\Annotations as OA;
 
 class CategoryController extends Controller
@@ -41,6 +43,10 @@ class CategoryController extends Controller
      */
     public function store(StoreCategoryRequest $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint kategori hanya tersedia untuk akun toko.');
+        }
+
         $category = Category::create($request->validated());
 
         StoreBroadcaster::dispatch(
@@ -84,6 +90,10 @@ class CategoryController extends Controller
      */
     public function update(UpdateCategoryRequest $request, Category $category)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint kategori hanya tersedia untuk akun toko.');
+        }
+
         $category->update($request->validated());
 
         StoreBroadcaster::dispatch(
@@ -106,22 +116,36 @@ class CategoryController extends Controller
      * @OA\Response(response=204, description="Category deleted successfully")
      * )
      */
-    public function destroy(Category $category)
+    public function destroy(Request $request, Category $category)
     {
-        if ($category->products()->exists()) {
-            return response()->json(['message' => 'Kategori tidak bisa dihapus karena masih digunakan oleh produk.'], 422);
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint kategori hanya tersedia untuk akun toko.');
         }
 
-        $storeId = $category->store_id;
-        $categoryId = $category->id;
-        $category->delete();
+        $result = DB::transaction(function () use ($category) {
+            $locked = Category::lockForUpdate()->findOrFail($category->id);
+
+            if ($locked->products()->exists()) {
+                return ['error' => 'Kategori tidak bisa dihapus karena masih digunakan oleh produk.'];
+            }
+
+            $storeId = $locked->store_id;
+            $categoryId = $locked->id;
+            $locked->delete();
+
+            return ['store_id' => $storeId, 'category_id' => $categoryId];
+        });
+
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']], 422);
+        }
 
         StoreBroadcaster::dispatch(
-            $storeId,
+            $result['store_id'],
             StoreBroadcaster::EVENT_CATEGORY_UPDATED,
             'categories',
             'deleted',
-            $categoryId
+            $result['category_id']
         );
 
         return response()->noContent();

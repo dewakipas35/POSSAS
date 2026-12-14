@@ -24,10 +24,21 @@ class UpdateSettingRequest extends FormRequest
 
         $normalized = [];
         foreach ($settings as $key => $value) {
-            if (is_array($value) && isset($value['key'])) {
+            if (is_array($value) && isset($value['key']) && is_string($value['key'])) {
                 $normalized[$value['key']] = $value['value'] ?? null;
             } else {
                 $normalized[$key] = $value;
+            }
+        }
+
+        if (array_key_exists('midtrans_is_production', $normalized) && is_string($normalized['midtrans_is_production'])) {
+            $lowerProd = strtolower(trim($normalized['midtrans_is_production']));
+            if ($lowerProd === 'true') {
+                $normalized['midtrans_is_production'] = true;
+            } elseif ($lowerProd === 'false') {
+                $normalized['midtrans_is_production'] = false;
+            } elseif ($lowerProd === '') {
+                $normalized['midtrans_is_production'] = null;
             }
         }
 
@@ -64,17 +75,25 @@ class UpdateSettingRequest extends FormRequest
     {
         return [
             'settings' => 'required|array', // Pastikan data yang dikirim adalah sebuah object/array
+            'settings.*' => [
+                function ($attribute, $value, $fail) {
+                    if ($value !== null && !is_scalar($value)) {
+                        $fail('Nilai pengaturan harus berupa teks, angka, atau boolean.');
+                    }
+                },
+            ],
             'settings.store_name' => 'nullable|string|max:150',
             'settings.store_logo' => [
+                'bail',
                 'nullable',
                 'string',
                 'max:524288',
                 function ($attribute, $value, $fail) {
-                    if ($value === null || $value === '') {
+                    if (!is_string($value) || $value === '') {
                         return;
                     }
 
-                    $trimmed = trim((string) $value);
+                    $trimmed = trim($value);
                     $isHttpUrl = (bool) preg_match('/^https?:\/\//i', $trimmed)
                         && filter_var($trimmed, FILTER_VALIDATE_URL) !== false;
                     $isStoragePath = (bool) preg_match('/^\/storage\/[A-Za-z0-9._\/-]+$/', $trimmed)
@@ -95,25 +114,26 @@ class UpdateSettingRequest extends FormRequest
             'settings.receipt_footer' => 'nullable|string|max:500',
             'settings.midtrans_server_key' => 'nullable|string|max:255',
             'settings.midtrans_client_key' => 'nullable|string|max:255',
-            'settings.midtrans_is_production' => 'nullable',
+            'settings.midtrans_is_production' => 'nullable|boolean',
             'settings.midtrans_merchant_id' => 'nullable|string|max:100',
             'settings.clear_custom_midtrans_keys' => 'nullable|boolean',
             'settings.payout_bank_name' => [
+                'bail',
                 'nullable',
                 'string',
-                'max:100',
+                'max:50',
                 function ($attribute, $value, $fail) {
-                    if ($value === null || trim((string) $value) === '') {
+                    if (!is_string($value) || trim($value) === '') {
                         return;
                     }
-                    if (\App\Services\MidtransIrisService::resolveBankCode((string) $value) === null) {
+                    if (\App\Services\MidtransIrisService::resolveBankCode($value) === null) {
                         $fail('Nama bank pencairan tidak dikenal atau belum didukung oleh Midtrans IRIS (contoh: BCA, Mandiri, BNI, BRI, BSI, CIMB, Permata, Danamon, Jago, SeaBank).');
                     }
                 },
             ],
             'settings.payout_account_number' => ['nullable', 'string', 'min:5', 'max:30', 'regex:/^[0-9]+$/'],
-            'settings.payout_account_holder' => 'nullable|string|max:150',
-            'settings.payout_account_name' => 'nullable|string|max:150',
+            'settings.payout_account_holder' => 'nullable|string|max:100',
+            'settings.payout_account_name' => 'nullable|string|max:100',
         ];
     }
 

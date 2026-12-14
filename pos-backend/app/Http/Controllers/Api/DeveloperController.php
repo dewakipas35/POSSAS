@@ -62,26 +62,86 @@ class DeveloperController extends Controller
     {
         $validated = $request->validate([
             'app_name' => 'nullable|string|max:100',
-            'app_logo' => 'nullable|string',
-            'midtrans_server_key' => 'nullable|string',
-            'midtrans_client_key' => 'nullable|string',
+            'app_logo' => [
+                'bail',
+                'nullable',
+                'string',
+                'max:524288',
+                function ($attribute, $value, $fail) {
+                    if (!is_string($value) || trim($value) === '') {
+                        return;
+                    }
+
+                    $trimmed = trim($value);
+                    $isHttpUrl = (bool) preg_match('/^https?:\/\//i', $trimmed)
+                        && filter_var($trimmed, FILTER_VALIDATE_URL) !== false;
+                    $isStoragePath = (bool) preg_match('/^\/storage\/[A-Za-z0-9._\/-]+$/', $trimmed)
+                        && !str_contains($trimmed, '..');
+                    $isSafeRasterDataUri = (bool) preg_match(
+                        '/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/i',
+                        $trimmed
+                    );
+
+                    if (!$isHttpUrl && !$isStoragePath && !$isSafeRasterDataUri) {
+                        $fail('Format logo aplikasi tidak valid. Gunakan URL http(s), path /storage/..., atau gambar base64 (PNG, JPG, GIF, WEBP).');
+                    }
+                },
+            ],
+            'midtrans_server_key' => 'nullable|string|max:255',
+            'midtrans_client_key' => 'nullable|string|max:255',
             'midtrans_is_production' => 'nullable|boolean',
-            'midtrans_merchant_id' => 'nullable|string',
+            'midtrans_merchant_id' => 'nullable|string|max:255',
             'platform_fee_percent' => 'nullable|numeric|min:0|max:10',
             'midtrans_mdr_percent' => 'nullable|numeric|min:0|max:10',
-            'platform_fee_fixed' => 'nullable|numeric|min:0',
-            'platform_min_payout' => 'nullable|numeric|min:0',
-            'platform_payout_fee' => 'nullable|numeric|min:0',
+            'platform_fee_fixed' => 'nullable|numeric|min:0|max:999999999',
+            'platform_min_payout' => 'nullable|numeric|min:0|max:999999999',
+            'platform_payout_fee' => 'nullable|numeric|min:0|max:999999999',
         ]);
 
-        foreach ($validated as $key => $value) {
-            if ($value !== null) {
-                Setting::withoutGlobalScopes()->updateOrCreate(
-                    ['store_id' => null, 'key' => $key],
-                    ['value' => is_bool($value) ? ($value ? 'true' : 'false') : (string) $value]
-                );
+        if (array_key_exists('platform_min_payout', $validated) || array_key_exists('platform_payout_fee', $validated)) {
+            $existingPayoutSettings = Setting::withoutGlobalScopes()
+                ->whereNull('store_id')
+                ->whereIn('key', ['platform_min_payout', 'platform_payout_fee'])
+                ->pluck('value', 'key');
+
+            $effectiveMinPayout = array_key_exists('platform_min_payout', $validated) && $validated['platform_min_payout'] !== null
+                ? (float) $validated['platform_min_payout']
+                : (float) ($existingPayoutSettings['platform_min_payout'] ?? 50000);
+
+            $effectivePayoutFee = array_key_exists('platform_payout_fee', $validated) && $validated['platform_payout_fee'] !== null
+                ? (float) $validated['platform_payout_fee']
+                : (float) ($existingPayoutSettings['platform_payout_fee'] ?? 2500);
+
+            if ($effectiveMinPayout > 0 && $effectivePayoutFee >= $effectiveMinPayout) {
+                return response()->json([
+                    'message' => 'Biaya admin pencairan harus lebih kecil dari batas minimal pencairan.',
+                    'errors' => [
+                        'platform_payout_fee' => ['Biaya admin pencairan harus lebih kecil dari batas minimal pencairan.'],
+                    ],
+                ], 422);
             }
         }
+
+        $clearableKeys = ['app_logo', 'midtrans_merchant_id', 'midtrans_server_key', 'midtrans_client_key'];
+
+        DB::transaction(function () use ($validated, $clearableKeys) {
+            foreach ($validated as $key => $value) {
+                if ($value !== null) {
+                    $storedValue = is_bool($value)
+                        ? ($value ? 'true' : 'false')
+                        : ($key === 'app_logo' ? trim((string) $value) : (string) $value);
+                    Setting::withoutGlobalScopes()->updateOrCreate(
+                        ['store_id' => null, 'key' => $key],
+                        ['value' => $storedValue]
+                    );
+                } elseif (array_key_exists($key, $validated) && in_array($key, $clearableKeys, true)) {
+                    Setting::withoutGlobalScopes()->updateOrCreate(
+                        ['store_id' => null, 'key' => $key],
+                        ['value' => '']
+                    );
+                }
+            }
+        });
 
         Cache::forget('system.settings');
 
@@ -292,7 +352,7 @@ class DeveloperController extends Controller
                 'gross_sales_volume' => $grossSalesVolume,
                 'returns_volume' => $totalReturns,
                 'total_qris_volume' => $netQrisVolume,
-                'created_at' => $store->created_at->format('d M Y, H:i'),
+                'created_at' => $store->created_at?->format('d M Y, H:i'),
             ];
         });
 
@@ -314,19 +374,23 @@ class DeveloperController extends Controller
             'store_name' => 'required|string|max:100',
             'store_address' => 'nullable|string|max:255',
             'owner_name' => 'required|string|max:100',
-            'owner_email' => 'required|email|unique:users,email',
-            'password' => ['required', 'string', "min:{$ownerMinPassword}"],
+            'owner_email' => 'required|email|max:255|unique:users,email',
+            'password' => ['required', 'string', "min:{$ownerMinPassword}", 'max:128'],
             'payout_bank_name' => [
+                'bail',
                 'nullable',
                 'string',
                 'max:50',
                 function ($attribute, $value, $fail) {
-                    if ($value !== null && trim((string) $value) !== '' && \App\Services\MidtransIrisService::resolveBankCode((string) $value) === null) {
+                    if (!is_string($value) || trim($value) === '') {
+                        return;
+                    }
+                    if (\App\Services\MidtransIrisService::resolveBankCode($value) === null) {
                         $fail('Nama bank pencairan tidak dikenal atau belum didukung oleh Midtrans IRIS.');
                     }
                 },
             ],
-            'payout_account_number' => 'nullable|string|max:50',
+            'payout_account_number' => ['nullable', 'string', 'min:5', 'max:30', 'regex:/^[0-9]+$/'],
             'payout_account_holder' => 'nullable|string|max:100',
         ]);
 
@@ -401,28 +465,46 @@ class DeveloperController extends Controller
                 'max:255',
                 Rule::unique('users', 'email')->ignore($owner?->id),
             ],
-            'password' => ['nullable', 'string', "min:{$ownerMinPassword}"],
+            'password' => ['nullable', 'string', "min:{$ownerMinPassword}", 'max:128'],
             'payout_bank_name' => [
+                'bail',
                 'nullable',
                 'string',
                 'max:50',
                 function ($attribute, $value, $fail) {
-                    if ($value !== null && trim((string) $value) !== '' && \App\Services\MidtransIrisService::resolveBankCode((string) $value) === null) {
+                    if (!is_string($value) || trim($value) === '') {
+                        return;
+                    }
+                    if (\App\Services\MidtransIrisService::resolveBankCode($value) === null) {
                         $fail('Nama bank pencairan tidak dikenal atau belum didukung oleh Midtrans IRIS.');
                     }
                 },
             ],
-            'payout_account_number' => 'nullable|string|max:50',
+            'payout_account_number' => ['nullable', 'string', 'min:5', 'max:30', 'regex:/^[0-9]+$/'],
             'payout_account_holder' => 'nullable|string|max:100',
         ]);
 
         // Update store & owner user secara atomik, termasuk cabut token Sanctum saat kredensial owner berubah
         DB::transaction(function () use ($store, $owner, $validated) {
-            if (isset($validated['store_name'])) $store->name = $validated['store_name'];
-            if (isset($validated['store_address'])) $store->address = $validated['store_address'];
-            if (isset($validated['payout_bank_name'])) $store->payout_bank_name = $validated['payout_bank_name'];
-            if (isset($validated['payout_account_number'])) $store->payout_account_number = $validated['payout_account_number'];
-            if (isset($validated['payout_account_holder'])) $store->payout_account_holder = $validated['payout_account_holder'];
+            if (array_key_exists('store_name', $validated) && trim((string) ($validated['store_name'] ?? '')) !== '') {
+                $store->name = $validated['store_name'];
+            }
+            if (array_key_exists('store_address', $validated)) {
+                $val = trim((string) ($validated['store_address'] ?? ''));
+                $store->address = $val !== '' ? $val : null;
+            }
+            if (array_key_exists('payout_bank_name', $validated)) {
+                $val = trim((string) ($validated['payout_bank_name'] ?? ''));
+                $store->payout_bank_name = $val !== '' ? $val : null;
+            }
+            if (array_key_exists('payout_account_number', $validated)) {
+                $val = trim((string) ($validated['payout_account_number'] ?? ''));
+                $store->payout_account_number = $val !== '' ? $val : null;
+            }
+            if (array_key_exists('payout_account_holder', $validated)) {
+                $val = trim((string) ($validated['payout_account_holder'] ?? ''));
+                $store->payout_account_holder = $val !== '' ? $val : null;
+            }
             $store->save();
 
             if ($owner) {

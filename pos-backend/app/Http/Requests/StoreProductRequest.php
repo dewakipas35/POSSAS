@@ -23,16 +23,16 @@ class StoreProductRequest extends FormRequest
      */
     public function rules(): array
     {
-        $storeId = Auth::user()->store_id;
+        $storeId = Auth::user()?->store_id;
 
         return [
             'name' => 'required|string|max:255',
-            'description' => 'nullable|string',
+            'description' => 'nullable|string|max:2000',
             'price' => 'required|numeric|min:1|max:999999999999',
             'category_id' => [
                 'nullable',
                 'integer',
-                Rule::exists('categories', 'id')->where(fn($q) => $q->where('store_id', $storeId)),
+                Rule::exists('categories', 'id')->where(fn ($q) => $q->where('store_id', $storeId)->whereNull('deleted_at')),
             ],
             'cost' => 'required|numeric|min:0|max:999999999999',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',

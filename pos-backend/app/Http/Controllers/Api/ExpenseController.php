@@ -11,34 +11,57 @@ use App\Models\JournalEntry;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class ExpenseController extends Controller
 {
     public function index(Request $request)
     {
+        $storeId = $request->user()?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Endpoint pencatatan pengeluaran hanya tersedia untuk akun toko.');
+        }
+
+        $validated = $request->validate([
+            'start_date' => 'nullable|date',
+            'end_date' => array_values(array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ])),
+            'category_id' => 'nullable|integer',
+            'expense_category_id' => 'nullable|integer',
+            'search' => 'nullable|string|max:100',
+            'per_page' => 'nullable|integer|min:1|max:100',
+        ]);
+
         $query = Expense::with(['expenseCategory', 'user', 'account'])->latest();
 
-        if ($request->filled('start_date')) {
-            $query->whereDate('created_at', '>=', $request->start_date);
+        if (!empty($validated['start_date'])) {
+            $query->whereDate('created_at', '>=', Carbon::parse($validated['start_date'])->toDateString());
         }
 
-        if ($request->filled('end_date')) {
-            $query->whereDate('created_at', '<=', $request->end_date);
+        if (!empty($validated['end_date'])) {
+            $query->whereDate('created_at', '<=', Carbon::parse($validated['end_date'])->toDateString());
         }
 
-        if ($request->filled('category_id') || $request->filled('expense_category_id')) {
-            $categoryId = $request->input('category_id') ?? $request->input('expense_category_id');
-            $query->where('expense_category_id', $categoryId);
+        $categoryId = $validated['category_id'] ?? $validated['expense_category_id'] ?? null;
+        if ($categoryId !== null) {
+            $query->where('expense_category_id', (int) $categoryId);
         }
 
-        if ($request->filled('search')) {
-            $search = $request->input('search');
+        if (isset($validated['search']) && trim($validated['search']) !== '') {
+            $search = trim($validated['search']);
             $query->where(function ($q) use ($search) {
                 $q->where('description', 'like', "%{$search}%")
                   ->orWhereHas('expenseCategory', fn($c) => $c->where('name', 'like', "%{$search}%"))
                   ->orWhereHas('account', fn($a) => $a->where('name', 'like', "%{$search}%"));
             });
+        }
+
+        if (!empty($validated['per_page'])) {
+            return \App\Http\Resources\ExpenseResource::collection($query->paginate((int) $validated['per_page']));
         }
 
         return \App\Http\Resources\ExpenseResource::collection($query->get());
@@ -55,18 +78,16 @@ class ExpenseController extends Controller
         $validated = $request->validated();
 
         $expense = DB::transaction(function () use ($validated, $user, $storeId) {
-            $cashierSessionId = null;
-            if ($user->hasRole('Kasir')) {
-                // Kunci sesi kasir aktif di dalam transaksi untuk mencegah race condition penutupan shift
-                $activeSession = CashierSession::where('store_id', $storeId)
-                    ->where('user_id', $user->id)
-                    ->where('status', 'open')
-                    ->lockForUpdate()
-                    ->first();
-                if (!$activeSession) {
-                    abort(403, 'Anda belum membuka sesi kasir.');
-                }
-                $cashierSessionId = $activeSession->id;
+            // Kunci sesi kasir aktif milik user terlebih dahulu (sebelum mengunci Account) agar urutan lock konsisten
+            // dengan CashierSessionController::close() (CashierSession -> Account), mencegah deadlock AB-BA.
+            $activeSession = CashierSession::where('store_id', $storeId)
+                ->where('user_id', $user->id)
+                ->where('status', 'open')
+                ->lockForUpdate()
+                ->first();
+
+            if ($user->hasRole('Kasir') && !$activeSession) {
+                abort(403, 'Anda belum membuka sesi kasir.');
             }
 
             // Kunci akun sumber dana milik toko aktif di dalam transaksi untuk mencegah race condition saldo negatif
@@ -74,6 +95,15 @@ class ExpenseController extends Controller
                 ->where('store_id', $storeId)
                 ->lockForUpdate()
                 ->findOrFail($validated['account_id']);
+
+            $cashierSessionId = null;
+            if ($user->hasRole('Kasir')) {
+                $cashierSessionId = $activeSession->id;
+            } elseif ($fundSourceAccount->code === '1101' && $activeSession) {
+                // Superadmin yang membuka shift sendiri dan memakai Kas Tunai (1101) wajib menautkan pengeluaran ke shift-nya
+                // agar penutupan shift tidak mengalami double-deduction ke 1101 & 5102.
+                $cashierSessionId = $activeSession->id;
+            }
 
             // Validasi tipe akun sumber dana (whitelist akun kas/bank/e-wallet yang likuid)
             if (!$fundSourceAccount->isLiquidCashOrBank()) {
@@ -136,28 +166,59 @@ class ExpenseController extends Controller
         return response()->json(new \App\Http\Resources\ExpenseResource($expense->load(['expenseCategory', 'user', 'account'])), Response::HTTP_CREATED);
     }
 
-    public function destroy(Expense $expense)
+    public function destroy(Request $request, Expense $expense)
     {
-        if ($expense->cashier_session_id) {
-            $session = CashierSession::find($expense->cashier_session_id);
-            if ($session && $session->status === 'closed') {
-                return response()->json([
-                    'message' => 'Pengeluaran ini tercatat pada sesi kasir yang sudah ditutup dan tidak dapat dihapus untuk menjaga integritas rekonsiliasi kasir.'
-                ], 422);
-            }
+        $userStoreId = $request->user()?->store_id;
+        if (empty($userStoreId)) {
+            abort(403, 'Endpoint pencatatan pengeluaran hanya tersedia untuk akun toko.');
+        }
+
+        if ((int) $expense->store_id !== (int) $userStoreId) {
+            abort(404, 'Data pengeluaran tidak ditemukan.');
         }
 
         $storeId = $expense->store_id;
         $expenseId = $expense->id;
         $sessionId = $expense->cashier_session_id;
+        $blockedClosedSession = false;
 
-        DB::transaction(function () use ($expense) {
-            // Delete associated JournalEntries
-            JournalEntry::where('journalable_id', $expense->id)
+        DB::transaction(function () use ($expense, $storeId, &$sessionId, &$blockedClosedSession) {
+            $lockedExpense = Expense::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->lockForUpdate()
+                ->find($expense->id);
+
+            if (!$lockedExpense) {
+                return;
+            }
+
+            $sessionId = $lockedExpense->cashier_session_id;
+
+            if ($sessionId) {
+                $session = CashierSession::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->lockForUpdate()
+                    ->find($sessionId);
+                if ($session && $session->status === 'closed') {
+                    $blockedClosedSession = true;
+                    return;
+                }
+            }
+
+            // Delete associated JournalEntries (scoped by store_id)
+            JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $lockedExpense->store_id)
+                ->where('journalable_id', $lockedExpense->id)
                 ->where('journalable_type', Expense::class)
                 ->delete();
-            $expense->delete();
+            $lockedExpense->delete();
         });
+
+        if ($blockedClosedSession) {
+            return response()->json([
+                'message' => 'Pengeluaran ini tercatat pada sesi kasir yang sudah ditutup dan tidak dapat dihapus untuk menjaga integritas rekonsiliasi kasir.'
+            ], 422);
+        }
 
         $deleteEvents = [
             [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'expenses', 'deleted', $expenseId],

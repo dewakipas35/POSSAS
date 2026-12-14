@@ -24,17 +24,22 @@ class MaterialController extends Controller
 
     public function store(Request $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint bahan baku hanya tersedia untuk akun toko.');
+        }
+
         $storeId = Auth::user()?->store_id;
 
         $validated = $request->validate([
             'name' => [
                 'required',
                 'string',
+                'max:255',
                 Rule::unique('materials', 'name')->where(
                     fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')
                 ),
             ],
-            'unit' => 'required|string',
+            'unit' => 'required|string|max:50',
             'cost' => 'required|numeric|min:0|max:999999999999',
         ]);
 
@@ -60,18 +65,24 @@ class MaterialController extends Controller
 
     public function update(Request $request, Material $material)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint bahan baku hanya tersedia untuk akun toko.');
+        }
+
         $storeId = $material->store_id ?? Auth::user()?->store_id;
 
         $validated = $request->validate([
             'name' => [
+                'sometimes',
                 'required',
                 'string',
+                'max:255',
                 Rule::unique('materials', 'name')
                     ->ignore($material->id)
                     ->where(fn ($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q->whereNull('store_id')),
             ],
-            'unit' => 'required|string',
-            'cost' => 'required|numeric|min:0|max:999999999999',
+            'unit' => 'sometimes|required|string|max:50',
+            'cost' => 'sometimes|required|numeric|min:0|max:999999999999',
         ]);
 
         $material->update($validated);
@@ -87,32 +98,50 @@ class MaterialController extends Controller
         return response()->json($material);
     }
 
-    public function destroy(Material $material)
+    public function destroy(Request $request, Material $material)
     {
-        if ((float) $material->stock !== 0.0) {
-            return response()->json(['message' => 'Tidak bisa menghapus bahan baku yang masih memiliki stok (stok harus 0).'], 422);
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint bahan baku hanya tersedia untuk akun toko.');
         }
 
-        if (\App\Models\ProductionMaterial::where('material_id', $material->id)->exists()) {
-            return response()->json(['message' => 'Tidak bisa menghapus bahan baku yang pernah digunakan dalam riwayat produksi.'], 422);
-        }
+        $result = DB::transaction(function () use ($material) {
+            $locked = Material::lockForUpdate()->findOrFail($material->id);
 
-        if (\App\Models\ProductPlanningDetail::where('purchasable_type', Material::class)
-            ->where('purchasable_id', $material->id)
-            ->exists()) {
-            return response()->json(['message' => 'Tidak bisa menghapus bahan baku yang memiliki riwayat pembelian.'], 422);
-        }
+            if ((float) $locked->stock !== 0.0) {
+                return ['error' => 'Tidak bisa menghapus bahan baku yang masih memiliki stok (stok harus 0).'];
+            }
 
-        $storeId = $material->store_id;
-        $materialId = $material->id;
-        $material->delete();
+            if (\App\Models\ProductionMaterial::where('material_id', $locked->id)->exists()) {
+                return ['error' => 'Tidak bisa menghapus bahan baku yang pernah digunakan dalam riwayat produksi.'];
+            }
+
+            if (\App\Models\ProductPlanningDetail::where('purchasable_type', Material::class)
+                ->where('purchasable_id', $locked->id)
+                ->exists()) {
+                return ['error' => 'Tidak bisa menghapus bahan baku yang memiliki riwayat pembelian.'];
+            }
+
+            if ($locked->stockMovements()->withoutGlobalScopes()->exists()) {
+                return ['error' => 'Tidak bisa menghapus bahan baku yang memiliki riwayat pergerakan stok.'];
+            }
+
+            $storeId = $locked->store_id;
+            $materialId = $locked->id;
+            $locked->delete();
+
+            return ['store_id' => $storeId, 'material_id' => $materialId];
+        });
+
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']], 422);
+        }
 
         StoreBroadcaster::dispatch(
-            $storeId,
+            $result['store_id'],
             StoreBroadcaster::EVENT_STOCK_UPDATED,
             'materials',
             'deleted',
-            $materialId
+            $result['material_id']
         );
 
         return response()->noContent();
@@ -120,6 +149,10 @@ class MaterialController extends Controller
 
     public function adjustStock(AdjustStockRequest $request, $id)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint bahan baku hanya tersedia untuk akun toko.');
+        }
+
         $validatedData = $request->validated();
 
         $adjustedMaterial = DB::transaction(function () use ($validatedData, $id, $request) {
@@ -128,6 +161,15 @@ class MaterialController extends Controller
             $previousStock = (float) $material->stock;
             $newStock = (float) $validatedData['new_stock'];
             $quantityChange = $newStock - $previousStock;
+
+            if ($quantityChange == 0.0) {
+                abort(422, 'Stok baru harus berbeda dari stok saat ini.');
+            }
+
+            $adjustmentValue = round(abs($quantityChange) * (float) $material->cost, 2);
+            if ($adjustmentValue > 9999999999999.99) {
+                abort(422, 'Total nilai penyesuaian stok melebihi batas maksimum yang diperbolehkan.');
+            }
 
             $isInitialStock = filter_var($validatedData['is_initial_stock'] ?? false, FILTER_VALIDATE_BOOLEAN)
                 || strtolower((string) ($validatedData['adjustment_reason'] ?? '')) === 'initial_stock';
@@ -189,12 +231,14 @@ class MaterialController extends Controller
 
             if ($quantityChange < 0) {
                 // Jika stok berkurang (kerugian/hilang)
-                $lossAmount = round(abs($quantityChange) * (float) $material->cost, 2);
+                $lossAmount = $adjustmentValue;
                 if ($lossAmount > 0) {
                     $expenseAccount = Account::withoutGlobalScopes()
                         ->where('store_id', $storeId)
                         ->where('code', '5102')
                         ->firstOrFail();
+
+                    $lossDescription = mb_substr("Penyesuaian Stok: {$material->name}", 0, 255);
 
                     // Jurnal Debit: Beban bertambah
                     JournalEntry::create([
@@ -203,7 +247,7 @@ class MaterialController extends Controller
                         'date'             => now(),
                         'debit'            => $lossAmount,
                         'credit'           => 0,
-                        'description'      => "Penyesuaian Stok: {$material->name}",
+                        'description'      => $lossDescription,
                         'journalable_id'   => $adjustment->id,
                         'journalable_type' => get_class($adjustment),
                     ]);
@@ -215,23 +259,27 @@ class MaterialController extends Controller
                         'date'             => now(),
                         'debit'            => 0,
                         'credit'           => $lossAmount,
-                        'description'      => "Penyesuaian Stok: {$material->name}",
+                        'description'      => $lossDescription,
                         'journalable_id'   => $adjustment->id,
                         'journalable_type' => get_class($adjustment),
                     ]);
                 }
             } elseif ($quantityChange > 0) {
                 $creditCode = $isInitialStock ? '3101' : '4102';
-                $gainAmount = round($quantityChange * (float) $material->cost, 2);
+                $gainAmount = $adjustmentValue;
                 if ($gainAmount > 0) {
                     $creditAccount = Account::withoutGlobalScopes()
                         ->where('store_id', $storeId)
                         ->where('code', $creditCode)
                         ->firstOrFail();
 
-                    $description = $isInitialStock
-                        ? "Penyesuaian Stok Awal (Modal): {$material->name}"
-                        : "Penyesuaian Stok: {$material->name}";
+                    $description = mb_substr(
+                        $isInitialStock
+                            ? "Penyesuaian Stok Awal (Modal): {$material->name}"
+                            : "Penyesuaian Stok: {$material->name}",
+                        0,
+                        255
+                    );
 
                     // Jurnal Debit: Persediaan bertambah
                     JournalEntry::create([

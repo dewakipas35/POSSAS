@@ -364,20 +364,29 @@ class MidtransController extends Controller
                             'sale' => $sale->load(['details.product', 'paymentMethod']),
                         ], 422);
                     }
-                    DB::transaction(function () use ($sale, $transactionStatus, $transactionId, $paymentType, $midtransStatus) {
+                    $refundEvents = [];
+                    DB::transaction(function () use ($sale, $transactionStatus, $transactionId, $paymentType, $midtransStatus, &$refundEvents) {
                         $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
                         if (!$lockedSale) {
                             return;
                         }
-                        $this->handleGatewayRefundOrChargeback(
+                        $actionTag = $this->handleGatewayRefundOrChargeback(
                             $lockedSale,
                             (string) $transactionStatus,
                             $transactionId ? (string) $transactionId : null,
                             $paymentType ? (string) $paymentType : null,
                             is_array($midtransStatus) ? $midtransStatus : []
                         );
+                        $refundEvents[] = [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', $actionTag, $lockedSale->id];
+                        $refundEvents[] = [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', $actionTag, $lockedSale->id];
+                        if ($transactionStatus === 'refund') {
+                            $refundEvents[] = [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_refunded', $lockedSale->id];
+                        }
                     });
                     $sale->refresh();
+                    if (!empty($refundEvents)) {
+                        StoreBroadcaster::dispatchMany($sale->store_id, $refundEvents);
+                    }
                 } else {
                     $isSuccess = false;
                     if ($transactionStatus === 'capture') {
@@ -512,6 +521,9 @@ class MidtransController extends Controller
 
         return DB::transaction(function () use ($sale) {
             $lockedSale = Sale::lockForUpdate()->find($sale->id);
+            if (!$lockedSale) {
+                abort(404, 'Transaksi tidak ditemukan.');
+            }
 
             // Jika transaksi sudah kedaluwarsa, dibatalkan, atau berstatus rekonsiliasi/refund, tolak perubahan status menjadi paid
             if (in_array($lockedSale->payment_status, ['expired', 'cancelled', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
@@ -580,16 +592,32 @@ class MidtransController extends Controller
         $hasOriginalJournal = $lockedSale->journalEntries()->withoutGlobalScopes()->exists();
         $wasBookedPaid = in_array($previousStatus, ['paid', 'partial_refund'], true);
 
+        $extractRefundAmount = static function (array $data): ?float {
+            if (isset($data['refund_amount']) && is_numeric($data['refund_amount'])) {
+                return (float) $data['refund_amount'];
+            }
+            if (!empty($data['refunds']) && is_array($data['refunds'])) {
+                return (float) array_sum(array_map(
+                    static fn ($r) => (is_array($r) && isset($r['refund_amount']) && is_numeric($r['refund_amount']))
+                        ? (float) $r['refund_amount']
+                        : 0.0,
+                    $data['refunds']
+                ));
+            }
+            return null;
+        };
+
         if ($transactionStatus === 'partial_refund') {
-            $rawRefund = $payload['refund_amount'] ?? ($payload['refunds'][0]['refund_amount'] ?? 0);
-            $cumulativeAmount = min($saleFinal, max($alreadyRefunded, round((float) $rawRefund, 2)));
+            $rawRefund = $extractRefundAmount($payload) ?? 0.0;
+            $cumulativeAmount = min($saleFinal, max($alreadyRefunded, round($rawRefund, 2)));
         } elseif ($transactionStatus === 'refund') {
             $cumulativeAmount = $saleFinal;
-        } else {
-            $rawChargeback = ($transactionStatus === 'partial_chargeback' && isset($payload['refund_amount']))
-                ? (float) $payload['refund_amount']
-                : $saleFinal;
+        } elseif ($transactionStatus === 'partial_chargeback') {
+            $extractedCb = $extractRefundAmount($payload);
+            $rawChargeback = $extractedCb !== null ? $extractedCb : $saleFinal;
             $cumulativeAmount = min($saleFinal, max($alreadyRefunded, round($rawChargeback, 2)));
+        } else {
+            $cumulativeAmount = $saleFinal;
         }
 
         // Penjaga status (R2):
@@ -693,11 +721,9 @@ class MidtransController extends Controller
                 $this->postGatewayRefundMoneyJournals($lockedSale, $deltaRefund, 'Refund Penuh Midtrans', true);
             }
 
-            // Kembalikan stok sekali saja + balik jurnal HPP/Persediaan sekali saja
+            // Kembalikan stok sekali saja + balik jurnal HPP/Persediaan secara idempoten (termasuk kasus oversold saat OUT qty = 0)
             $restored = $this->restoreStockIfDeducted($lockedSale);
-            if ($restored) {
-                $this->postGatewayRefundCogsJournals($lockedSale);
-            }
+            $this->postGatewayRefundCogsJournals($lockedSale);
 
             Log::warning("Midtrans refund penuh diproses untuk Sale #{$lockedSale->id}", [
                 'sale_id' => $lockedSale->id,
@@ -711,13 +737,15 @@ class MidtransController extends Controller
 
         // chargeback / partial_chargeback -> balik uang TANPA mengembalikan stok + Log::critical
         $deltaChargeback = round($cumulativeAmount - $alreadyRefunded, 2);
+        $isPartialChargeback = ($transactionStatus === 'partial_chargeback') && ($cumulativeAmount < ($saleFinal - 0.01));
 
-        $lockedSale->payment_status = 'chargeback';
+        $lockedSale->payment_status = $isPartialChargeback ? 'paid' : 'chargeback';
         $lockedSale->gateway_refunded_amount = $cumulativeAmount;
         $lockedSale->save();
 
         if ($deltaChargeback > 0.009) {
-            $this->postGatewayRefundMoneyJournals($lockedSale, $deltaChargeback, 'Chargeback Midtrans');
+            $label = $isPartialChargeback ? 'Chargeback Parsial Midtrans' : 'Chargeback Midtrans';
+            $this->postGatewayRefundMoneyJournals($lockedSale, $deltaChargeback, $label, !$isPartialChargeback);
         }
 
         Log::critical("[MIDTRANS_CHARGEBACK] Chargeback terdeteksi untuk Sale #{$lockedSale->id} (stok TIDAK dikembalikan).", [
@@ -730,7 +758,7 @@ class MidtransController extends Controller
             'cumulative_chargeback' => $cumulativeAmount,
         ]);
 
-        return 'chargeback';
+        return $isPartialChargeback ? 'partial_chargeback' : 'chargeback';
     }
 
     /**
@@ -907,6 +935,29 @@ class MidtransController extends Controller
             return;
         }
 
+        // Idempoten: pastikan jurnal HPP asli (debit 5101) ada untuk Sale ini dan belum pernah dibalik melalui refund gateway
+        $originalCogsDebit = (float) JournalEntry::withoutGlobalScopes()
+            ->where('store_id', $storeId)
+            ->where('account_id', $cogsAccount->id)
+            ->where('journalable_type', Sale::class)
+            ->where('journalable_id', $sale->id)
+            ->sum('debit');
+
+        if ($originalCogsDebit <= 0.009) {
+            return;
+        }
+
+        $alreadyReversedGatewayCogs = (float) JournalEntry::withoutGlobalScopes()
+            ->where('store_id', $storeId)
+            ->where('account_id', $cogsAccount->id)
+            ->where('journalable_type', Sale::class)
+            ->where('journalable_id', $sale->id)
+            ->sum('credit');
+
+        if ($alreadyReversedGatewayCogs > 0.009) {
+            return;
+        }
+
         $returnedRemaining = $this->getAlreadyReturnedQtyByProduct($sale);
         $totalCost = 0.0;
         $details = $sale->details()->with(['product' => fn ($q) => $q->withoutGlobalScopes()])->get();
@@ -929,7 +980,20 @@ class MidtransController extends Controller
         }
         $totalCost = round($totalCost, 2);
 
-        if ($totalCost <= 0) {
+        $priorReturnIds = $sale->returns()->withoutGlobalScopes()->pluck('id')->all();
+        $alreadyReversedManualCogs = empty($priorReturnIds)
+            ? 0.0
+            : (float) JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('account_id', $cogsAccount->id)
+                ->where('journalable_type', \App\Models\SaleReturn::class)
+                ->whereIn('journalable_id', $priorReturnIds)
+                ->sum('credit');
+
+        $maxReversibleCogs = round(max(0.0, $originalCogsDebit - $alreadyReversedManualCogs - $alreadyReversedGatewayCogs), 2);
+        $totalCost = round(min($totalCost, $maxReversibleCogs), 2);
+
+        if ($totalCost <= 0.009) {
             return;
         }
 
@@ -1271,10 +1335,10 @@ class MidtransController extends Controller
      */
     public function cancelPendingPayment(Sale $sale, MidtransService $midtransService)
     {
-        if (in_array($sale->payment_status, ['paid', 'needs_reconciliation'], true)) {
+        if (!in_array($sale->payment_status, ['pending', 'cancelled', 'expired'], true)) {
             return response()->json([
                 'status' => $sale->payment_status,
-                'message' => 'Transaksi yang sudah lunas atau menunggu rekonsiliasi tidak dapat dibatalkan.',
+                'message' => 'Transaksi yang sudah lunas, direfund, atau menunggu rekonsiliasi tidak dapat dibatalkan.',
             ], 422);
         }
 
@@ -1282,15 +1346,70 @@ class MidtransController extends Controller
             || (!empty($sale->midtrans_order_id) && str_starts_with((string) $sale->midtrans_order_id, 'DEMO-'));
 
         // Untuk transaksi real yang masih pending, batalkan terlebih dahulu di sisi Midtrans
-        if (!$isDemo && !empty($sale->midtrans_order_id) && !in_array($sale->payment_status, ['expired', 'cancelled'], true)) {
+        if (!$isDemo && !empty($sale->midtrans_order_id) && $sale->payment_status === 'pending') {
             $midtransService->forSale($sale);
             $cancelResult = $midtransService->cancelTransaction($sale->midtrans_order_id);
 
             if (!empty($cancelResult['already_paid'])) {
+                $rawPayload = is_array($cancelResult['raw'] ?? null) ? $cancelResult['raw'] : [];
+                $remoteGrossAmount = $rawPayload['gross_amount'] ?? null;
+                $grossAmountMatches = $this->isGrossAmountMatching($remoteGrossAmount, $sale->final_amount);
+
                 $didSyncPaid = false;
-                DB::transaction(function () use ($sale, $cancelResult, &$didSyncPaid) {
+                $didFlagReconciliation = false;
+                DB::transaction(function () use ($sale, $cancelResult, $grossAmountMatches, $remoteGrossAmount, &$didSyncPaid, &$didFlagReconciliation) {
                     $lockedSale = Sale::withoutGlobalScopes()->lockForUpdate()->find($sale->id);
-                    if (!$lockedSale || $lockedSale->payment_status === 'paid') {
+                    if (!$lockedSale) {
+                        return;
+                    }
+
+                    if (in_array($lockedSale->payment_status, ['paid', 'completed', 'needs_reconciliation', 'refunded', 'partial_refund', 'chargeback'], true)) {
+                        return;
+                    }
+
+                    if (!$grossAmountMatches) {
+                        Log::critical('[MIDTRANS_CANCEL_ALREADY_PAID_AMOUNT_MISMATCH] Midtrans melaporkan transaksi sudah dibayar saat pembatalan, tetapi gross_amount tidak sesuai dengan final_amount. Ditandai needs_reconciliation.', [
+                            'sale_id' => $lockedSale->id,
+                            'store_id' => $lockedSale->store_id,
+                            'order_id' => $lockedSale->midtrans_order_id,
+                            'remote_gross_amount' => $remoteGrossAmount,
+                            'sale_final_amount' => $lockedSale->final_amount,
+                            'transaction_id' => $cancelResult['transaction_id'] ?? null,
+                            'payment_type' => $cancelResult['payment_type'] ?? null,
+                        ]);
+
+                        $lockedSale->payment_status = 'needs_reconciliation';
+                        if (!empty($cancelResult['transaction_id'])) {
+                            $lockedSale->midtrans_transaction_id = $cancelResult['transaction_id'];
+                        }
+                        if (!empty($cancelResult['payment_type'])) {
+                            $lockedSale->midtrans_payment_type = $cancelResult['payment_type'];
+                        }
+                        $lockedSale->save();
+                        $didFlagReconciliation = true;
+                        return;
+                    }
+
+                    if (in_array($lockedSale->payment_status, ['cancelled', 'expired'], true)) {
+                        Log::critical('[LATE_SETTLEMENT_AFTER_CANCEL] Midtrans cancelPendingPayment menemukan transaksi sudah dibayar setelah status lokal berubah menjadi cancelled/expired. Ditandai needs_reconciliation.', [
+                            'sale_id' => $lockedSale->id,
+                            'store_id' => $lockedSale->store_id,
+                            'order_id' => $lockedSale->midtrans_order_id,
+                            'previous_payment_status' => $lockedSale->payment_status,
+                            'remote_gross_amount' => $remoteGrossAmount,
+                            'transaction_id' => $cancelResult['transaction_id'] ?? null,
+                            'payment_type' => $cancelResult['payment_type'] ?? null,
+                        ]);
+
+                        $lockedSale->payment_status = 'needs_reconciliation';
+                        if (!empty($cancelResult['transaction_id'])) {
+                            $lockedSale->midtrans_transaction_id = $cancelResult['transaction_id'];
+                        }
+                        if (!empty($cancelResult['payment_type'])) {
+                            $lockedSale->midtrans_payment_type = $cancelResult['payment_type'];
+                        }
+                        $lockedSale->save();
+                        $didFlagReconciliation = true;
                         return;
                     }
 
@@ -1316,14 +1435,36 @@ class MidtransController extends Controller
                         [StoreBroadcaster::EVENT_STOCK_UPDATED, 'products', 'sale_deducted', $sale->id],
                         [StoreBroadcaster::EVENT_FINANCE_UPDATED, 'sales', 'paid', $sale->id],
                     ]);
+                } elseif ($didFlagReconciliation) {
+                    StoreBroadcaster::dispatchMany($sale->store_id, [
+                        [StoreBroadcaster::EVENT_SALE_CREATED, 'sales', 'needs_reconciliation', $sale->id],
+                    ]);
                 }
 
+                $alreadyPaidMsg = $sale->payment_status === 'needs_reconciliation'
+                    ? 'Pembayaran sudah tercatat di Midtrans namun terdapat ketidaksesuaian nominal atau status lokal sehingga transaksi ditandai perlu rekonsiliasi.'
+                    : 'Pembayaran sudah berhasil (lunas) di Midtrans sehingga tidak dapat dibatalkan. Status transaksi telah disinkronkan menjadi paid.';
+
                 return response()->json([
-                    'status' => 'paid',
+                    'status' => $sale->payment_status,
                     'already_paid' => true,
-                    'message' => 'Pembayaran sudah berhasil (lunas) di Midtrans sehingga tidak dapat dibatalkan. Status transaksi telah disinkronkan menjadi paid.',
+                    'message' => $alreadyPaidMsg,
                     'sale' => $sale->load(['details.product', 'paymentMethod']),
                 ], 422);
+            }
+
+            if (empty($cancelResult['cancelled'])) {
+                Log::warning('Midtrans cancelPendingPayment gagal membatalkan transaksi di Midtrans; status lokal tidak diubah.', [
+                    'sale_id' => $sale->id,
+                    'store_id' => $sale->store_id,
+                    'order_id' => $sale->midtrans_order_id,
+                    'cancel_result' => $cancelResult,
+                ]);
+
+                return response()->json([
+                    'status' => $sale->payment_status,
+                    'message' => 'Gagal membatalkan transaksi di Midtrans; silakan coba lagi agar status tetap sinkron.',
+                ], 503);
             }
         }
 
@@ -1335,11 +1476,11 @@ class MidtransController extends Controller
                 return;
             }
 
-            if (in_array($lockedSale->payment_status, ['paid', 'needs_reconciliation'], true)) {
-                abort(422, 'Transaksi yang sudah lunas atau menunggu rekonsiliasi tidak dapat dibatalkan.');
+            if (!in_array($lockedSale->payment_status, ['pending', 'cancelled', 'expired'], true)) {
+                abort(422, 'Transaksi yang sudah lunas, direfund, atau menunggu rekonsiliasi tidak dapat dibatalkan.');
             }
 
-            if (!in_array($lockedSale->payment_status, ['expired', 'cancelled'], true)) {
+            if ($lockedSale->payment_status === 'pending') {
                 $lockedSale->payment_status = 'cancelled';
                 $lockedSale->save();
                 $didCancel = true;
@@ -1483,9 +1624,7 @@ class MidtransController extends Controller
                     }
 
                     $restored = $this->restoreStockIfDeducted($lockedSale);
-                    if ($restored) {
-                        $this->postGatewayRefundCogsJournals($lockedSale);
-                    }
+                    $this->postGatewayRefundCogsJournals($lockedSale);
 
                     $lockedSale->payment_status = 'refunded';
                     $lockedSale->save();

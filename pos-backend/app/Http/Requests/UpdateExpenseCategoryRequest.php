@@ -13,11 +13,16 @@ class UpdateExpenseCategoryRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return Auth::user()->hasAnyRole(['Superadmin', 'Developer']);
+        return Auth::user()?->hasAnyRole(['Superadmin', 'Developer']) ?? false;
     }
     public function rules(): array
     {
-        $storeId = Auth::user()->store_id;
+        $routeCategory = $this->route('expense_category');
+        $categoryModel = $routeCategory instanceof \App\Models\ExpenseCategory
+            ? $routeCategory
+            : ($routeCategory !== null && is_scalar($routeCategory) ? \App\Models\ExpenseCategory::find($routeCategory) : null);
+        $categoryId = $categoryModel?->id ?? (is_scalar($routeCategory) ? $routeCategory : null);
+        $storeId = $categoryModel?->store_id ?? Auth::user()?->store_id;
 
         return [
             'name' => [
@@ -26,8 +31,8 @@ class UpdateExpenseCategoryRequest extends FormRequest
                 'string',
                 'max:255',
                 Rule::unique('expense_categories', 'name')
-                    ->ignore($this->expense_category)
-                    ->where(fn($q) => $q->where('store_id', $storeId)),
+                    ->ignore($categoryId)
+                    ->where(fn ($q) => $q->where('store_id', $storeId)),
             ],
             'color' => 'nullable|string|max:50',
             'icon' => 'nullable|string|max:50',

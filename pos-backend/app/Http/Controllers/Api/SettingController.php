@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 class SettingController extends Controller
 {
@@ -165,37 +166,30 @@ class SettingController extends Controller
      */
     public function update(UpdateSettingRequest $request)
     {
-        $settings = $request->input('settings') ?: ($request->has('settings') ? $request->validated('settings') : []);
+        $user = $request->user() ?: auth('sanctum')->user();
+        $store = $user?->store;
+        $storeId = $store?->id;
+
+        if (empty($storeId)) {
+            return response()->json([
+                'message' => 'Pengaturan platform dikelola melalui endpoint Developer Settings.',
+            ], 403);
+        }
+
+        $settings = $request->validated('settings') ?? [];
 
         if (!is_array($settings)) {
             return response()->json(['message' => 'Format settings tidak valid.'], 422);
         }
 
-        $user = $request->user() ?: auth('sanctum')->user();
-        $store = $user?->store;
-        $storeId = $store?->id;
-
-        // Normalisasi format setting ke key => value
-        $normalizedSettings = [];
-        foreach ($settings as $key => $value) {
-            if (is_array($value) && isset($value['key'])) {
-                $normalizedSettings[$value['key']] = $value['value'] ?? '';
-            } else {
-                $normalizedSettings[$key] = $value ?? '';
-            }
-        }
+        // Strict allowlist key toko: abaikan seluruh key sistem platform / key tak dikenal
+        $normalizedSettings = array_intersect_key(
+            $settings,
+            array_flip(self::WRITABLE_STORE_SETTING_KEYS)
+        );
 
         if (array_key_exists('store_logo', $normalizedSettings)) {
-            $normalizedSettings['store_logo'] = trim((string) $normalizedSettings['store_logo']);
-        }
-
-        // Strict allowlist untuk non-Developer: abaikan seluruh key sistem platform / key tak dikenal
-        $isDeveloper = $user && $user->hasRole('Developer');
-        if (!$isDeveloper) {
-            $normalizedSettings = array_intersect_key(
-                $normalizedSettings,
-                array_flip(self::WRITABLE_STORE_SETTING_KEYS)
-            );
+            $normalizedSettings['store_logo'] = trim((string) ($normalizedSettings['store_logo'] ?? ''));
         }
 
         // Tangani penghapusan eksplisit kredensial Midtrans mandiri toko (kembali ke Gateway Platform)
@@ -205,86 +199,96 @@ class SettingController extends Controller
         );
         unset($normalizedSettings['clear_custom_midtrans_keys']);
 
-        if ($clearCustomMidtrans && $storeId) {
-            Setting::withoutGlobalScopes()
-                ->where('store_id', $storeId)
-                ->whereIn('key', [
-                    'midtrans_server_key',
-                    'midtrans_client_key',
-                    'midtrans_is_production',
-                    'midtrans_merchant_id',
-                ])
-                ->delete();
-
-            unset(
-                $normalizedSettings['midtrans_server_key'],
-                $normalizedSettings['midtrans_client_key'],
-                $normalizedSettings['midtrans_is_production'],
-                $normalizedSettings['midtrans_merchant_id']
-            );
-        } else {
+        if (!$clearCustomMidtrans) {
             // Jangan pernah menimpa / menghapus kredensial Midtrans yang sudah tersimpan dengan string kosong saat simpan pengaturan umum
             foreach (['midtrans_server_key', 'midtrans_client_key'] as $secretKey) {
-                if (array_key_exists($secretKey, $normalizedSettings) && trim((string) $normalizedSettings[$secretKey]) === '') {
+                if (array_key_exists($secretKey, $normalizedSettings) && trim((string) ($normalizedSettings[$secretKey] ?? '')) === '') {
                     unset($normalizedSettings[$secretKey]);
                 }
             }
         }
 
-        // Simpan setiap setting ke tabel settings
-        foreach ($normalizedSettings as $key => $val) {
-            $storedValue = is_bool($val) ? ($val ? 'true' : 'false') : (string) $val;
-            Setting::withoutGlobalScopes()->updateOrCreate(
-                [
-                    'store_id' => $storeId,
-                    'key' => $key,
-                ],
-                [
-                    'value' => $storedValue,
-                ]
-            );
+        // Sinkronisasi konsisten antara tax_rate_percent, ppn_percentage, dan stores.tax_rate_percent
+        $resolvedTaxRate = null;
+        if (array_key_exists('tax_rate_percent', $normalizedSettings) && $normalizedSettings['tax_rate_percent'] !== null && $normalizedSettings['tax_rate_percent'] !== '') {
+            $resolvedTaxRate = (float) $normalizedSettings['tax_rate_percent'];
+        } elseif (array_key_exists('ppn_percentage', $normalizedSettings) && $normalizedSettings['ppn_percentage'] !== null && $normalizedSettings['ppn_percentage'] !== '') {
+            $resolvedTaxRate = (float) $normalizedSettings['ppn_percentage'];
         }
 
-        // Sinkronkan ke tabel stores jika user terikat ke toko
-        if ($store) {
-            if (isset($normalizedSettings['store_name']) && !empty($normalizedSettings['store_name'])) {
-                $store->name = $normalizedSettings['store_name'];
+        if ($resolvedTaxRate !== null) {
+            $normalizedSettings['tax_rate_percent'] = (string) $resolvedTaxRate;
+            $normalizedSettings['ppn_percentage'] = (string) $resolvedTaxRate;
+        } else {
+            unset($normalizedSettings['tax_rate_percent'], $normalizedSettings['ppn_percentage']);
+        }
+
+        DB::transaction(function () use ($store, $storeId, $clearCustomMidtrans, &$normalizedSettings, $resolvedTaxRate) {
+            if ($clearCustomMidtrans) {
+                Setting::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->whereIn('key', [
+                        'midtrans_server_key',
+                        'midtrans_client_key',
+                        'midtrans_is_production',
+                        'midtrans_merchant_id',
+                    ])
+                    ->delete();
+
+                unset(
+                    $normalizedSettings['midtrans_server_key'],
+                    $normalizedSettings['midtrans_client_key'],
+                    $normalizedSettings['midtrans_is_production'],
+                    $normalizedSettings['midtrans_merchant_id']
+                );
             }
-            if (isset($normalizedSettings['store_address'])) {
-                $store->address = $normalizedSettings['store_address'];
+
+            // Simpan setiap setting ke tabel settings
+            foreach ($normalizedSettings as $key => $val) {
+                $storedValue = is_bool($val) ? ($val ? 'true' : 'false') : (string) ($val ?? '');
+                Setting::withoutGlobalScopes()->updateOrCreate(
+                    [
+                        'store_id' => $storeId,
+                        'key' => $key,
+                    ],
+                    [
+                        'value' => $storedValue,
+                    ]
+                );
             }
-            if (isset($normalizedSettings['store_logo'])) {
-                $store->logo = $normalizedSettings['store_logo'];
+
+            // Sinkronkan ke tabel stores secara atomik
+            if (array_key_exists('store_name', $normalizedSettings) && trim((string) ($normalizedSettings['store_name'] ?? '')) !== '') {
+                $store->name = trim((string) $normalizedSettings['store_name']);
             }
-            if (isset($normalizedSettings['payout_bank_name'])) {
-                $store->payout_bank_name = $normalizedSettings['payout_bank_name'];
+            if (array_key_exists('store_address', $normalizedSettings)) {
+                $store->address = (string) ($normalizedSettings['store_address'] ?? '');
             }
-            if (isset($normalizedSettings['payout_account_number'])) {
-                $store->payout_account_number = $normalizedSettings['payout_account_number'];
+            if (array_key_exists('store_logo', $normalizedSettings)) {
+                $store->logo = (string) ($normalizedSettings['store_logo'] ?? '');
             }
-            if (isset($normalizedSettings['payout_account_holder'])) {
-                $store->payout_account_holder = $normalizedSettings['payout_account_holder'];
-            } elseif (isset($normalizedSettings['payout_account_name'])) {
-                $store->payout_account_holder = $normalizedSettings['payout_account_name'];
+            if (array_key_exists('payout_bank_name', $normalizedSettings)) {
+                $store->payout_bank_name = (string) ($normalizedSettings['payout_bank_name'] ?? '');
             }
-            if (array_key_exists('tax_rate_percent', $normalizedSettings) && $normalizedSettings['tax_rate_percent'] !== '') {
-                $store->tax_rate_percent = (float) $normalizedSettings['tax_rate_percent'];
-            } elseif (array_key_exists('ppn_percentage', $normalizedSettings) && $normalizedSettings['ppn_percentage'] !== '') {
-                $store->tax_rate_percent = (float) $normalizedSettings['ppn_percentage'];
+            if (array_key_exists('payout_account_number', $normalizedSettings)) {
+                $store->payout_account_number = (string) ($normalizedSettings['payout_account_number'] ?? '');
             }
-            if (isset($normalizedSettings['receipt_footer'])) {
-                $store->receipt_footer = $normalizedSettings['receipt_footer'];
+            if (array_key_exists('payout_account_holder', $normalizedSettings)) {
+                $store->payout_account_holder = (string) ($normalizedSettings['payout_account_holder'] ?? '');
+            } elseif (array_key_exists('payout_account_name', $normalizedSettings)) {
+                $store->payout_account_holder = (string) ($normalizedSettings['payout_account_name'] ?? '');
+            }
+            if ($resolvedTaxRate !== null) {
+                $store->tax_rate_percent = $resolvedTaxRate;
+            }
+            if (array_key_exists('receipt_footer', $normalizedSettings)) {
+                $store->receipt_footer = (string) ($normalizedSettings['receipt_footer'] ?? '');
             }
             $store->save();
-        }
+        });
 
-        if ($storeId) {
-            Cache::forget("store_{$storeId}_settings");
-            Cache::forget("store.{$storeId}.settings");
-        }
-        if ($isDeveloper) {
-            Cache::forget('system.settings');
-        }
+        Cache::forget("store_{$storeId}_settings");
+        Cache::forget("store.{$storeId}.settings");
 
         StoreBroadcaster::dispatch(
             $storeId,
@@ -296,13 +300,13 @@ class SettingController extends Controller
 
         return response()->json([
             'message' => 'Pengaturan & rekening pencairan toko berhasil diperbarui.',
-            'store' => $store ? [
+            'store' => [
                 'id' => $store->id,
                 'name' => $store->name,
                 'payout_bank_name' => $store->payout_bank_name,
                 'payout_account_number' => $store->payout_account_number,
                 'payout_account_holder' => $store->payout_account_holder,
-            ] : null,
+            ],
         ]);
     }
 
@@ -340,9 +344,9 @@ class SettingController extends Controller
 
         $mode = $validated['mode'] ?? 'all_data';
         $storeId = $store->id;
-        $blockedByActivePayout = false;
+        $blockedReason = null;
 
-        DB::transaction(function () use ($storeId, $mode, &$blockedByActivePayout) {
+        DB::transaction(function () use ($storeId, $mode, &$blockedReason) {
             // Kunci baris store di dalam transaksi (selaras dengan PayoutController::requestPayout)
             // agar pengecekan hasActivePayouts tidak race dengan pengajuan payout yang dibuat bersamaan.
             Store::where('id', $storeId)->lockForUpdate()->firstOrFail();
@@ -354,7 +358,18 @@ class SettingController extends Controller
                 ->exists();
 
             if ($hasActivePayouts) {
-                $blockedByActivePayout = true;
+                $blockedReason = 'active_payouts';
+                return;
+            }
+
+            // Blokir reset apabila masih ada transaksi QRIS/gateway yang sedang menunggu pembayaran (pending)
+            $hasPendingSales = DB::table('sales')
+                ->where('store_id', $storeId)
+                ->where('payment_status', 'pending')
+                ->exists();
+
+            if ($hasPendingSales) {
+                $blockedReason = 'pending_sales';
                 return;
             }
 
@@ -367,7 +382,6 @@ class SettingController extends Controller
             $planningIds = DB::table('product_plannings')->where('store_id', $storeId)->pluck('id');
             $productIds = DB::table('products')->where('store_id', $storeId)->pluck('id');
             $materialIds = DB::table('materials')->where('store_id', $storeId)->pluck('id');
-            $storeUserIds = DB::table('users')->where('store_id', $storeId)->pluck('id');
 
             // 2. Hapus detail tabel transaksi
             if ($saleIds->isNotEmpty()) {
@@ -444,6 +458,14 @@ class SettingController extends Controller
 
             // 4. Penanganan Master Data sesuai mode
             if ($mode === 'all_data') {
+                // Kumpulkan path gambar produk sebelum baris dihapus agar file dihapus dari storage pasca-commit
+                $productImagesToDelete = DB::table('products')
+                    ->where('store_id', $storeId)
+                    ->whereNotNull('image')
+                    ->where('image', '!=', '')
+                    ->pluck('image')
+                    ->all();
+
                 // Hapus seluruh produk, bahan, kategori, supplier, voucher
                 DB::table('products')->where('store_id', $storeId)->delete();
                 DB::table('materials')->where('store_id', $storeId)->delete();
@@ -456,6 +478,12 @@ class SettingController extends Controller
                 if (Schema::hasColumn('accounts', 'is_system')) {
                     DB::table('accounts')->where('store_id', $storeId)->where('is_system', 0)->delete();
                 }
+
+                if (!empty($productImagesToDelete)) {
+                    DB::afterCommit(function () use ($productImagesToDelete) {
+                        Storage::disk('public')->delete($productImagesToDelete);
+                    });
+                }
             } else {
                 // Mode transaksi saja: kembalikan stok semua produk & bahan ke 0
                 DB::table('products')->where('store_id', $storeId)->update(['stock' => 0]);
@@ -463,9 +491,15 @@ class SettingController extends Controller
             }
         });
 
-        if ($blockedByActivePayout) {
+        if ($blockedReason === 'active_payouts') {
             return response()->json([
                 'message' => 'Data toko tidak dapat di-reset karena masih terdapat pengajuan pencairan dana (payout) yang sedang aktif. Harap selesaikan proses pencairan dana terlebih dahulu.',
+            ], 422);
+        }
+
+        if ($blockedReason === 'pending_sales') {
+            return response()->json([
+                'message' => 'Data toko tidak dapat di-reset karena masih terdapat transaksi penjualan yang berstatus pending. Selesaikan atau batalkan transaksi terlebih dahulu.',
             ], 422);
         }
 

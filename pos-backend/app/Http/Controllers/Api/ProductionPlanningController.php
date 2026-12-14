@@ -9,8 +9,10 @@ use App\Models\JournalEntry;
 use App\Models\Material;
 use App\Models\ProductPlanning;
 use App\Models\StockMovement;
+use App\Scopes\StoreScope;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use App\Models\Production;
@@ -21,14 +23,44 @@ class ProductionPlanningController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Production::with(['product', 'materials.material'])->latest();
-
-        if ($request->filled('start_date')) {
-            $query->where('created_at', '>=', $request->start_date . ' 00:00:00');
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint perencanaan produksi hanya tersedia untuk akun toko.');
         }
 
-        if ($request->filled('end_date')) {
-            $query->where('created_at', '<=', $request->end_date . ' 23:59:59');
+        $validated = $request->validate([
+            'start_date' => 'nullable|date',
+            'end_date'   => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
+            'status'     => 'nullable|string|max:30',
+            'search'     => 'nullable|string|max:100',
+        ]);
+
+        $query = Production::with(['product', 'materials.material'])->latest();
+
+        if (!empty($validated['start_date'])) {
+            $query->where('created_at', '>=', Carbon::parse($validated['start_date'])->toDateString() . ' 00:00:00');
+        }
+
+        if (!empty($validated['end_date'])) {
+            $query->where('created_at', '<=', Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59');
+        }
+
+        if (!empty($validated['status'])) {
+            $query->where('status', $validated['status']);
+        }
+
+        if (isset($validated['search']) && trim($validated['search']) !== '') {
+            $search = trim($validated['search']);
+            $numericSearch = ltrim($search, '#');
+            $query->where(function ($q) use ($search, $numericSearch) {
+                if ($numericSearch !== '' && ctype_digit($numericSearch)) {
+                    $q->orWhere('id', (int) $numericSearch);
+                }
+                $q->orWhereHas('product', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+            });
         }
 
         return response()->json($query->get());
@@ -37,10 +69,14 @@ class ProductionPlanningController extends Controller
     // Method ini sudah benar untuk MEMBUAT RENCANA PEMBELIAN
     public function store(StoreProductionRequest $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint perencanaan produksi hanya tersedia untuk akun toko.');
+        }
+
         $validated = $request->validated();
 
         $production = DB::transaction(function () use ($validated) {
-            $totalCost = 0;
+            $totalCost = 0.0;
 
             // Menggunakan 'materials' sesuai dengan data yang dikirim
             $materialIds = collect($validated['materials'])->pluck('material_id');
@@ -48,13 +84,16 @@ class ProductionPlanningController extends Controller
 
             foreach ($validated['materials'] as $material) {
                 $materialModel = $materials->get($material['material_id']);
-                $totalCost += $materialModel->cost * $material['quantity_used'];
+                if (!$materialModel) {
+                    abort(422, 'Salah satu bahan baku tidak ditemukan atau sudah dihapus.');
+                }
+                $totalCost = round($totalCost + ((float) $materialModel->cost * (float) $material['quantity_used']), 2);
             }
 
             $production = Production::create([
                 'product_id' => $validated['product_id'],
                 'quantity_target' => $validated['quantity_target'],
-                'total_cost' => $totalCost,
+                'total_cost' => round($totalCost, 2),
                 'status' => 'draft',
             ]);
 
@@ -74,14 +113,22 @@ class ProductionPlanningController extends Controller
 
         return response()->json($production->load(['product', 'materials.material']), Response::HTTP_CREATED);
     }
-    public function show($id)
+    public function show(Request $request, $id)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint perencanaan produksi hanya tersedia untuk akun toko.');
+        }
+
         $production = Production::with(['product', 'materials.material'])->findOrFail($id);
         return response()->json($production);
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint perencanaan produksi hanya tersedia untuk akun toko.');
+        }
+
         $deletedMeta = DB::transaction(function () use ($id) {
             $production = Production::lockForUpdate()->findOrFail($id);
             if ($production->status !== 'draft') {
@@ -110,8 +157,12 @@ class ProductionPlanningController extends Controller
         return response()->noContent();
     }
 
-    public function complete($id)
+    public function complete(Request $request, $id)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint perencanaan produksi hanya tersedia untuk akun toko.');
+        }
+
         $production = DB::transaction(function () use ($id) {
             $prod = Production::lockForUpdate()->findOrFail($id);
             $storeId = $prod->store_id;
@@ -120,7 +171,8 @@ class ProductionPlanningController extends Controller
                 abort(400, 'Produksi ini sudah diselesaikan.');
             }
 
-            $finishedGoodQuery = Product::withoutGlobalScopes()->lockForUpdate();
+            // Pertahankan SoftDeletingScope agar produk hasil produksi yang sudah dihapus ditolak dengan 422
+            $finishedGoodQuery = Product::withoutGlobalScope(StoreScope::class)->lockForUpdate();
             if (!empty($storeId)) {
                 $finishedGoodQuery->where('store_id', $storeId);
             }
@@ -133,7 +185,7 @@ class ProductionPlanningController extends Controller
             $actualTotalCost = 0.0;
             $sortedMaterials = $prod->materials->sortBy('material_id');
             foreach ($sortedMaterials as $materialRelation) {
-                $materialQuery = Material::withoutGlobalScopes()->lockForUpdate();
+                $materialQuery = Material::withoutGlobalScope(StoreScope::class)->lockForUpdate();
                 if (!empty($storeId)) {
                     $materialQuery->where('store_id', $storeId);
                 }
@@ -147,7 +199,7 @@ class ProductionPlanningController extends Controller
                     abort(422, "Stok bahan baku {$materialModel->name} tidak cukup (Sisa: {$materialModel->stock}, Butuh: {$materialRelation->quantity_used}).");
                 }
 
-                $actualTotalCost += (float) $materialModel->cost * $qtyUsed;
+                $actualTotalCost = round($actualTotalCost + ((float) $materialModel->cost * $qtyUsed), 2);
                 $materialModel->stock = (float) $materialModel->stock - $qtyUsed;
                 $materialModel->save();
 
@@ -163,6 +215,7 @@ class ProductionPlanningController extends Controller
             }
 
             // 2. Update status & total_cost produksi aktual
+            $actualTotalCost = round($actualTotalCost, 2);
             $prod->total_cost = $actualTotalCost;
             $prod->status = 'completed';
             $prod->save();
@@ -213,7 +266,7 @@ class ProductionPlanningController extends Controller
                         'date' => now(),
                         'debit' => $actualTotalCost,
                         'credit' => 0,
-                        'description' => "Hasil Produksi {$finishedGood->name} #{$prod->id}",
+                        'description' => mb_substr("Hasil Produksi {$finishedGood->name} #{$prod->id}", 0, 255),
                         'journalable_id' => $prod->id,
                         'journalable_type' => Production::class,
                     ]);
@@ -225,7 +278,7 @@ class ProductionPlanningController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $actualTotalCost,
-                        'description' => "Penggunaan Bahan Baku untuk {$finishedGood->name} #{$prod->id}",
+                        'description' => mb_substr("Penggunaan Bahan Baku untuk {$finishedGood->name} #{$prod->id}", 0, 255),
                         'journalable_id' => $prod->id,
                         'journalable_type' => Production::class,
                     ]);

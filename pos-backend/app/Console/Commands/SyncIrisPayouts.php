@@ -36,6 +36,8 @@ class SyncIrisPayouts extends Command
                     $completed++;
                 } elseif ($status === 'rejected') {
                     $rejected++;
+                } elseif ($status === 'needs_reconciliation') {
+                    $errors++;
                 } else {
                     $stillProcessing++;
                 }
@@ -49,6 +51,6 @@ class SyncIrisPayouts extends Command
 
         $this->info("Sinkronisasi IRIS selesai. Completed: {$completed}, Rejected: {$rejected}, Processing: {$stillProcessing}, Error: {$errors}.");
 
-        return self::SUCCESS;
+        return $errors > 0 ? self::FAILURE : self::SUCCESS;
     }
 }

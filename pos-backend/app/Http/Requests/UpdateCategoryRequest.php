@@ -17,8 +17,12 @@ class UpdateCategoryRequest extends FormRequest
     }
     public function rules(): array
     {
-        $categoryId = is_object($this->category) ? $this->category->id : ($this->route('category') instanceof \App\Models\Category ? $this->route('category')->id : $this->route('category') ?? $this->category);
-        $storeId = Auth::user()->store_id;
+        $routeCategory = $this->route('category');
+        $categoryModel = $routeCategory instanceof \App\Models\Category
+            ? $routeCategory
+            : ($routeCategory !== null ? \App\Models\Category::find($routeCategory) : null);
+        $categoryId = $categoryModel?->id ?? (is_scalar($routeCategory) ? $routeCategory : null);
+        $storeId = $categoryModel?->store_id ?? Auth::user()?->store_id;
 
         return [
             'name' => [
@@ -28,9 +32,9 @@ class UpdateCategoryRequest extends FormRequest
                 'max:255',
                 Rule::unique('categories', 'name')
                     ->ignore($categoryId)
-                    ->where(fn($q) => $q->where('store_id', $storeId)),
+                    ->where(fn ($q) => $q->where('store_id', $storeId)->whereNull('deleted_at')),
             ],
-            'description' => 'sometimes|nullable|string',
+            'description' => 'sometimes|nullable|string|max:2000',
         ];
     }
 }

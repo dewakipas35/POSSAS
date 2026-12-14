@@ -31,7 +31,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * )
  * @mixin \Spatie\Permission\Traits\HasRoles
  */
-class User extends Authenticatable
+class User extends Authenticatable implements FilamentUser
 {
     /**
      * The "booted" method of the model.
@@ -46,7 +46,7 @@ class User extends Authenticatable
 
     public function canAccessPanel(Panel $panel): bool
     {
-        return $this->hasRole('SuperAdmin'); // pastikan nama role konsisten
+        return $this->hasRole('Developer');
     }
     protected $fillable = [
         'store_id',

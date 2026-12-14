@@ -23,16 +23,20 @@ class UpdateProductRequest extends FormRequest
      */
     public function rules(): array
     {
-        $storeId = Auth::user()->store_id;
+        $routeProduct = $this->route('product');
+        $productModel = $routeProduct instanceof \App\Models\Product
+            ? $routeProduct
+            : ($routeProduct !== null ? \App\Models\Product::find($routeProduct) : null);
+        $storeId = $productModel?->store_id ?? Auth::user()?->store_id;
 
         return [
             'name' => 'sometimes|required|string|max:255',
-            'description' => 'sometimes|nullable|string',
+            'description' => 'sometimes|nullable|string|max:2000',
             'price' => 'sometimes|required|numeric|min:1|max:999999999999',
             'category_id' => [
                 'nullable',
                 'integer',
-                Rule::exists('categories', 'id')->where(fn($q) => $q->where('store_id', $storeId)),
+                Rule::exists('categories', 'id')->where(fn ($q) => $q->where('store_id', $storeId)->whereNull('deleted_at')),
             ],
             'cost' => 'sometimes|required|numeric|min:0|max:999999999999',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',

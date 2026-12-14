@@ -14,6 +14,7 @@ use App\Models\StockMovement;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use App\Models\Voucher;
 use App\Http\Resources\SaleReturnResource;
@@ -27,18 +28,22 @@ class SaleController extends Controller
             'search' => 'nullable|string|max:100',
             'per_page' => 'nullable|integer|min:1|max:100',
             'start_date' => 'nullable|date',
-            'end_date' => 'nullable|date',
+            'end_date' => array_values(array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ])),
             'payment_status' => 'nullable|string|max:40',
         ]);
 
         $query = Sale::with(['details.product', 'user:id,name'])->latest();
 
         if (!empty($validated['start_date'])) {
-            $query->whereDate('created_at', '>=', $validated['start_date']);
+            $query->whereDate('created_at', '>=', Carbon::parse($validated['start_date'])->toDateString());
         }
 
         if (!empty($validated['end_date'])) {
-            $query->whereDate('created_at', '<=', $validated['end_date']);
+            $query->whereDate('created_at', '<=', Carbon::parse($validated['end_date'])->toDateString());
         }
 
         if (!empty($validated['payment_status'])) {
@@ -136,7 +141,10 @@ class SaleController extends Controller
             }
             $totalAmount = (int) round($totalAmount, 0, PHP_ROUND_HALF_UP);
 
-            $voucherCode = $validatedData['voucher_code'] ?? null;
+            $voucherCode = isset($validatedData['voucher_code']) ? trim((string) $validatedData['voucher_code']) : null;
+            if ($voucherCode === '') {
+                $voucherCode = null;
+            }
             $discountAmount = 0;
             if ($voucherCode) {
                 // Fix: Kunci row voucher untuk mencegah race condition batas penggunaan
@@ -144,6 +152,8 @@ class SaleController extends Controller
                 if (!$voucher) {
                     abort(422, 'Voucher tidak valid atau tidak ditemukan.');
                 }
+                // Normalisasi kode voucher ke nilai kanonik dari tabel vouchers
+                $voucherCode = $voucher->code;
                 if (!$voucher->is_active) {
                     abort(422, 'Voucher sudah tidak aktif.');
                 }

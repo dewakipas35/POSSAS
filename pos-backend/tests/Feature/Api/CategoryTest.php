@@ -3,6 +3,7 @@
 namespace Tests\Feature\Api;
 
 use App\Models\Category;
+use App\Models\Store;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -12,6 +13,7 @@ class CategoryTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected Store $store;
     protected User $user;
 
     protected function setUp(): void
@@ -21,8 +23,15 @@ class CategoryTest extends TestCase
         // 2. Jalankan RoleSeeder terlebih dahulu
         $this->seed(\Database\Seeders\RoleSeeder::class);
 
+        $this->store = Store::create([
+            'name' => 'Toko Category Test',
+            'slug' => 'toko-category-test',
+            'code' => 'CATT01',
+            'status' => 'active',
+        ]);
+
         // Baru buat user dan berikan role
-        $this->user = User::factory()->create();
+        $this->user = User::factory()->create(['store_id' => $this->store->id]);
         $this->user->assignRole('Superadmin');
     }
 
@@ -31,7 +40,7 @@ class CategoryTest extends TestCase
     public function superadmin_can_get_all_categories(): void
     {
         // ... isi test tetap sama ...
-        Category::factory()->count(3)->create();
+        Category::factory()->count(3)->create(['store_id' => $this->store->id]);
         $response = $this->actingAs($this->user)->getJson('/api/v1/categories');
         $response->assertOk();
         $response->assertJsonCount(3, 'data');

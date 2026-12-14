@@ -23,22 +23,38 @@ class SaleReturnController extends Controller
         $validatedData = $request->validated();
 
         $saleReturn = DB::transaction(function () use ($validatedData, $request, $sale, $user) {
-            if ($user->hasRole('Kasir')) {
-                $activeSession = \App\Models\CashierSession::where('user_id', $user->id)
-                    ->where('status', 'open')
-                    ->lockForUpdate()
-                    ->first();
-                if (!$activeSession) {
-                    abort(403, 'Anda belum membuka sesi kasir.');
-                }
-            }
-
             // Fix: Kunci baris Sale untuk mencegah race condition retur ganda
             $lockedSale = Sale::lockForUpdate()->findOrFail($sale->id);
             $storeId = $lockedSale->store_id;
 
+            $actorOpenSession = \App\Models\CashierSession::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('user_id', $user->id)
+                ->where('status', 'open')
+                ->lockForUpdate()
+                ->first();
+
+            if ($user->hasRole('Kasir') && !$actorOpenSession) {
+                abort(403, 'Anda belum membuka sesi kasir.');
+            }
+
             if ($lockedSale->payment_status !== 'paid') {
                 abort(422, 'Hanya transaksi penjualan yang sudah berstatus lunas (paid) yang dapat diretur.');
+            }
+
+            $returnCashierSessionId = null;
+            if ($actorOpenSession) {
+                $returnCashierSessionId = $actorOpenSession->id;
+            } elseif (!empty($lockedSale->cashier_session_id)) {
+                $saleOpenSession = \App\Models\CashierSession::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('id', $lockedSale->cashier_session_id)
+                    ->where('status', 'open')
+                    ->lockForUpdate()
+                    ->first();
+                if ($saleOpenSession) {
+                    $returnCashierSessionId = $saleOpenSession->id;
+                }
             }
 
             // Inisialisasi total
@@ -46,10 +62,11 @@ class SaleReturnController extends Controller
             $totalProratedDiscount = 0.0;
             $totalReturnCost = 0.0;
 
-            // Buat record SaleReturn terlebih dahulu dengan nilai sementara (sertakan store_id eksplisit sebagai pengaman)
+            // Buat record SaleReturn terlebih dahulu dengan nilai sementara (sertakan store_id & cashier_session_id eksplisit)
             $return = $lockedSale->returns()->create([
                 'store_id' => $storeId,
                 'user_id' => $request->user()->id,
+                'cashier_session_id' => $returnCashierSessionId,
                 'total_refund_amount' => 0,
                 'notes' => $validatedData['notes'] ?? null,
             ]);

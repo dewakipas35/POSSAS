@@ -53,12 +53,13 @@ class AuthController extends Controller
         // 1. Mode Login Kasir via Kode Toko + Username + Password/PIN
         if ($request->filled('store_code') && $request->filled('username')) {
             $validated = $request->validate([
-                'store_code' => 'required|string',
-                'username' => 'required|string',
-                'password' => 'required|string',
+                'store_code' => 'required|string|max:100',
+                'username' => 'required|string|max:255',
+                'password' => 'required|string|max:128',
             ]);
 
             $storeCode = trim($validated['store_code']);
+            $username = trim($validated['username']);
             $store = \App\Models\Store::where('code', strtoupper($storeCode))
                 ->orWhere('slug', strtolower($storeCode))
                 ->first();
@@ -69,17 +70,11 @@ class AuthController extends Controller
                 ], Response::HTTP_NOT_FOUND);
             }
 
-            if ($store->status !== 'active') {
-                return response()->json([
-                    'message' => 'Toko ini sedang tidak aktif atau ditangguhkan. Silakan hubungi administrator platform.'
-                ], Response::HTTP_FORBIDDEN);
-            }
-
             $user = User::query()
                 ->where('store_id', $store->id)
-                ->where(function ($q) use ($validated) {
-                    $q->where('username', $validated['username'])
-                      ->orWhere('email', $validated['username']);
+                ->where(function ($q) use ($username) {
+                    $q->where('username', $username)
+                      ->orWhere('email', $username);
                 })
                 ->first();
 
@@ -87,6 +82,13 @@ class AuthController extends Controller
                 return response()->json([
                     'message' => 'Username atau PIN / Password kasir salah.'
                 ], Response::HTTP_UNAUTHORIZED);
+            }
+
+            // Periksa status aktif toko SETELAH kredensial terverifikasi agar tidak membocorkan status toko kepada penyerang
+            if ($store->status !== 'active') {
+                return response()->json([
+                    'message' => 'Toko ini sedang tidak aktif atau ditangguhkan. Silakan hubungi administrator platform.'
+                ], Response::HTTP_FORBIDDEN);
             }
 
             $issued = $this->issueAuthToken($user);
@@ -117,14 +119,14 @@ class AuthController extends Controller
         // 2. Mode Login Pemilik / Developer via Email / No. HP / Username & Password
         if (!$request->filled('email') && $request->filled('username')) {
             $credentials = $request->validate([
-                'username' => 'required|string',
-                'password' => 'required|string',
+                'username' => 'required|string|max:255',
+                'password' => 'required|string|max:128',
             ]);
             $identifier = trim($credentials['username']);
         } else {
             $credentials = $request->validate([
-                'email' => 'required|string',
-                'password' => 'required|string',
+                'email' => 'required|string|max:255',
+                'password' => 'required|string|max:128',
             ]);
             $identifier = trim($credentials['email']);
         }
@@ -230,7 +232,7 @@ class AuthController extends Controller
     public function sendResetOtp(Request $request, OtpVerificationService $otpService)
     {
         $validated = $request->validate([
-            'identifier' => 'required|string',
+            'identifier' => 'required|string|max:255',
         ]);
 
         $identifier = trim($validated['identifier']);
@@ -565,8 +567,8 @@ class AuthController extends Controller
     public function verifyResetOtp(Request $request)
     {
         $validated = $request->validate([
-            'reset_token' => 'required|string',
-            'otp' => 'required|string|size:6',
+            'reset_token' => 'required|string|max:255',
+            'otp' => ['required', 'string', 'regex:/^[0-9]{6}$/'],
         ]);
 
         $resetToken = $validated['reset_token'];
@@ -598,9 +600,9 @@ class AuthController extends Controller
     public function resetPassword(Request $request)
     {
         $validated = $request->validate([
-            'reset_token' => 'required|string',
-            'otp' => 'required|string|size:6',
-            'password' => 'required|string|min:6|confirmed',
+            'reset_token' => 'required|string|max:255',
+            'otp' => ['required', 'string', 'regex:/^[0-9]{6}$/'],
+            'password' => 'required|string|min:6|max:128|confirmed',
         ]);
 
         $resetToken = $validated['reset_token'];
@@ -630,9 +632,20 @@ class AuthController extends Controller
                     return response()->json(['message' => 'Akun tidak ditemukan.'], Response::HTTP_NOT_FOUND);
                 }
 
+                // Verifikasi ulang status aktif toko sebelum mengizinkan reset password
+                if ($user->store_id !== null) {
+                    $userStore = \App\Models\Store::find($user->store_id);
+                    if (!$userStore || $userStore->status !== 'active') {
+                        $this->invalidateResetOtp($resetKey, $resetToken, false);
+                        return response()->json([
+                            'message' => 'Akun toko Anda sedang dinonaktifkan atau ditangguhkan. Silakan hubungi pengelola.',
+                        ], Response::HTTP_FORBIDDEN);
+                    }
+                }
+
                 $minPasswordLength = PasswordPolicy::minLengthForUser($user);
                 $request->validate([
-                    'password' => ['required', 'string', "min:{$minPasswordLength}", 'confirmed'],
+                    'password' => ['required', 'string', "min:{$minPasswordLength}", 'max:128', 'confirmed'],
                 ], [
                     'password.min' => "Kata sandi minimal {$minPasswordLength} karakter untuk peran akun Anda.",
                 ]);

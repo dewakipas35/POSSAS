@@ -44,8 +44,18 @@ class PaymentController extends Controller
             }
 
             // Hitung total retur yang sudah dilakukan pada PO ini
-            $totalReturned = (float) ($plan->returns()->sum('total_amount') ?? 0);
-            $netAmountToPay = max(0, (float) $plan->total_amount - $totalReturned);
+            $totalReturned = round((float) ($plan->returns()->sum('total_amount') ?? 0), 2);
+            $netAmountToPay = round(max(0.0, (float) $plan->total_amount - $totalReturned), 2);
+            if ($netAmountToPay < 0.01) {
+                $netAmountToPay = 0.0;
+            }
+
+            if (array_key_exists('amount', $validated) && $validated['amount'] !== null) {
+                $requestedAmount = round((float) $validated['amount'], 2);
+                if (abs($requestedAmount - $netAmountToPay) >= 0.01) {
+                    abort(422, 'Pembayaran parsial belum didukung; nominal pembayaran harus sama dengan sisa tagihan bersih.');
+                }
+            }
 
             if ($netAmountToPay <= 0) {
                 // Jika semua barang dalam PO telah diretur sebelum dibayar, otomatis lunas tanpa potong kas
@@ -82,7 +92,7 @@ class PaymentController extends Controller
             }
 
             // Validasi saldo terhadap NOMINAL BERSIH setelah retur
-            if ($cashAccount->balance < $netAmountToPay) {
+            if (round((float) $cashAccount->balance, 2) < $netAmountToPay) {
                 abort(400, "Saldo akun '{$cashAccount->name}' tidak mencukupi untuk melakukan pembayaran sebesar Rp " . number_format($netAmountToPay, 0, ',', '.'));
             }
 
@@ -95,8 +105,8 @@ class PaymentController extends Controller
                 ->where('code', '2101')
                 ->firstOrFail();
 
-            $descSuffix = $totalReturned > 0 
-                ? " (Setelah dipotong retur Rp " . number_format($totalReturned, 0, ',', '.') . ")" 
+            $descSuffix = $totalReturned > 0
+                ? " (Setelah dipotong retur Rp " . number_format($totalReturned, 0, ',', '.') . ")"
                 : "";
 
             // 2. Buat Jurnal Debit (Hutang Berkurang sebesar tagihan bersih)
@@ -106,7 +116,7 @@ class PaymentController extends Controller
                 'date' => now(),
                 'debit' => $netAmountToPay,
                 'credit' => 0,
-                'description' => "Pelunasan Pembelian #{$plan->planning_number}{$descSuffix}",
+                'description' => mb_substr("Pelunasan Pembelian #{$plan->planning_number}{$descSuffix}", 0, 255),
                 'journalable_id' => $plan->id,
                 'journalable_type' => ProductPlanning::class,
             ]);
@@ -118,7 +128,7 @@ class PaymentController extends Controller
                 'date' => now(),
                 'debit' => 0,
                 'credit' => $netAmountToPay,
-                'description' => "Pembayaran Pembelian #{$plan->planning_number}{$descSuffix}",
+                'description' => mb_substr("Pembayaran Pembelian #{$plan->planning_number}{$descSuffix}", 0, 255),
                 'journalable_id' => $plan->id,
                 'journalable_type' => ProductPlanning::class,
             ]);

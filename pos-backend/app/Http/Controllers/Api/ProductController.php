@@ -7,6 +7,7 @@ use App\Http\Requests\StoreProductRequest;
 use App\Http\Requests\UpdateProductRequest;
 use App\Http\Resources\ProductResource;
 use App\Models\Product;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use App\Http\Requests\AdjustStockRequest;
 use App\Models\StockAdjustment;
@@ -49,6 +50,10 @@ class ProductController extends Controller
      */
     public function store(StoreProductRequest $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint produk hanya tersedia untuk akun toko.');
+        }
+
         $validatedData = $request->validated();
         
         if ($request->hasFile('image')) {
@@ -105,6 +110,10 @@ class ProductController extends Controller
      */
     public function update(UpdateProductRequest $request, Product $product)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint produk hanya tersedia untuk akun toko.');
+        }
+
         $validatedData = $request->validated();
         
         if ($request->hasFile('image')) {
@@ -113,6 +122,8 @@ class ProductController extends Controller
             }
             $path = $request->file('image')->store('products', 'public');
             $validatedData['image'] = $path;
+        } else {
+            unset($validatedData['image']);
         }
 
         $product->update($validatedData);
@@ -139,40 +150,58 @@ class ProductController extends Controller
      * @OA\Response(response=404, description="Product not found")
      * )
      */
-    public function destroy(Product $product)
+    public function destroy(Request $request, Product $product)
     {
-        if ((float) $product->stock !== 0.0) {
-            return response()->json(['message' => 'Tidak bisa menghapus produk yang masih memiliki stok (stok harus 0).'], 422);
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint produk hanya tersedia untuk akun toko.');
         }
 
-        if ($product->saleDetails()->exists()) {
-            return response()->json(['message' => 'Tidak bisa menghapus produk yang sudah pernah terjual.'], 422);
-        }
+        $result = DB::transaction(function () use ($product) {
+            $lockedProduct = Product::lockForUpdate()->findOrFail($product->id);
 
-        if ($product->purchaseDetails()->exists()) {
-            return response()->json(['message' => 'Tidak bisa menghapus produk yang memiliki riwayat pembelian.'], 422);
-        }
+            if ((float) $lockedProduct->stock !== 0.0) {
+                return ['error' => 'Tidak bisa menghapus produk yang masih memiliki stok (stok harus 0).'];
+            }
 
-        if (\App\Models\Production::where('product_id', $product->id)->exists()) {
-            return response()->json(['message' => 'Tidak bisa menghapus produk yang memiliki riwayat produksi.'], 422);
-        }
+            if ($lockedProduct->saleDetails()->exists()) {
+                return ['error' => 'Tidak bisa menghapus produk yang sudah pernah terjual.'];
+            }
 
-        $storeId = $product->store_id;
-        $productId = $product->id;
-        $product->delete();
+            if ($lockedProduct->purchaseDetails()->exists()) {
+                return ['error' => 'Tidak bisa menghapus produk yang memiliki riwayat pembelian.'];
+            }
+
+            if (\App\Models\Production::withoutGlobalScopes()->where('product_id', $lockedProduct->id)->exists()) {
+                return ['error' => 'Tidak bisa menghapus produk yang memiliki riwayat produksi.'];
+            }
+
+            $storeId = $lockedProduct->store_id;
+            $productId = $lockedProduct->id;
+            $lockedProduct->delete();
+
+            return ['store_id' => $storeId, 'product_id' => $productId];
+        });
+
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']], 422);
+        }
 
         StoreBroadcaster::dispatch(
-            $storeId,
+            $result['store_id'],
             StoreBroadcaster::EVENT_PRODUCT_UPDATED,
             'products',
             'deleted',
-            $productId
+            $result['product_id']
         );
 
         return response()->noContent();
     }
     public function adjustStock(AdjustStockRequest $request, $id)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint produk hanya tersedia untuk akun toko.');
+        }
+
         $validatedData = $request->validated();
 
         $updatedProduct = DB::transaction(function () use ($validatedData, $id, $request) {
@@ -181,6 +210,15 @@ class ProductController extends Controller
             $newStock = (float) $validatedData['new_stock'];
             $quantityChange = $newStock - $previousStock;
             $storeId = $product->store_id;
+
+            if ($quantityChange == 0.0) {
+                abort(422, 'Stok baru harus berbeda dari stok saat ini.');
+            }
+
+            $adjustmentValue = round(abs($quantityChange) * (float) $product->cost, 2);
+            if ($adjustmentValue > 9999999999999.99) {
+                abort(422, 'Total nilai penyesuaian stok melebihi batas maksimum yang diperbolehkan.');
+            }
 
             $isInitialStock = filter_var($validatedData['is_initial_stock'] ?? false, FILTER_VALIDATE_BOOLEAN)
                 || strtolower((string) ($validatedData['adjustment_reason'] ?? '')) === 'initial_stock';
@@ -242,12 +280,14 @@ class ProductController extends Controller
 
             if ($quantityChange < 0) {
                 // Rugi/hilang
-                $lossAmount = round(abs($quantityChange) * (float) $product->cost, 2);
+                $lossAmount = $adjustmentValue;
                 if ($lossAmount > 0) {
                     $expenseAccount = \App\Models\Account::withoutGlobalScopes()
                         ->where('store_id', $storeId)
                         ->where('code', '5102')
                         ->firstOrFail();
+
+                    $lossDescription = mb_substr("Penyesuaian Stok: {$product->name}", 0, 255);
 
                     \App\Models\JournalEntry::create([
                         'store_id' => $storeId,
@@ -255,7 +295,7 @@ class ProductController extends Controller
                         'date' => now(),
                         'debit' => $lossAmount,
                         'credit' => 0,
-                        'description' => "Penyesuaian Stok: {$product->name}",
+                        'description' => $lossDescription,
                         'journalable_id' => $adjustment->id,
                         'journalable_type' => \App\Models\StockAdjustment::class
                     ]);
@@ -266,23 +306,27 @@ class ProductController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $lossAmount,
-                        'description' => "Penyesuaian Stok: {$product->name}",
+                        'description' => $lossDescription,
                         'journalable_id' => $adjustment->id,
                         'journalable_type' => \App\Models\StockAdjustment::class
                     ]);
                 }
             } elseif ($quantityChange > 0) {
                 $creditCode = $isInitialStock ? '3101' : '4102';
-                $gainAmount = round($quantityChange * (float) $product->cost, 2);
+                $gainAmount = $adjustmentValue;
                 if ($gainAmount > 0) {
                     $creditAccount = \App\Models\Account::withoutGlobalScopes()
                         ->where('store_id', $storeId)
                         ->where('code', $creditCode)
                         ->firstOrFail();
 
-                    $description = $isInitialStock
-                        ? "Penyesuaian Stok Awal (Modal): {$product->name}"
-                        : "Penyesuaian Stok: {$product->name}";
+                    $description = mb_substr(
+                        $isInitialStock
+                            ? "Penyesuaian Stok Awal (Modal): {$product->name}"
+                            : "Penyesuaian Stok: {$product->name}",
+                        0,
+                        255
+                    );
 
                     \App\Models\JournalEntry::create([
                         'store_id' => $storeId,

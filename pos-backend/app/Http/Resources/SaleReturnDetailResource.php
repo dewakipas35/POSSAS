@@ -15,7 +15,7 @@ class SaleReturnDetailResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
-            'product_name' => $this->product->name,
+            'product_name' => $this->product?->name ?? 'Produk Dihapus',
             'quantity' => $this->quantity,
             'price_per_unit' => (float) $this->price_per_unit,
             'subtotal' => (float) $this->subtotal,

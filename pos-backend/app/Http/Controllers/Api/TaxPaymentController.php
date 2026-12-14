@@ -106,10 +106,16 @@ class TaxPaymentController extends Controller
                 $usedPairIds[$pairEntry->id] = true;
             }
 
+            $referenceNo = null;
+            if (is_string($entry->description) && preg_match('/\(NTPN\/Ref:\s*([^)]+)\)/', $entry->description, $matches)) {
+                $referenceNo = trim($matches[1]);
+            }
+
             return [
                 'id' => $entry->id,
                 'date' => $entry->date,
                 'amount' => (float) $entry->debit,
+                'reference_no' => $referenceNo,
                 'description' => $entry->description,
                 'cash_account_name' => $pairEntry?->account?->name ?? 'Kas / Bank',
                 'cash_account_code' => $pairEntry?->account?->code ?? '-',
@@ -166,23 +172,40 @@ class TaxPaymentController extends Controller
         $validated = $request->validate([
             'amount' => 'required|numeric|min:1|max:999999999999',
             'account_id' => ['required', 'integer', $accountExists],
-            'date' => 'nullable|date',
+            'date' => 'nullable|date|before_or_equal:today',
             'reference_no' => 'nullable|string|max:100',
             'notes' => 'nullable|string|max:255',
         ]);
 
         $result = DB::transaction(function () use ($validated, $storeId) {
-            // 1. Ambil dan kunci akun Titipan Pajak (2102) milik store aktif
-            $taxAccount = Account::withoutGlobalScopes()
+            $amount = round((float) $validated['amount'], 2);
+            $cashAccountId = (int) $validated['account_id'];
+
+            // 1. Kunci akun Titipan Pajak (2102) dan akun sumber kas/bank dalam urutan id ASC untuk cegah deadlock AB-BA
+            $lockedAccounts = Account::withoutGlobalScopes()
                 ->where('store_id', $storeId)
-                ->where('code', '2102')
+                ->where(function ($q) use ($cashAccountId) {
+                    $q->where('code', '2102')
+                      ->orWhere('id', $cashAccountId);
+                })
+                ->orderBy('id')
                 ->lockForUpdate()
-                ->firstOrFail();
+                ->get();
+
+            $taxAccount = $lockedAccounts->firstWhere('code', '2102');
+            if (!$taxAccount) {
+                abort(404, 'Akun Titipan Pajak (2102) tidak ditemukan.');
+            }
+
+            $cashAccount = $lockedAccounts->firstWhere('id', $cashAccountId);
+            if (!$cashAccount) {
+                abort(404, 'Akun sumber kas/bank tidak ditemukan.');
+            }
 
             // Hitung saldo kewajiban PPN saat ini dari jurnal
-            $taxBalance = (float) JournalEntry::where('account_id', $taxAccount->id)
+            $taxBalance = round((float) (JournalEntry::where('account_id', $taxAccount->id)
                 ->selectRaw('COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0) as balance')
-                ->value('balance') ?? 0;
+                ->value('balance') ?? 0), 2);
 
             if ($taxBalance <= 0) {
                 throw ValidationException::withMessages([
@@ -190,17 +213,12 @@ class TaxPaymentController extends Controller
                 ]);
             }
 
-            if ($validated['amount'] > $taxBalance) {
+            if ($amount > $taxBalance) {
                 throw ValidationException::withMessages([
-                    'amount' => 'Nominal penyetoran (Rp ' . number_format($validated['amount'], 0, ',', '.') . ') melebihi saldo kewajiban PPN yang tersedia (Rp ' . number_format($taxBalance, 0, ',', '.') . ').',
+                    'amount' => 'Nominal penyetoran (Rp ' . number_format($amount, 0, ',', '.') . ') melebihi saldo kewajiban PPN yang tersedia (Rp ' . number_format($taxBalance, 0, ',', '.') . ').',
                 ]);
             }
 
-            // 2. Ambil dan kunci akun sumber dana kas/bank milik store yang sama (cegah jurnal lintas toko)
-            $cashAccount = Account::withoutGlobalScopes()
-                ->where('store_id', $storeId)
-                ->lockForUpdate()
-                ->findOrFail($validated['account_id']);
             if (!$cashAccount->isLiquidCashOrBank()) {
                 throw ValidationException::withMessages([
                     'account_id' => 'Akun pembayaran harus merupakan akun Kas atau Bank yang cair (bukan persediaan, piutang, atau aset tetap).',
@@ -208,13 +226,13 @@ class TaxPaymentController extends Controller
             }
 
             // Validasi saldo kas/bank mencukupi
-            $cashBalance = (float) JournalEntry::where('account_id', $cashAccount->id)
+            $cashBalance = round((float) (JournalEntry::where('account_id', $cashAccount->id)
                 ->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as balance')
-                ->value('balance') ?? 0;
+                ->value('balance') ?? 0), 2);
 
-            if ($cashBalance < $validated['amount']) {
+            if ($cashBalance < $amount) {
                 throw ValidationException::withMessages([
-                    'account_id' => "Saldo akun '{$cashAccount->name}' (Rp " . number_format($cashBalance, 0, ',', '.') . ") tidak mencukupi untuk pembayaran pajak sebesar Rp " . number_format($validated['amount'], 0, ',', '.') . ".",
+                    'account_id' => "Saldo akun '{$cashAccount->name}' (Rp " . number_format($cashBalance, 0, ',', '.') . ") tidak mencukupi untuk pembayaran pajak sebesar Rp " . number_format($amount, 0, ',', '.') . ".",
                 ]);
             }
 
@@ -228,9 +246,10 @@ class TaxPaymentController extends Controller
                 $date = now();
             }
             $refText = !empty($validated['reference_no']) ? " (NTPN/Ref: {$validated['reference_no']})" : '';
-            $desc = !empty($validated['notes']) 
+            $desc = !empty($validated['notes'])
                 ? "Penyetoran PPN ke Kas Negara{$refText} - {$validated['notes']}"
                 : "Penyetoran PPN ke Kas Negara{$refText}";
+            $desc = mb_substr($desc, 0, 255);
 
             // 3. Jurnal Debit Akun 2102 (Kewajiban Pajak Berkurang)
             $debitEntry = JournalEntry::create([
@@ -238,7 +257,7 @@ class TaxPaymentController extends Controller
                 'account_id' => $taxAccount->id,
                 'date' => $date,
                 'is_manual_date' => $isManualDate,
-                'debit' => $validated['amount'],
+                'debit' => $amount,
                 'credit' => 0,
                 'description' => $desc,
                 'journalable_id' => $taxAccount->id,
@@ -252,19 +271,19 @@ class TaxPaymentController extends Controller
                 'date' => $date,
                 'is_manual_date' => $isManualDate,
                 'debit' => 0,
-                'credit' => $validated['amount'],
+                'credit' => $amount,
                 'description' => $desc,
                 'journalable_id' => $taxAccount->id,
                 'journalable_type' => Account::class,
             ]);
 
             return [
-                'amount' => (float) $validated['amount'],
-                'remaining_tax_balance' => (float) ($taxBalance - $validated['amount']),
+                'amount' => $amount,
+                'remaining_tax_balance' => round($taxBalance - $amount, 2),
                 'cash_account_name' => $cashAccount->name,
                 'description' => $desc,
             ];
-        });
+        }, 3);
 
         StoreBroadcaster::dispatch(
             $request->user()?->store_id,

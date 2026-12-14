@@ -8,7 +8,9 @@ use App\Http\Requests\UpdateExpenseCategoryRequest;
 use App\Http\Resources\ExpenseCategoryResource;
 use App\Models\ExpenseCategory;
 use App\Support\StoreBroadcaster;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use OpenApi\Annotations as OA;
 
 class ExpenseCategoryController extends Controller
@@ -21,6 +23,10 @@ class ExpenseCategoryController extends Controller
     /** @OA\Post(path="/api/v1/expense-categories", summary="Create a new expense category", tags={"Expense Categories"}, security={{"bearerAuth":{}}}, @OA\RequestBody(required=true, @OA\JsonContent(ref="#/components/schemas/ExpenseCategory")), @OA\Response(response=201, description="Category created successfully")) */
     public function store(StoreExpenseCategoryRequest $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint kategori biaya hanya tersedia untuk akun toko.');
+        }
+
         $category = ExpenseCategory::create($request->validated());
 
         StoreBroadcaster::dispatch(
@@ -41,6 +47,10 @@ class ExpenseCategoryController extends Controller
     /** @OA\Put(path="/api/v1/expense-categories/{id}", summary="Update an existing expense category", tags={"Expense Categories"}, security={{"bearerAuth":{}}}, @OA\Parameter(name="id", in="path", required=true, @OA\Schema(type="integer")), @OA\RequestBody(required=true, @OA\JsonContent(ref="#/components/schemas/ExpenseCategory")), @OA\Response(response=200, description="Category updated successfully")) */
     public function update(UpdateExpenseCategoryRequest $request, ExpenseCategory $expenseCategory)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint kategori biaya hanya tersedia untuk akun toko.');
+        }
+
         $expenseCategory->update($request->validated());
 
         StoreBroadcaster::dispatch(
@@ -54,22 +64,36 @@ class ExpenseCategoryController extends Controller
         return new ExpenseCategoryResource($expenseCategory);
     }
     /** @OA\Delete(path="/api/v1/expense-categories/{id}", summary="Delete an expense category", tags={"Expense Categories"}, security={{"bearerAuth":{}}}, @OA\Parameter(name="id", in="path", required=true, @OA\Schema(type="integer")), @OA\Response(response=204, description="Category deleted successfully")) */
-    public function destroy(ExpenseCategory $expenseCategory)
+    public function destroy(Request $request, ExpenseCategory $expenseCategory)
     {
-        if ($expenseCategory->expenses()->exists()) {
-            return response()->json(['message' => 'Kategori biaya tidak bisa dihapus karena masih memiliki riwayat pengeluaran.'], 422);
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint kategori biaya hanya tersedia untuk akun toko.');
         }
 
-        $storeId = $expenseCategory->store_id;
-        $categoryId = $expenseCategory->id;
-        $expenseCategory->delete();
+        $result = DB::transaction(function () use ($expenseCategory) {
+            $locked = ExpenseCategory::lockForUpdate()->findOrFail($expenseCategory->id);
+
+            if ($locked->expenses()->exists()) {
+                return ['error' => 'Kategori biaya tidak bisa dihapus karena masih memiliki riwayat pengeluaran.'];
+            }
+
+            $storeId = $locked->store_id;
+            $categoryId = $locked->id;
+            $locked->delete();
+
+            return ['store_id' => $storeId, 'category_id' => $categoryId];
+        });
+
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']], 422);
+        }
 
         StoreBroadcaster::dispatch(
-            $storeId,
+            $result['store_id'],
             StoreBroadcaster::EVENT_FINANCE_UPDATED,
             'expense_categories',
             'deleted',
-            $categoryId
+            $result['category_id']
         );
 
         return response()->noContent();

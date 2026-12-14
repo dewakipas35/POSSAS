@@ -9,6 +9,7 @@ use App\Services\OtpVerificationService;
 use App\Services\StoreInitializerService;
 use App\Support\PasswordPolicy;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -17,6 +18,7 @@ use Illuminate\Validation\ValidationException;
 class StoreRegistrationController extends Controller
 {
     private const MAX_RESEND_COUNT = 3;
+    private const MAX_OTP_REQUESTS_PER_CONTACT = 3;
 
     /**
      * Cek Ketersediaan Email & Nomor HP (Dipanggil dari Langkah 1 sebelum ke Langkah 2)
@@ -24,13 +26,21 @@ class StoreRegistrationController extends Controller
     public function checkAvailability(Request $request, OtpVerificationService $otpService)
     {
         $validated = $request->validate([
-            'email' => 'required|email|unique:users,email',
+            'email' => 'required|email|max:255|unique:users,email',
             'phone' => [
+                'bail',
                 'required',
                 'string',
                 'max:25',
                 function ($attribute, $value, $fail) use ($otpService) {
+                    if (!is_string($value)) {
+                        return;
+                    }
                     $cleaned = preg_replace('/[^0-9]/', '', $value);
+                    if (strlen($cleaned) < 8 || strlen($cleaned) > 15) {
+                        $fail('Nomor WhatsApp / HP harus terdiri dari 8 hingga 15 digit angka.');
+                        return;
+                    }
                     $formatted = $otpService->formatPhoneNumber($value);
                     $local = str_starts_with($formatted, '62') ? ('0' . substr($formatted, 2)) : $formatted;
 
@@ -66,14 +76,22 @@ class StoreRegistrationController extends Controller
             'store_name' => 'required|string|max:100',
             'store_address' => 'nullable|string|max:255',
             'owner_name' => 'required|string|max:100',
-            'email' => 'required|email|unique:users,email',
-            'password' => ['required', 'string', "min:{$ownerMinPassword}"],
+            'email' => 'required|email|max:255|unique:users,email',
+            'password' => ['required', 'string', "min:{$ownerMinPassword}", 'max:128'],
             'phone' => [
+                'bail',
                 'required',
                 'string',
                 'max:25',
                 function ($attribute, $value, $fail) use ($otpService) {
+                    if (!is_string($value)) {
+                        return;
+                    }
                     $cleaned = preg_replace('/[^0-9]/', '', $value);
+                    if (strlen($cleaned) < 8 || strlen($cleaned) > 15) {
+                        $fail('Nomor WhatsApp / HP harus terdiri dari 8 hingga 15 digit angka.');
+                        return;
+                    }
                     $formatted = $otpService->formatPhoneNumber($value);
                     $local = str_starts_with($formatted, '62') ? ('0' . substr($formatted, 2)) : $formatted;
 
@@ -93,16 +111,20 @@ class StoreRegistrationController extends Controller
             ],
             'verification_method' => 'required|in:email,whatsapp',
             'payout_bank_name' => [
+                'bail',
                 'nullable',
                 'string',
                 'max:50',
                 function ($attribute, $value, $fail) {
-                    if ($value !== null && trim((string) $value) !== '' && \App\Services\MidtransIrisService::resolveBankCode((string) $value) === null) {
+                    if (!is_string($value) || trim($value) === '') {
+                        return;
+                    }
+                    if (\App\Services\MidtransIrisService::resolveBankCode($value) === null) {
                         $fail('Nama bank pencairan tidak dikenal atau belum didukung oleh Midtrans IRIS.');
                     }
                 },
             ],
-            'payout_account_number' => 'nullable|string|max:50',
+            'payout_account_number' => ['nullable', 'string', 'min:5', 'max:30', 'regex:/^[0-9]+$/'],
             'payout_account_holder' => 'nullable|string|max:100',
         ], [
             'email.unique' => 'Email ini sudah terdaftar. Silakan gunakan email lain atau login.',
@@ -110,11 +132,52 @@ class StoreRegistrationController extends Controller
             'verification_method.in' => 'Metode verifikasi harus berupa email atau whatsapp.',
         ]);
 
+        // Batas permintaan OTP atomik per kontak (maks 3 kali per 15 menit per email/nomor HP)
+        $normalizedEmail = strtolower(trim($validated['email']));
+        $normalizedPhone = $otpService->formatPhoneNumber($validated['phone']);
+        $emailRateKey = 'reg_otp_req_email_' . sha1($normalizedEmail);
+        $phoneRateKey = 'reg_otp_req_phone_' . sha1($normalizedPhone);
+        $contactLockKey = 'otp_lock_reg_req_' . sha1($normalizedEmail . '|' . $normalizedPhone);
+
+        $rateExceeded = Cache::lock($contactLockKey, 25)
+            ->betweenBlockedAttemptsSleepFor(50)
+            ->block(10, function () use ($emailRateKey, $phoneRateKey) {
+                $emailCount = (int) Cache::get($emailRateKey, 0);
+                $phoneCount = (int) Cache::get($phoneRateKey, 0);
+
+                if ($emailCount >= self::MAX_OTP_REQUESTS_PER_CONTACT || $phoneCount >= self::MAX_OTP_REQUESTS_PER_CONTACT) {
+                    return true;
+                }
+
+                Cache::add($emailRateKey, 0, 900);
+                $newEmail = Cache::increment($emailRateKey);
+                if ($newEmail === false) {
+                    Cache::put($emailRateKey, $emailCount + 1, 900);
+                    $newEmail = $emailCount + 1;
+                }
+
+                Cache::add($phoneRateKey, 0, 900);
+                $newPhone = Cache::increment($phoneRateKey);
+                if ($newPhone === false) {
+                    Cache::put($phoneRateKey, $phoneCount + 1, 900);
+                    $newPhone = $phoneCount + 1;
+                }
+
+                return ((int) $newEmail > self::MAX_OTP_REQUESTS_PER_CONTACT)
+                    || ((int) $newPhone > self::MAX_OTP_REQUESTS_PER_CONTACT);
+            });
+
+        if ($rateExceeded) {
+            return response()->json([
+                'message' => 'Terlalu banyak permintaan kode OTP untuk email atau nomor HP ini. Silakan coba lagi setelah 15 menit.',
+            ], 429);
+        }
+
         $regKey = Str::random(32);
         $otp = $otpService->generateOtp();
         $method = $validated['verification_method'];
 
-        $target = $method === 'email' ? $validated['email'] : $validated['phone'];
+        $target = $method === 'email' ? $validated['email'] : $normalizedPhone;
         $maskedTarget = $otpService->maskTarget($target, $method);
 
         // Kirim Kode OTP terlebih dahulu; jangan simpan sesi pendaftaran / cooldown bila layanan gagal mengirim
@@ -122,18 +185,33 @@ class StoreRegistrationController extends Controller
             $sent = $otpService->sendEmailOtp($validated['email'], $otp, $validated['owner_name'], $validated['store_name']);
             $msg = "Kode verifikasi 6-digit telah dikirim ke email {$maskedTarget}.";
         } else {
-            $sent = $otpService->sendWhatsAppOtp($validated['phone'], $otp, $validated['owner_name'], $validated['store_name']);
+            $sent = $otpService->sendWhatsAppOtp($normalizedPhone, $otp, $validated['owner_name'], $validated['store_name']);
             $msg = "Kode verifikasi 6-digit telah dikirim ke WhatsApp nomor {$maskedTarget}.";
         }
 
         if (!$sent) {
+            // Kembalikan kuota permintaan bila pengiriman benar-benar gagal
+            Cache::lock($contactLockKey, 25)
+                ->betweenBlockedAttemptsSleepFor(50)
+                ->block(10, function () use ($emailRateKey, $phoneRateKey) {
+                    $curEmail = (int) Cache::get($emailRateKey, 0);
+                    if ($curEmail > 0) {
+                        Cache::put($emailRateKey, $curEmail - 1, 900);
+                    }
+                    $curPhone = (int) Cache::get($phoneRateKey, 0);
+                    if ($curPhone > 0) {
+                        Cache::put($phoneRateKey, $curPhone - 1, 900);
+                    }
+                });
+
             return response()->json([
                 'message' => 'Gagal mengirim kode verifikasi OTP. Silakan coba lagi atau pilih metode verifikasi lain.',
             ], 503);
         }
 
-        // Hash kata sandi SEBELUM disimpan ke cache agar password polos tidak pernah tersimpan di tabel cache
+        // Hash kata sandi dan normalisasi nomor HP SEBELUM disimpan ke cache agar password polos tidak pernah tersimpan di tabel cache
         $pendingPayload = $validated;
+        $pendingPayload['phone'] = $normalizedPhone;
         $pendingPayload['password'] = Hash::make($validated['password']);
 
         // Simpan data pendaftaran sementara ke Cache (15 menit)
@@ -156,7 +234,7 @@ class StoreRegistrationController extends Controller
     public function resendOtp(Request $request, OtpVerificationService $otpService)
     {
         $validated = $request->validate([
-            'registration_key' => 'required|string',
+            'registration_key' => 'required|string|max:255',
             'method' => 'nullable|in:email,whatsapp',
         ]);
 
@@ -231,10 +309,10 @@ class StoreRegistrationController extends Controller
         StoreInitializerService $initializer
     ) {
         $validated = $request->validate([
-            'registration_key' => 'required|string',
-            'otp' => 'required|string|size:6',
+            'registration_key' => 'required|string|max:255',
+            'otp' => ['required', 'string', 'regex:/^[0-9]{6}$/'],
         ], [
-            'otp.size' => 'Kode OTP harus berupa 6 digit angka.',
+            'otp.regex' => 'Kode OTP harus berupa 6 digit angka.',
         ]);
 
         $regKey = $validated['registration_key'];
@@ -297,16 +375,20 @@ class StoreRegistrationController extends Controller
                     ]);
                 }
 
-                // 1. Buat Record Toko Baru dengan Kode & Slug Toko Unik
+                // 1. Buat Record Toko Baru dengan Kode & Slug Toko Unik (terlindungi lockForUpdate + fallback alfanumerik)
                 $prefix = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $pendingData['store_name']), 0, 5)) ?: 'STORE';
                 $code = $prefix . random_int(10, 99);
-                while (Store::where('code', $code)->exists()) {
-                    $code = $prefix . random_int(100, 999);
+                $attempts = 0;
+                while (Store::where('code', $code)->lockForUpdate()->exists()) {
+                    $attempts++;
+                    $code = $attempts < 20
+                        ? ($prefix . random_int(100, 999))
+                        : ($prefix . strtoupper(Str::random(4)));
                 }
 
                 $baseSlug = Str::slug($pendingData['store_name']) ?: 'store';
                 $slug = $baseSlug . '-' . strtolower(Str::random(6));
-                while (Store::where('slug', $slug)->exists()) {
+                while (Store::where('slug', $slug)->lockForUpdate()->exists()) {
                     $slug = $baseSlug . '-' . strtolower(Str::random(6));
                 }
 
@@ -315,7 +397,7 @@ class StoreRegistrationController extends Controller
                     'code' => $code,
                     'slug' => $slug,
                     'address' => $pendingData['store_address'] ?? null,
-                    'phone' => $pendingData['phone'],
+                    'phone' => $formattedPhone,
                     'payout_bank_name' => $pendingData['payout_bank_name'] ?? null,
                     'payout_account_number' => $pendingData['payout_account_number'] ?? null,
                     'payout_account_holder' => $pendingData['payout_account_holder'] ?? null,
@@ -336,7 +418,7 @@ class StoreRegistrationController extends Controller
                     'name' => $pendingData['owner_name'],
                     'username' => 'admin',
                     'email' => $pendingData['email'],
-                    'phone' => $pendingData['phone'],
+                    'phone' => $formattedPhone,
                     'password' => $ownerPassword,
                 ]);
                 $owner->email_verified_at = now();
@@ -344,12 +426,17 @@ class StoreRegistrationController extends Controller
 
                 $owner->assignRole('Superadmin');
 
-                // 4. Buat Akun Kasir Default dengan password acak kuat (pemilik dapat menyetel PIN/password di menu Pengguna)
+                // 4. Buat Akun Kasir Default dengan email unik & password acak kuat (pemilik dapat menyetel PIN/password di menu Pengguna)
+                $cashierEmail = 'kasir_' . strtolower($code) . '@pos.local';
+                while (User::withoutGlobalScopes()->withTrashed()->where('email', $cashierEmail)->lockForUpdate()->exists()) {
+                    $cashierEmail = 'kasir_' . strtolower($code) . '_' . strtolower(Str::random(4)) . '@pos.local';
+                }
+
                 $cashier = User::create([
                     'store_id' => $store->id,
                     'name' => 'Kasir 1',
                     'username' => 'kasir',
-                    'email' => 'kasir_' . strtolower($code) . '@pos.local',
+                    'email' => $cashierEmail,
                     'phone' => null,
                     'password' => Hash::make(Str::password(16)),
                 ]);

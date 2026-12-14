@@ -55,9 +55,13 @@ class MidtransIrisService
      */
     protected function isInvalidOrTestKey(): bool
     {
-        return empty($this->apiKey)
-            || str_contains($this->apiKey, 'TEST')
-            || str_contains($this->apiKey, 'DEMO');
+        $key = trim($this->apiKey);
+        if ($key === '') {
+            return true;
+        }
+
+        return preg_match('/^(?:TEST|DEMO|FAKE|DUMMY|IRIS-TEST|IRIS-DEMO)/i', $key) === 1
+            || in_array(strtoupper($key), ['TEST', 'DEMO'], true);
     }
 
     /**
@@ -79,8 +83,14 @@ class MidtransIrisService
         }
 
         $bankCode = $this->normalizeBankCode($payout->bank_name);
-        $transferAmount = $payout->net_amount > 0 ? $payout->net_amount : $payout->amount;
-        $amountFormatted = number_format((float) $transferAmount, 2, '.', '');
+        $transferAmount = (float) ($payout->net_amount ?? 0);
+        if ($transferAmount <= 0) {
+            throw new \RuntimeException(
+                'Nominal transfer bersih (net_amount) harus lebih besar dari 0.',
+                self::ERROR_CLIENT_REJECTED
+            );
+        }
+        $amountFormatted = number_format($transferAmount, 2, '.', '');
 
         if ($this->isInvalidOrTestKey()) {
             // Di production (APP_ENV=production atau isProduction=true), JANGAN PERNAH mengembalikan fake 'completed'
@@ -107,9 +117,35 @@ class MidtransIrisService
             ];
         }
 
-        $beneficiaryEmail = $payout->user?->email
-            ?? $payout->store?->users()->withoutGlobalScopes()->value('email')
-            ?? 'payout@pos.local';
+        $candidateEmail = trim((string) ($payout->user?->email ?? ''));
+        if ($candidateEmail === '' || !filter_var($candidateEmail, FILTER_VALIDATE_EMAIL)) {
+            $storeEmails = $payout->store
+                ? $payout->store->users()
+                    ->withoutGlobalScopes()
+                    ->whereNotNull('email')
+                    ->where('email', '!=', '')
+                    ->pluck('email')
+                : collect();
+
+            $candidateEmail = '';
+            foreach ($storeEmails as $email) {
+                $trimmed = trim((string) $email);
+                if ($trimmed !== '' && filter_var($trimmed, FILTER_VALIDATE_EMAIL)) {
+                    $candidateEmail = $trimmed;
+                    break;
+                }
+            }
+        }
+        $beneficiaryEmail = ($candidateEmail !== '' && filter_var($candidateEmail, FILTER_VALIDATE_EMAIL))
+            ? $candidateEmail
+            : 'payout@pos.local';
+
+        $rawNotes = 'Pencairan Saldo QRIS POS Toko ' . ($payout->store?->name ?? '');
+        $sanitizedNotes = trim((string) preg_replace('/\s+/', ' ', (string) preg_replace('/[^a-zA-Z0-9 ]+/', ' ', $rawNotes)));
+        if ($sanitizedNotes === '') {
+            $sanitizedNotes = 'Pencairan Saldo QRIS POS';
+        }
+        $sanitizedNotes = mb_substr($sanitizedNotes, 0, 100);
 
         try {
             $response = Http::withBasicAuth($this->apiKey, '')
@@ -127,7 +163,7 @@ class MidtransIrisService
                             'beneficiary_bank' => $bankCode,
                             'beneficiary_email' => $beneficiaryEmail,
                             'amount' => $amountFormatted,
-                            'notes' => "Pencairan Saldo QRIS POS Toko " . ($payout->store?->name ?? ''),
+                            'notes' => $sanitizedNotes,
                         ]
                     ]
                 ]);
@@ -223,7 +259,7 @@ class MidtransIrisService
                     'Accept' => 'application/json',
                 ])
                 ->timeout(15)
-                ->get("{$this->baseUrl}/payouts/{$ref}");
+                ->get("{$this->baseUrl}/payouts/" . rawurlencode($ref));
         } catch (ConnectionException $e) {
             Log::warning("Midtrans IRIS getPayoutDetails timeout/network error for {$ref}: " . $e->getMessage());
             throw $e;

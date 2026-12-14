@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -22,16 +23,43 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Batasi parameter rute numerik ke digit positif (kecuali {code} pada vouchers/check/{code})
+        Route::patterns([
+            'id' => '[0-9]+',
+            'store' => '[0-9]+',
+            'sale' => '[0-9]+',
+            'user' => '[0-9]+',
+            'category' => '[0-9]+',
+            'supplier' => '[0-9]+',
+            'product' => '[0-9]+',
+            'material' => '[0-9]+',
+            'voucher' => '[0-9]+',
+            'expense_category' => '[0-9]+',
+            'account' => '[0-9]+',
+            'payment_method' => '[0-9]+',
+            'productPlanning' => '[0-9]+',
+            'product_planning' => '[0-9]+',
+            'production_planning' => '[0-9]+',
+            'production' => '[0-9]+',
+            'expense' => '[0-9]+',
+        ]);
+
         // Named RateLimiter untuk login: batas ketat per (identifier + IP) agar kasir berbeda di 1 Wi-Fi tidak saling mengunci,
         // disertai batas longgar per IP untuk mencegah serangan brute-force terdistribusi.
         RateLimiter::for('login', function (Request $request) {
-            $storeCode = strtolower(trim((string) $request->input('store_code', '')));
-            $username = strtolower(trim((string) $request->input('username', '')));
-            $email = strtolower(trim((string) $request->input('email', '')));
+            $scalarString = static fn (mixed $value): string => is_scalar($value) ? strtolower(trim((string) $value)) : '';
+            $storeCode = $scalarString($request->input('store_code', ''));
+            $username = $scalarString($request->input('username', ''));
+            $email = $scalarString($request->input('email', ''));
+            $identifier = $scalarString($request->input('identifier', ''));
+
+            $primaryIdentity = $email !== ''
+                ? $email
+                : ($username !== '' ? $username : ($identifier !== '' ? $identifier : 'anonymous'));
 
             $identifierKey = ($storeCode !== '' && $username !== '')
                 ? "cashier|{$storeCode}|{$username}"
-                : 'user|' . ($email !== '' ? $email : ($username !== '' ? $username : 'anonymous'));
+                : 'user|' . $primaryIdentity;
 
             $ip = (string) $request->ip();
 
@@ -42,7 +70,8 @@ class AppServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('otp-verify', function (Request $request) {
-            $token = trim((string) $request->input('reset_token', ''));
+            $rawToken = $request->input('reset_token', '');
+            $token = is_scalar($rawToken) ? trim((string) $rawToken) : '';
             $ip = (string) $request->ip();
             return [
                 Limit::perMinute(10)->by('otp_tok|' . ($token !== '' ? $token : 'missing') . '|' . $ip),

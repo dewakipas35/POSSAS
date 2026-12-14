@@ -11,7 +11,8 @@ class StoreCapitalDepositRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return Auth::user()->hasAnyRole(['Superadmin', 'Developer']);
+        return (Auth::user()?->hasAnyRole(['Superadmin', 'Developer']) ?? false)
+            && !empty(Auth::user()?->store_id);
     }
 
     public function rules(): array
@@ -23,6 +24,8 @@ class StoreCapitalDepositRequest extends FormRequest
         $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId, $isTransfer) {
             if (!empty($storeId)) {
                 $q->where('store_id', $storeId);
+            } else {
+                $q->whereRaw('1 = 0');
             }
             (new Account())->scopeLiquidCashOrBank($q);
             if ($isTransfer) {
@@ -38,8 +41,28 @@ class StoreCapitalDepositRequest extends FormRequest
             ],
             'amount' => 'required|numeric|not_in:0|min:-999999999999|max:999999999999',
             'type' => 'nullable|string|in:capital,mutasi,suntik,tarik,transfer',
-            'description' => 'nullable|string',
-            'notes' => 'nullable|string',
+            'description' => 'nullable|string|max:180',
+            'notes' => 'nullable|string|max:180',
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            if (!$this->filled('amount') || !is_numeric($this->input('amount'))) {
+                return;
+            }
+
+            $rawAmount = (float) $this->input('amount');
+            if (abs($rawAmount) < 1) {
+                $validator->errors()->add('amount', 'Nominal transaksi minimal Rp 1.');
+                return;
+            }
+
+            $type = $this->input('type');
+            if ($type === 'suntik' && $rawAmount < 0) {
+                $validator->errors()->add('amount', 'Nominal suntik modal harus bernilai positif.');
+            }
+        });
     }
 }

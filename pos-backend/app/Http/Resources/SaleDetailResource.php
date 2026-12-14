@@ -24,7 +24,7 @@ class SaleDetailResource extends JsonResource
         return [
             'id' => $this->id,
             'product_id' => $this->product_id,
-            'product_name' => $this->product->name,
+            'product_name' => $this->product?->name ?? 'Produk Dihapus',
             'quantity' => $this->quantity,
             'returned_quantity' => $returnedQuantity,
             'price_per_unit' => (float) $this->price_per_unit,

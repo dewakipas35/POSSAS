@@ -75,7 +75,7 @@ class UserController extends Controller
      *     )
      * )
      */
-    public function store(StoreUserRequest $request)
+    public function store(StoreUserRequest $request, OtpVerificationService $otpService)
     {
         $validated = $request->validated();
         $isDeveloper = Auth::user()?->hasRole('Developer') ?? false;
@@ -89,7 +89,7 @@ class UserController extends Controller
         $emailInput = trim((string) ($validated['email'] ?? ''));
         $email = $emailInput !== '' ? $emailInput : null;
         $phoneInput = trim((string) ($validated['phone'] ?? ''));
-        $phone = $phoneInput !== '' ? $phoneInput : null;
+        $phone = $phoneInput !== '' ? $otpService->formatPhoneNumber($phoneInput) : null;
 
         $rawUsername = trim((string) ($validated['username'] ?? ''));
         if ($rawUsername !== '') {
@@ -103,16 +103,20 @@ class UserController extends Controller
             $username = $this->generateUniqueUsername(substr($baseCandidate, 0, 40), $storeId !== null ? (int) $storeId : null);
         }
 
-        $user = User::create([
-            'store_id' => $storeId,
-            'name' => $validated['name'],
-            'username' => $username,
-            'email' => $email,
-            'phone' => $phone,
-            'password' => Hash::make($validated['password']),
-        ]);
+        $user = DB::transaction(function () use ($storeId, $validated, $username, $email, $phone) {
+            $createdUser = User::create([
+                'store_id' => $storeId,
+                'name' => $validated['name'],
+                'username' => $username,
+                'email' => $email,
+                'phone' => $phone,
+                'password' => Hash::make($validated['password']),
+            ]);
 
-        $user->assignRole($validated['roles']);
+            $createdUser->assignRole($validated['roles']);
+
+            return $createdUser;
+        });
 
         StoreBroadcaster::dispatch(
             $user->store_id,
@@ -207,8 +211,10 @@ class UserController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $contact = $user->phone ?: $user->email;
-        if (empty($contact) || trim((string) $contact) === '') {
+        $trimmedPhone = trim((string) ($user->phone ?? ''));
+        $trimmedEmail = trim((string) ($user->email ?? ''));
+        $contact = $trimmedPhone !== '' ? $trimmedPhone : $trimmedEmail;
+        if ($contact === '') {
             return response()->json([
                 'message' => 'Akun Anda belum memiliki nomor HP atau email terdaftar untuk menerima kode OTP verifikasi.',
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -216,7 +222,7 @@ class UserController extends Controller
 
         return Cache::lock("otp_lock_contact_{$user->id}", 25)
             ->betweenBlockedAttemptsSleepFor(50)
-            ->block(10, function () use ($user, $contact, $otpService) {
+            ->block(10, function () use ($user, $contact, $trimmedPhone, $trimmedEmail, $otpService) {
                 $cooldownKey = "update_contact_otp_cooldown_{$user->id}";
                 if (!Cache::add($cooldownKey, true, 60)) {
                     return response()->json([
@@ -225,7 +231,7 @@ class UserController extends Controller
                 }
 
                 $otp = $otpService->generateOtp();
-                $sentContact = (string) $contact;
+                $sentContact = $contact;
                 $sent = $otpService->sendOtpToContact(
                     $sentContact,
                     $otp,
@@ -234,8 +240,8 @@ class UserController extends Controller
                     10
                 );
 
-                if (!$sent && !empty($user->phone) && !empty($user->email) && $sentContact === $user->phone) {
-                    $sentContact = (string) $user->email;
+                if (!$sent && $trimmedPhone !== '' && $trimmedEmail !== '' && $sentContact === $trimmedPhone) {
+                    $sentContact = $trimmedEmail;
                     $sent = $otpService->sendOtpToContact(
                         $sentContact,
                         $otp,
@@ -289,7 +295,7 @@ class UserController extends Controller
      *     )
      * )
      */
-    public function update(UpdateUserRequest $request, User $user)
+    public function update(UpdateUserRequest $request, User $user, OtpVerificationService $otpService)
     {
         $this->authorizeTargetUser($user, true);
 
@@ -346,13 +352,20 @@ class UserController extends Controller
         // 3. Cek apakah target memerlukan verifikasi OTP untuk perubahan/penghapusan Email atau Phone
         $isEmailChanging = array_key_exists('email', $validated)
             && (trim((string) ($validated['email'] ?? '')) !== trim((string) ($user->email ?? '')));
+        $currentRawPhone = trim((string) ($user->phone ?? ''));
+        $currentNormalizedPhone = $currentRawPhone !== '' ? $otpService->formatPhoneNumber($currentRawPhone) : '';
+        $incomingNormalizedPhone = '';
+        if (array_key_exists('phone', $validated)) {
+            $trimmedPhoneInput = trim((string) ($validated['phone'] ?? ''));
+            $incomingNormalizedPhone = $trimmedPhoneInput !== '' ? $otpService->formatPhoneNumber($trimmedPhoneInput) : '';
+        }
         $isPhoneChanging = array_key_exists('phone', $validated)
-            && (trim((string) ($validated['phone'] ?? '')) !== trim((string) ($user->phone ?? '')));
+            && ($incomingNormalizedPhone !== $currentNormalizedPhone);
         $requiresOtp = $requiresSensitiveVerification && ($isEmailChanging || $isPhoneChanging);
 
         // Jika akun sama sekali belum punya email maupun phone (cegah deadlock OTP), izinkan binding awal via current_password
         $hasExistingContact = trim((string) ($user->email ?? '')) !== ''
-            || trim((string) ($user->phone ?? '')) !== '';
+            || $currentRawPhone !== '';
         if ($requiresOtp && !$hasExistingContact) {
             if (empty($validated['current_password'])) {
                 return response()->json([
@@ -372,14 +385,18 @@ class UserController extends Controller
         $otpCacheKey = "update_contact_otp_{$currentUser->id}";
         $otpAttemptsKey = "update_contact_otp_attempts_{$currentUser->id}";
 
-        $persistUserUpdate = function () use ($user, $validated, $currentUser) {
-            DB::transaction(function () use ($user, $validated, $currentUser) {
+        $persistUserUpdate = function () use ($user, $validated, $currentUser, $otpService) {
+            DB::transaction(function () use ($user, $validated, $currentUser, $otpService) {
                 $oldRoles = $user->getRoleNames()->map(fn ($r) => strtolower((string) $r))->sort()->values()->all();
                 $oldStoreId = $user->store_id;
                 $oldEmail = trim((string) ($user->email ?? ''));
-                $oldPhone = trim((string) ($user->phone ?? ''));
+                $oldRawPhone = trim((string) ($user->phone ?? ''));
+                $oldNormalizedPhone = $oldRawPhone !== '' ? $otpService->formatPhoneNumber($oldRawPhone) : '';
 
-                $updateData = ['name' => $validated['name']];
+                $updateData = [];
+                if (array_key_exists('name', $validated)) {
+                    $updateData['name'] = $validated['name'];
+                }
                 if (array_key_exists('username', $validated)) {
                     $trimmedUsername = trim((string) ($validated['username'] ?? ''));
                     $updateData['username'] = $trimmedUsername !== '' ? $trimmedUsername : null;
@@ -390,7 +407,7 @@ class UserController extends Controller
                 }
                 if (array_key_exists('phone', $validated)) {
                     $trimmedPhone = trim((string) ($validated['phone'] ?? ''));
-                    $updateData['phone'] = $trimmedPhone !== '' ? $trimmedPhone : null;
+                    $updateData['phone'] = $trimmedPhone !== '' ? $otpService->formatPhoneNumber($trimmedPhone) : null;
                 }
                 if (!empty($validated['password'])) {
                     $updateData['password'] = Hash::make($validated['password']);
@@ -423,8 +440,10 @@ class UserController extends Controller
                     : $oldRoles;
                 $rolesChanged = $newRoles !== $oldRoles;
                 $storeChanged = $user->store_id !== $oldStoreId;
+                $newRawPhone = trim((string) ($user->phone ?? ''));
+                $newNormalizedPhone = $newRawPhone !== '' ? $otpService->formatPhoneNumber($newRawPhone) : '';
                 $contactChanged = (trim((string) ($user->email ?? '')) !== $oldEmail)
-                    || (trim((string) ($user->phone ?? '')) !== $oldPhone);
+                    || ($newNormalizedPhone !== $oldNormalizedPhone);
                 $passwordChanged = !empty($validated['password']);
 
                 // Cabut token Sanctum lama setiap kali password, role, toko, atau kontak berubah
@@ -447,7 +466,8 @@ class UserController extends Controller
         };
 
         if ($requiresOtp) {
-            $otpInput = trim((string) ($request->input('otp') ?? ''));
+            $rawOtp = $request->input('otp');
+            $otpInput = is_scalar($rawOtp) ? trim((string) $rawOtp) : '';
 
             // Jika OTP belum dikirimkan oleh client, beri sinyal agar UI membuka modal OTP tanpa membakar percobaan
             if ($otpInput === '') {
@@ -586,11 +606,24 @@ class UserController extends Controller
 
         $storeId = $user->store_id;
         $userId = $user->id;
-        DB::transaction(function () use ($user) {
+        $hasOpenSession = false;
+
+        DB::transaction(function () use ($user, &$hasOpenSession) {
+            if ($user->cashierSessions()->where('status', 'open')->lockForUpdate()->exists()) {
+                $hasOpenSession = true;
+                return;
+            }
+
             // Cabut seluruh token Sanctum aktif sebelum soft-delete agar sesi langsung berakhir
             $user->tokens()->delete();
             $user->delete();
         });
+
+        if ($hasOpenSession) {
+            return response()->json([
+                'message' => 'Tidak dapat menghapus pengguna yang masih memiliki sesi kasir aktif (terbuka). Tutup sesi kasir terlebih dahulu.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
 
         StoreBroadcaster::dispatch(
             $storeId,

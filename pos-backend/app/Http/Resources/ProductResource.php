@@ -20,7 +20,7 @@ class ProductResource extends JsonResource
             'description' => $this->description,
             'price' => (float) $this->price,
             'cost' => $this->when(
-                $request->user()->hasRole('Superadmin'),
+                $request->user()?->hasAnyRole(['Superadmin', 'Developer']) ?? false,
                 (float) $this->cost
             ),
 

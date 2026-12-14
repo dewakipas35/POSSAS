@@ -10,9 +10,11 @@ use App\Models\Material;
 use App\Models\Product;
 use App\Models\ProductPlanning;
 use App\Models\StockMovement;
+use App\Scopes\StoreScope;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -20,14 +22,42 @@ class ProductPlanningController extends Controller
 {
     public function index(Request $request)
     {
-        $query = ProductPlanning::with(['supplier', 'user', 'details.purchasable', 'returns.details.returnable'])->latest();
-
-        if ($request->filled('start_date')) {
-            $query->where('created_at', '>=', $request->start_date . ' 00:00:00');
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint rencana pembelian hanya tersedia untuk akun toko.');
         }
 
-        if ($request->filled('end_date')) {
-            $query->where('created_at', '<=', $request->end_date . ' 23:59:59');
+        $validated = $request->validate([
+            'start_date' => 'nullable|date',
+            'end_date'   => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
+            'status'     => 'nullable|string|max:30',
+            'search'     => 'nullable|string|max:100',
+        ]);
+
+        $query = ProductPlanning::with(['supplier', 'user', 'details.purchasable', 'returns.details.returnable'])->latest();
+
+        if (!empty($validated['start_date'])) {
+            $query->where('created_at', '>=', Carbon::parse($validated['start_date'])->toDateString() . ' 00:00:00');
+        }
+
+        if (!empty($validated['end_date'])) {
+            $query->where('created_at', '<=', Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59');
+        }
+
+        if (!empty($validated['status'])) {
+            $query->where('status', $validated['status']);
+        }
+
+        if (isset($validated['search']) && trim($validated['search']) !== '') {
+            $search = trim($validated['search']);
+            $query->where(function ($q) use ($search) {
+                $q->where('planning_number', 'like', "%{$search}%")
+                    ->orWhere('notes', 'like', "%{$search}%")
+                    ->orWhereHas('supplier', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
+            });
         }
 
         return response()->json($query->get());
@@ -35,6 +65,10 @@ class ProductPlanningController extends Controller
 
     public function store(StoreProductPlanningRequest $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint rencana pembelian hanya tersedia untuk akun toko.');
+        }
+
         $validated = $request->validated();
 
         $planning = DB::transaction(function () use ($validated, $request) {
@@ -80,14 +114,22 @@ class ProductPlanningController extends Controller
 
         return response()->json($planning->load('details.purchasable'), Response::HTTP_CREATED);
     }
-    public function show($id)
+    public function show(Request $request, $id)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint rencana pembelian hanya tersedia untuk akun toko.');
+        }
+
         $planning = ProductPlanning::with(['supplier', 'user', 'details.purchasable', 'returns.details.returnable'])->findOrFail($id);
         return response()->json($planning);
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint rencana pembelian hanya tersedia untuk akun toko.');
+        }
+
         $deletedMeta = DB::transaction(function () use ($id) {
             $planning = ProductPlanning::lockForUpdate()->findOrFail($id);
             if ($planning->status !== 'pending') {
@@ -118,8 +160,12 @@ class ProductPlanningController extends Controller
         return response()->noContent();
     }
 
-    public function receive($id)
+    public function receive(Request $request, $id)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint rencana pembelian hanya tersedia untuk akun toko.');
+        }
+
         $productPlanning = DB::transaction(function () use ($id) {
             $plan = ProductPlanning::lockForUpdate()->findOrFail($id);
 
@@ -136,15 +182,16 @@ class ProductPlanningController extends Controller
             );
 
             foreach ($sortedDetails as $detail) {
-                // Laravel otomatis mengambil model yang benar (Material atau Product)
-                $item = $detail->purchasable;
-                if (!$item) {
-                    abort(422, 'Salah satu produk atau bahan baku dalam PO ini sudah dihapus sehingga penerimaan tidak dapat diproses.');
+                // Pertahankan SoftDeletingScope agar produk yang sudah di-soft-delete ditolak dengan 422
+                $modelClass = $detail->purchasable_type;
+                if (!$modelClass || !in_array($modelClass, [Product::class, Material::class], true)) {
+                    abort(422, 'Salah satu produk atau bahan baku dalam PO ini tidak valid.');
                 }
 
-                // Fix: Gunakan lockForUpdate untuk mencegah Race Condition saat update stok massal
-                $modelClass = get_class($item);
-                $item = $modelClass::withoutGlobalScopes()->lockForUpdate()->find($item->id);
+                $item = $modelClass::withoutGlobalScope(StoreScope::class)
+                    ->where('store_id', $plan->store_id)
+                    ->lockForUpdate()
+                    ->find($detail->purchasable_id);
                 if (!$item) {
                     abort(422, 'Salah satu produk atau bahan baku dalam PO ini sudah dihapus sehingga penerimaan tidak dapat diproses.');
                 }
@@ -179,9 +226,12 @@ class ProductPlanningController extends Controller
                 ]);
             }
 
-            // Jurnal Akuntansi: Debit Persediaan, Kredit Hutang Usaha (wajib dari toko PO; lewati bila total Rp 0)
+            // Jurnal Akuntansi: Debit Persediaan, Kredit Hutang Usaha (wajib dari toko PO; tandai paid & lewati jurnal bila total Rp 0)
             $totalAmount = round((float) $plan->total_amount, 2);
-            if ($totalAmount > 0) {
+            if ($totalAmount <= 0) {
+                $plan->payment_status = 'paid';
+                $plan->save();
+            } else {
                 $stockAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '1103')->firstOrFail();
                 $payableAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '2101')->firstOrFail();
 
@@ -191,7 +241,7 @@ class ProductPlanningController extends Controller
                     'date' => now(),
                     'debit' => $totalAmount,
                     'credit' => 0,
-                    'description' => "Penerimaan Barang #{$plan->planning_number}",
+                    'description' => mb_substr("Penerimaan Barang #{$plan->planning_number}", 0, 255),
                     'journalable_id' => $plan->id,
                     'journalable_type' => ProductPlanning::class,
                 ]);
@@ -201,7 +251,7 @@ class ProductPlanningController extends Controller
                     'date' => now(),
                     'debit' => 0,
                     'credit' => $totalAmount,
-                    'description' => "Hutang Pembelian #{$plan->planning_number}",
+                    'description' => mb_substr("Hutang Pembelian #{$plan->planning_number}", 0, 255),
                     'journalable_id' => $plan->id,
                     'journalable_type' => ProductPlanning::class,
                 ]);

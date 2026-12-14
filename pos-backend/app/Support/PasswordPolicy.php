@@ -22,7 +22,15 @@ class PasswordPolicy
     public static function minLengthFor(array $roles): int
     {
         foreach ($roles as $role) {
-            $name = is_object($role) ? ($role->name ?? '') : (string) $role;
+            if (is_object($role)) {
+                $rawName = $role->name ?? '';
+                $name = is_scalar($rawName) ? (string) $rawName : '';
+            } elseif (is_scalar($role)) {
+                $name = (string) $role;
+            } else {
+                continue;
+            }
+
             if (in_array(strtolower(trim($name)), self::PRIVILEGED_ROLES, true)) {
                 return self::MIN_LENGTH_PRIVILEGED;
             }

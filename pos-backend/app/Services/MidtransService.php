@@ -167,7 +167,7 @@ class MidtransService
                 'id' => 'DISCOUNT',
                 'price' => -(int) round($sale->discount_amount),
                 'quantity' => 1,
-                'name' => 'Diskon Voucher (' . ($sale->voucher_code ?: 'Promo') . ')',
+                'name' => mb_substr('Diskon Voucher (' . ($sale->voucher_code ?: 'Promo') . ')', 0, 50),
             ];
         }
 

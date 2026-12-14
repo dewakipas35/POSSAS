@@ -13,11 +13,11 @@ class StoreExpenseCategoryRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return Auth::user()->hasAnyRole(['Superadmin', 'Developer']);
+        return Auth::user()?->hasAnyRole(['Superadmin', 'Developer']) ?? false;
     }
     public function rules(): array
     {
-        $storeId = Auth::user()->store_id;
+        $storeId = Auth::user()?->store_id;
 
         return [
             'name' => [

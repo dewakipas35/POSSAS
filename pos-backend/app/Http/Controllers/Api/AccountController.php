@@ -17,9 +17,17 @@ class AccountController extends Controller
 {
     public function index(Request $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint akun kas hanya tersedia untuk akun toko.');
+        }
+
         $validated = $request->validate([
             'start_date' => 'nullable|date',
-            'end_date'   => 'nullable|date',
+            'end_date'   => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
         ]);
 
         $startDate = !empty($validated['start_date']) ? \Illuminate\Support\Carbon::parse($validated['start_date'])->toDateString() : null;
@@ -123,8 +131,9 @@ class AccountController extends Controller
             $existingCodes = $codesQuery->pluck('code');
             $maxNumericCode = 0;
             foreach ($existingCodes as $code) {
-                if (ctype_digit((string) $code)) {
-                    $num = (int) $code;
+                $codeStr = (string) $code;
+                if (ctype_digit($codeStr) && str_starts_with($codeStr, $prefix) && strlen($codeStr) <= 6) {
+                    $num = (int) $codeStr;
                     if ($num > $maxNumericCode) {
                         $maxNumericCode = $num;
                     }
@@ -173,13 +182,21 @@ class AccountController extends Controller
         return (new AccountResource($account))->response()->setStatusCode(201);
     }
 
-    public function show(Account $account)
+    public function show(Request $request, Account $account)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint akun kas hanya tersedia untuk akun toko.');
+        }
+
         return new AccountResource($account);
     }
 
     public function update(UpdateAccountRequest $request, Account $account)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint akun kas hanya tersedia untuk akun toko.');
+        }
+
         if ($account->is_system) {
             return response()->json(['message' => 'Akun sistem tidak dapat diubah.'], 403);
         }
@@ -202,26 +219,46 @@ class AccountController extends Controller
         return new AccountResource($account);
     }
 
-    public function destroy(Account $account)
+    public function destroy(Request $request, Account $account)
     {
-        if ($account->is_system) {
-            return response()->json(['message' => 'Akun sistem tidak dapat dihapus.'], 403);
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint akun kas hanya tersedia untuk akun toko.');
         }
 
-        if ($account->journalEntries()->exists()) {
-            return response()->json(['message' => 'Akun tidak bisa dihapus karena sudah memiliki riwayat jurnal transaksi.'], 400);
-        }
+        $result = DB::transaction(function () use ($account) {
+            $locked = Account::lockForUpdate()->findOrFail($account->id);
 
-        $storeId = $account->store_id;
-        $accountId = $account->id;
-        $account->delete();
+            if ($locked->is_system) {
+                return ['error' => ['status' => 403, 'message' => 'Akun sistem tidak dapat dihapus.']];
+            }
+
+            $hasJournals = $locked->journalEntries()->exists();
+            $hasExpenses = DB::table('expenses')->where('account_id', $locked->id)->exists();
+            $hasCapitalDeposits = DB::table('capital_deposits')->where('account_id', $locked->id)->exists();
+
+            if ($hasJournals || $hasExpenses || $hasCapitalDeposits) {
+                return ['error' => ['status' => 422, 'message' => 'Akun tidak bisa dihapus karena sudah memiliki riwayat jurnal transaksi, pengeluaran, atau setoran modal.']];
+            }
+
+            $meta = [
+                'store_id' => $locked->store_id,
+                'id' => $locked->id,
+            ];
+            $locked->delete();
+
+            return $meta;
+        }, 3);
+
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']['message']], $result['error']['status']);
+        }
 
         StoreBroadcaster::dispatch(
-            $storeId,
+            $result['store_id'],
             StoreBroadcaster::EVENT_FINANCE_UPDATED,
             'accounts',
             'deleted',
-            $accountId
+            $result['id']
         );
 
         return response()->noContent();
@@ -234,7 +271,11 @@ class AccountController extends Controller
     {
         $validated = $request->validate([
             'start_date' => 'nullable|date',
-            'end_date'   => 'nullable|date',
+            'end_date'   => array_filter([
+                'nullable',
+                'date',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ]),
             'search'     => 'nullable|string|max:150',
         ]);
 
@@ -315,9 +356,16 @@ class AccountController extends Controller
                     $category = 'Penarikan Keuntungan';
                 }
 
+                $entryDateStr = substr((string) $item->date, 0, 10);
+                $isManualOrBackdated = (bool) $item->is_manual_date
+                    || ($item->created_at && $entryDateStr !== '' && $entryDateStr !== $item->created_at->toDateString());
+                $displayDate = $isManualOrBackdated
+                    ? $entryDateStr
+                    : ($item->created_at ? $item->created_at->format('Y-m-d H:i:s') : $item->date);
+
                 return [
                     'id' => $item->id,
-                    'date' => $item->created_at ? $item->created_at->format('Y-m-d H:i:s') : $item->date,
+                    'date' => $displayDate,
                     'account_code' => $item->account->code ?? '',
                     'account_name' => $item->account->name ?? '',
                     'description' => $item->description,
@@ -383,9 +431,16 @@ class AccountController extends Controller
                 ? ($item->debit - $item->credit)
                 : ($item->credit - $item->debit);
 
+            $entryDateStr = substr((string) $item->date, 0, 10);
+            $isManualOrBackdated = (bool) $item->is_manual_date
+                || ($item->created_at && $entryDateStr !== '' && $entryDateStr !== $item->created_at->toDateString());
+            $displayDate = $isManualOrBackdated
+                ? $entryDateStr
+                : ($item->created_at ? $item->created_at->format('Y-m-d H:i:s') : $item->date);
+
             return [
                 'id' => $item->id,
-                'date' => $item->created_at ? $item->created_at->format('Y-m-d H:i:s') : $item->date,
+                'date' => $displayDate,
                 'description' => $item->description,
                 'debit' => (float) $item->debit,
                 'credit' => (float) $item->credit,

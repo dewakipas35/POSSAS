@@ -20,7 +20,7 @@ class UpdateUserRequest extends FormRequest
         $routeUser = $this->route('user');
         $targetUser = $routeUser instanceof \App\Models\User
             ? $routeUser
-            : ($routeUser !== null ? \App\Models\User::find($routeUser) : null);
+            : ($routeUser !== null && is_scalar($routeUser) ? \App\Models\User::find($routeUser) : null);
 
         if ($targetUser && !$currentUser->hasRole('Developer')) {
             if (
@@ -45,8 +45,8 @@ class UpdateUserRequest extends FormRequest
         $routeUser = $this->route('user');
         $targetUser = $routeUser instanceof \App\Models\User
             ? $routeUser
-            : ($routeUser !== null ? \App\Models\User::find($routeUser) : null);
-        $targetUserId = $targetUser?->id ?? (is_object($routeUser) ? $routeUser->id : $routeUser);
+            : ($routeUser !== null && is_scalar($routeUser) ? \App\Models\User::find($routeUser) : null);
+        $targetUserId = $targetUser?->id ?? (is_object($routeUser) ? $routeUser->id : (is_scalar($routeUser) ? $routeUser : null));
         $isDeveloper = Auth::user()?->hasRole('Developer') ?? false;
 
         $incomingRoles = $this->input('roles');
@@ -54,13 +54,14 @@ class UpdateUserRequest extends FormRequest
             ? $incomingRoles
             : ($targetUser ? $targetUser->getRoleNames()->all() : []);
         $isTargetDeveloper = collect($effectiveRoles)
-            ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+            ->contains(fn ($role) => is_scalar($role) && strtolower((string) $role) === 'developer');
 
+        $rawStoreId = $this->input('store_id');
         $targetStoreId = $isDeveloper
             ? ($isTargetDeveloper
                 ? null
                 : ($this->exists('store_id')
-                    ? ($this->filled('store_id') ? (int) $this->input('store_id') : null)
+                    ? ($this->filled('store_id') && is_scalar($rawStoreId) ? (int) $rawStoreId : null)
                     : $targetUser?->store_id))
             : Auth::user()?->store_id;
 
@@ -68,7 +69,7 @@ class UpdateUserRequest extends FormRequest
 
         return [
             'store_id' => ['sometimes', 'nullable', 'integer', 'exists:stores,id'],
-            'name' => 'required|string|max:255',
+            'name' => 'sometimes|required|string|max:255',
             'username' => [
                 'nullable',
                 'string',
@@ -79,12 +80,15 @@ class UpdateUserRequest extends FormRequest
             ],
             'email' => ['nullable', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($targetUserId)],
             'phone' => [
+                'bail',
                 'nullable',
                 'string',
                 'max:25',
-                Rule::unique('users', 'phone')->ignore($targetUserId),
                 function ($attribute, $value, $fail) use ($targetUserId) {
-                    $raw = trim((string) ($value ?? ''));
+                    if (!is_string($value)) {
+                        return;
+                    }
+                    $raw = trim($value);
                     if ($raw === '') {
                         return;
                     }
@@ -97,6 +101,7 @@ class UpdateUserRequest extends FormRequest
                     $local = str_starts_with($formatted, '62') ? ('0' . substr($formatted, 2)) : $formatted;
 
                     $exists = \App\Models\User::query()
+                        ->whereNull('deleted_at')
                         ->when($targetUserId, fn ($q) => $q->where('id', '!=', $targetUserId))
                         ->where(function ($q) use ($raw, $cleaned, $formatted, $local) {
                             $q->where('phone', $raw)
@@ -111,14 +116,18 @@ class UpdateUserRequest extends FormRequest
                     }
                 },
             ],
-            'otp' => 'nullable|string|size:6',
-            'current_password' => 'nullable|string',
-            'password' => ['nullable', 'string', "min:{$minPasswordLength}"],
+            'otp' => ['nullable', 'string', 'regex:/^[0-9]{6}$/'],
+            'current_password' => 'nullable|string|max:128',
+            'password' => ['nullable', 'string', "min:{$minPasswordLength}", 'max:128'],
             'roles' => 'sometimes|required|array|min:1',
             'roles.*' => [
+                'bail',
                 'string',
                 'exists:roles,name',
                 function ($attribute, $value, $fail) {
+                    if (!is_string($value)) {
+                        return;
+                    }
                     if (strtolower($value) === 'developer' && !Auth::user()?->hasRole('Developer')) {
                         $fail('Hanya Platform Developer yang dapat menetapkan role Developer.');
                     }
@@ -140,16 +149,20 @@ class UpdateUserRequest extends FormRequest
             $routeUser = $this->route('user');
             $targetUser = $routeUser instanceof \App\Models\User
                 ? $routeUser
-                : ($routeUser !== null ? \App\Models\User::find($routeUser) : null);
+                : ($routeUser !== null && is_scalar($routeUser) ? \App\Models\User::find($routeUser) : null);
+
+            $rawUsername = $this->input('username');
+            $rawEmail = $this->input('email');
+            $rawPhone = $this->input('phone');
 
             $effectiveUsername = $this->exists('username')
-                ? trim((string) ($this->input('username') ?? ''))
+                ? (is_scalar($rawUsername) ? trim((string) $rawUsername) : '')
                 : trim((string) ($targetUser?->username ?? ''));
             $effectiveEmail = $this->exists('email')
-                ? trim((string) ($this->input('email') ?? ''))
+                ? (is_scalar($rawEmail) ? trim((string) $rawEmail) : '')
                 : trim((string) ($targetUser?->email ?? ''));
             $effectivePhone = $this->exists('phone')
-                ? trim((string) ($this->input('phone') ?? ''))
+                ? (is_scalar($rawPhone) ? trim((string) $rawPhone) : '')
                 : trim((string) ($targetUser?->phone ?? ''));
 
             if ($effectiveUsername === '' && $effectiveEmail === '' && $effectivePhone === '') {
@@ -164,9 +177,10 @@ class UpdateUserRequest extends FormRequest
                     ? $this->input('roles')
                     : ($targetUser ? $targetUser->getRoleNames()->all() : []);
                 $isTargetDeveloper = collect($effectiveRoles)
-                    ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+                    ->contains(fn ($role) => is_scalar($role) && strtolower((string) $role) === 'developer');
+                $rawStoreId = $this->input('store_id');
                 $effectiveStoreId = $this->exists('store_id')
-                    ? ($this->filled('store_id') ? (int) $this->input('store_id') : null)
+                    ? ($this->filled('store_id') && is_scalar($rawStoreId) ? (int) $rawStoreId : null)
                     : $targetUser?->store_id;
 
                 if (!$isTargetDeveloper && empty($effectiveStoreId)) {

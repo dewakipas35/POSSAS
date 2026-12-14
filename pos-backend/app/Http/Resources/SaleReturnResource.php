@@ -18,7 +18,7 @@ class SaleReturnResource extends JsonResource
             'id' => $this->id,
             'original_sale_id' => $this->sale_id,
             'total_refund_amount' => (float) $this->total_refund_amount,
-            'processed_by' => $this->user->name,
+            'processed_by' => $this->user?->name ?? 'User Dihapus',
             'return_time' => $this->created_at->toDateTimeString(),
             'details' => SaleReturnDetailResource::collection($this->whenLoaded('details')),
         ];

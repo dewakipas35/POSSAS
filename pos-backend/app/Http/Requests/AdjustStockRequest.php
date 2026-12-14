@@ -22,7 +22,7 @@ class AdjustStockRequest extends FormRequest
             'new_stock' => $isMaterial
                 ? ['required', 'numeric', 'min:0', 'max:100000000']
                 : ['required', 'integer', 'min:0', 'max:100000000'],
-            'notes' => ['required', 'string', 'min:5'],
+            'notes' => ['required', 'string', 'min:5', 'max:1000'],
             'is_initial_stock' => ['sometimes', 'boolean'],
             'adjustment_reason' => ['sometimes', 'nullable', 'string', 'max:100'],
         ];

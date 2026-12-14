@@ -22,8 +22,12 @@ class PurchaseReturnController extends Controller
     /**
      * Daftar retur berdasarkan PO tertentu.
      */
-    public function index($planningId)
+    public function index(Request $request, $planningId)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint retur pembelian hanya tersedia untuk akun toko.');
+        }
+
         $planning = ProductPlanning::findOrFail($planningId);
         $returns = PurchaseReturn::with(['details.returnable', 'user'])
             ->where('product_planning_id', $planning->id)
@@ -39,10 +43,12 @@ class PurchaseReturnController extends Controller
     public function store(Request $request, $planningId)
     {
         $storeId = $request->user()?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Endpoint retur pembelian hanya tersedia untuk akun toko.');
+        }
+
         $accountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId) {
-            if (!empty($storeId)) {
-                $q->where('store_id', $storeId);
-            }
+            $q->where('store_id', $storeId);
             (new Account())->scopeLiquidCashOrBank($q);
         });
 
@@ -51,7 +57,7 @@ class PurchaseReturnController extends Controller
             'account_id'        => ['nullable', 'integer', $accountExists],
             'items'             => 'required|array|min:1',
             'items.*.detail_id' => 'required|integer|distinct',
-            'items.*.quantity'  => 'required|numeric|min:0.0001',
+            'items.*.quantity'  => 'required|numeric|min:0.0001|max:1000000',
         ]);
 
         $result = DB::transaction(function () use ($request, $planningId) {
@@ -90,6 +96,13 @@ class PurchaseReturnController extends Controller
                 $detail = $resolved['detail'];
                 $qty = $resolved['quantity'];
                 $itemKey = $detail->purchasable_type . ':' . $detail->purchasable_id;
+
+                if ($detail->purchasable_type === Product::class) {
+                    if (abs($qty - round($qty)) >= 0.00001 || $qty < 1) {
+                        abort(422, 'Kuantitas retur produk jadi harus berupa bilangan bulat minimal 1.');
+                    }
+                    $qty = (int) round($qty);
+                }
 
                 // Hitung total yang sudah pernah diretur + total kuantitas pembelian untuk item ini dalam PO
                 $alreadyReturned = (float) \App\Models\PurchaseReturnDetail::whereHas('purchaseReturn', function ($q) use ($plan) {
@@ -171,7 +184,11 @@ class PurchaseReturnController extends Controller
                 $modelClass = $itemData['purchasable_type'];
                 $stockItem = $modelClass::lockForUpdate()->find($itemData['purchasable_id']);
                 if ($stockItem) {
-                    $stockItem->stock = round((float) $stockItem->stock - $itemData['quantity'], 4);
+                    if ($modelClass === Product::class) {
+                        $stockItem->stock = (int) round((float) $stockItem->stock - (int) round($itemData['quantity']));
+                    } else {
+                        $stockItem->stock = round((float) $stockItem->stock - $itemData['quantity'], 4);
+                    }
                     $stockItem->save();
 
                     // Catat stock movement keluar
@@ -201,7 +218,7 @@ class PurchaseReturnController extends Controller
                     'date'            => now(),
                     'debit'           => 0,
                     'credit'          => $totalReturnAmount,
-                    'description'     => "Retur Pembelian #{$purchaseReturn->return_number} (PO: {$plan->planning_number})",
+                    'description'     => mb_substr("Retur Pembelian #{$purchaseReturn->return_number} (PO: {$plan->planning_number})", 0, 255),
                     'journalable_id'  => $purchaseReturn->id,
                     'journalable_type'=> PurchaseReturn::class,
                 ]);
@@ -233,7 +250,7 @@ class PurchaseReturnController extends Controller
                         'date'            => now(),
                         'debit'           => $totalReturnAmount,
                         'credit'          => 0,
-                        'description'     => "Pengembalian Kas Retur Pembelian #{$purchaseReturn->return_number} (PO: {$plan->planning_number}) ke {$cashAccount->name}",
+                        'description'     => mb_substr("Pengembalian Kas Retur Pembelian #{$purchaseReturn->return_number} (PO: {$plan->planning_number}) ke {$cashAccount->name}", 0, 255),
                         'journalable_id'  => $purchaseReturn->id,
                         'journalable_type'=> PurchaseReturn::class,
                     ]);
@@ -250,7 +267,7 @@ class PurchaseReturnController extends Controller
                         'date'            => now(),
                         'debit'           => $totalReturnAmount,
                         'credit'          => 0,
-                        'description'     => "Pengurangan Hutang Retur Pembelian #{$purchaseReturn->return_number}",
+                        'description'     => mb_substr("Pengurangan Hutang Retur Pembelian #{$purchaseReturn->return_number}", 0, 255),
                         'journalable_id'  => $purchaseReturn->id,
                         'journalable_type'=> PurchaseReturn::class,
                     ]);

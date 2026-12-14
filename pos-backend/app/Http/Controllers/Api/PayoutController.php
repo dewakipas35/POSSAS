@@ -255,6 +255,53 @@ class PayoutController extends Controller
     }
 
     /**
+     * Validasi dan normalisasi data rekening pencairan milik toko sebelum request payout / pencairan mandiri.
+     *
+     * @return array{valid: bool, message?: string, bank_name?: string, account_number?: string, account_holder?: string}
+     */
+    private function validateStorePayoutBank(Store $store): array
+    {
+        $bankName = trim((string) ($store->payout_bank_name ?? ''));
+        $accountNumber = trim((string) ($store->payout_account_number ?? ''));
+        $accountHolder = trim((string) ($store->payout_account_holder ?? ''));
+
+        if ($bankName === '' || $accountNumber === '' || $accountHolder === '') {
+            return [
+                'valid' => false,
+                'message' => 'Rekening pencairan bank belum lengkap. Mohon lengkapi di Pengaturan Toko terlebih dahulu.',
+            ];
+        }
+
+        if (mb_strlen($bankName) > 50) {
+            return [
+                'valid' => false,
+                'message' => 'Nama bank pencairan maksimal 50 karakter. Mohon perbarui di Pengaturan Toko.',
+            ];
+        }
+
+        if (mb_strlen($accountHolder) > 100) {
+            return [
+                'valid' => false,
+                'message' => 'Nama pemilik rekening pencairan maksimal 100 karakter. Mohon perbarui di Pengaturan Toko.',
+            ];
+        }
+
+        if (MidtransIrisService::resolveBankCode($bankName) === null) {
+            return [
+                'valid' => false,
+                'message' => "Bank tujuan '{$bankName}' belum didukung oleh sistem pencairan Midtrans IRIS. Mohon pilih bank yang didukung di Pengaturan Toko.",
+            ];
+        }
+
+        return [
+            'valid' => true,
+            'bank_name' => $bankName,
+            'account_number' => $accountNumber,
+            'account_holder' => $accountHolder,
+        ];
+    }
+
+    /**
      * Ajukan Penarikan Dana QRIS (Request Payout)
      */
     public function requestPayout(Request $request)
@@ -266,9 +313,10 @@ class PayoutController extends Controller
             return response()->json(['message' => 'Toko tidak ditemukan.'], Response::HTTP_NOT_FOUND);
         }
 
-        if (empty($store->payout_bank_name) || empty($store->payout_account_number) || empty($store->payout_account_holder)) {
+        $bankValidation = $this->validateStorePayoutBank($store);
+        if (!$bankValidation['valid']) {
             return response()->json([
-                'message' => 'Rekening pencairan bank belum lengkap. Mohon lengkapi di Pengaturan Toko terlebih dahulu.'
+                'message' => $bankValidation['message']
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
@@ -280,14 +328,23 @@ class PayoutController extends Controller
         $payoutAdminFee = $platformSettings['platform_payout_fee'];
 
         $validated = $request->validate([
-            'amount' => 'required|numeric|min:' . $minPayout,
+            'amount' => 'required|numeric|min:' . $minPayout . '|max:999999999999',
         ], [
             'amount.required' => 'Nominal penarikan wajib diisi.',
             'amount.numeric' => 'Nominal penarikan harus berupa angka.',
             'amount.min' => 'Batas minimal penarikan dana adalah Rp ' . number_format($minPayout, 0, ',', '.'),
+            'amount.max' => 'Nominal penarikan melebihi batas maksimal yang diizinkan.',
         ]);
 
-        $requestedAmount = (float) $validated['amount'];
+        $rawAmount = (float) $validated['amount'];
+        if (abs($rawAmount - round($rawAmount, 0)) > 0.0001) {
+            return response()->json([
+                'message' => 'Nominal penarikan harus berupa bilangan bulat rupiah tanpa pecahan desimal.',
+                'errors' => ['amount' => ['Nominal penarikan harus berupa bilangan bulat rupiah.']],
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $requestedAmount = (float) round($rawAmount, 0);
 
         if ($requestedAmount <= $payoutAdminFee) {
             return response()->json([
@@ -298,6 +355,13 @@ class PayoutController extends Controller
         return DB::transaction(function () use ($store, $user, $requestedAmount, $platformSettings, $payoutAdminFee) {
             // Kunci baris store agar 2 request penarikan paralel tidak dapat double-withdraw
             $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
+
+            $lockedBank = $this->validateStorePayoutBank($lockedStore);
+            if (!$lockedBank['valid']) {
+                return response()->json([
+                    'message' => $lockedBank['message']
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
 
             // 1. Cek saldo tersedia HANYA dari Platform Developer Gateway (wajib via gateway + midtrans_transaction_id)
             $platformSalesQuery = $this->applyGatewaySaleFilter(
@@ -352,9 +416,9 @@ class PayoutController extends Controller
                 'amount' => $requestedAmount,
                 'fee_amount' => $payoutAdminFee,
                 'net_amount' => $netAmountToTransfer,
-                'bank_name' => $lockedStore->payout_bank_name,
-                'account_number' => $lockedStore->payout_account_number,
-                'account_holder' => $lockedStore->payout_account_holder,
+                'bank_name' => $lockedBank['bank_name'],
+                'account_number' => $lockedBank['account_number'],
+                'account_holder' => $lockedBank['account_holder'],
                 'status' => 'pending',
                 'payout_type' => PayoutRequest::TYPE_PLATFORM_DEVELOPER,
             ]);
@@ -381,10 +445,14 @@ class PayoutController extends Controller
      */
     public function getDeveloperPayouts(Request $request)
     {
+        $validated = $request->validate([
+            'status' => 'nullable|string|in:pending,processing,completed,rejected,needs_reconciliation',
+        ]);
+
         $query = PayoutRequest::withoutGlobalScopes()->with(['store', 'user', 'processor'])->latest();
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        if (!empty($validated['status'])) {
+            $query->where('status', $validated['status']);
         }
 
         $payouts = $query->get();
@@ -616,6 +684,10 @@ class PayoutController extends Controller
             $finalPayout = DB::transaction(function () use ($id, $irisStatus, $refNo) {
                 $payout = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($id);
 
+                if ($payout->status !== 'processing') {
+                    return $payout->fresh()->load(['store', 'user']);
+                }
+
                 if ($irisStatus === 'completed') {
                     $payout->update([
                         'status' => 'completed',
@@ -688,6 +760,7 @@ class PayoutController extends Controller
             try {
                 PayoutRequest::withoutGlobalScopes()
                     ->where('id', $id)
+                    ->where('status', 'processing')
                     ->update([
                         'status' => 'needs_reconciliation',
                         'iris_reference_no' => $refNo,
@@ -763,52 +836,79 @@ class PayoutController extends Controller
         $refNo = (string) ($details['reference_no'] ?? $payout->iris_reference_no);
         $errDetail = $details['error_message'] ?? null;
 
-        $updated = DB::transaction(function () use ($payout, $irisStatus, $refNo, $errDetail, $actorId) {
-            $locked = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($payout->id);
-            if ($locked->status !== 'processing') {
-                return $locked;
-            }
+        try {
+            $updated = DB::transaction(function () use ($payout, $irisStatus, $refNo, $errDetail, $actorId) {
+                $locked = PayoutRequest::withoutGlobalScopes()->lockForUpdate()->findOrFail($payout->id);
+                if ($locked->status !== 'processing') {
+                    return $locked;
+                }
 
+                if ($irisStatus === 'completed') {
+                    $locked->update([
+                        'status' => 'completed',
+                        'reference_note' => "Transfer Otomatis Midtrans IRIS Terkonfirmasi (Ref: {$refNo})",
+                        'processed_by' => $actorId ?? $locked->processed_by,
+                        'processed_at' => now(),
+                    ]);
+                    $this->recordPayoutJournals($locked);
+
+                    DB::afterCommit(function () use ($locked) {
+                        StoreBroadcaster::dispatch(
+                            $locked->store_id,
+                            StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                            'payouts',
+                            'completed',
+                            $locked->id
+                        );
+                    });
+                } elseif ($irisStatus === 'failed') {
+                    $note = "Transfer Midtrans IRIS GAGAL (Ref: {$refNo})" . ($errDetail ? " - {$errDetail}" : '');
+                    $locked->update([
+                        'status' => 'rejected',
+                        'reference_note' => $note,
+                        'processed_by' => $actorId ?? $locked->processed_by,
+                        'processed_at' => now(),
+                    ]);
+
+                    DB::afterCommit(function () use ($locked) {
+                        StoreBroadcaster::dispatch(
+                            $locked->store_id,
+                            StoreBroadcaster::EVENT_FINANCE_UPDATED,
+                            'payouts',
+                            'rejected',
+                            $locked->id
+                        );
+                    });
+                }
+
+                return $locked->fresh();
+            });
+        } catch (\Throwable $e) {
             if ($irisStatus === 'completed') {
-                $locked->update([
-                    'status' => 'completed',
-                    'reference_note' => "Transfer Otomatis Midtrans IRIS Terkonfirmasi (Ref: {$refNo})",
-                    'processed_by' => $actorId ?? $locked->processed_by,
-                    'processed_at' => now(),
-                ]);
-                $this->recordPayoutJournals($locked);
-
-                DB::afterCommit(function () use ($locked) {
-                    StoreBroadcaster::dispatch(
-                        $locked->store_id,
-                        StoreBroadcaster::EVENT_FINANCE_UPDATED,
-                        'payouts',
-                        'completed',
-                        $locked->id
-                    );
-                });
-            } elseif ($irisStatus === 'failed') {
-                $note = "Transfer Midtrans IRIS GAGAL (Ref: {$refNo})" . ($errDetail ? " - {$errDetail}" : '');
-                $locked->update([
-                    'status' => 'rejected',
-                    'reference_note' => $note,
-                    'processed_by' => $actorId ?? $locked->processed_by,
-                    'processed_at' => now(),
+                Log::critical('[IRIS_SYNC_FINALIZE_FAILED] Sinkronisasi IRIS mengonfirmasi payout completed namun gagal mencatat jurnal/finalisasi DB. Status ditandai needs_reconciliation.', [
+                    'payout_id' => $payout->id,
+                    'store_id' => $payout->store_id,
+                    'reference_no' => $refNo,
+                    'error' => $e->getMessage(),
                 ]);
 
-                DB::afterCommit(function () use ($locked) {
-                    StoreBroadcaster::dispatch(
-                        $locked->store_id,
-                        StoreBroadcaster::EVENT_FINANCE_UPDATED,
-                        'payouts',
-                        'rejected',
-                        $locked->id
-                    );
-                });
+                try {
+                    PayoutRequest::withoutGlobalScopes()
+                        ->where('id', $payout->id)
+                        ->where('status', 'processing')
+                        ->update([
+                            'status' => 'needs_reconciliation',
+                            'reference_note' => "PERLU REKONSILIASI: Sinkronisasi IRIS mengonfirmasi transfer selesai (Ref: {$refNo}) namun gagal finalisasi DB/jurnal: {$e->getMessage()}",
+                            'processed_by' => $actorId ?? $payout->processed_by,
+                            'processed_at' => now(),
+                        ]);
+                } catch (\Throwable $persistErr) {
+                    Log::critical("[IRIS_SYNC_PERSIST_RECONCILIATION_FAILED] Gagal menyimpan status needs_reconciliation untuk Payout #{$payout->id} (Ref: {$refNo}): " . $persistErr->getMessage());
+                }
             }
 
-            return $locked->fresh();
-        });
+            throw $e;
+        }
 
         $message = match ($updated->status) {
             'completed' => "Payout #{$updated->id} terkonfirmasi selesai (completed) di IRIS dan jurnal telah dicatat.",
@@ -833,10 +933,19 @@ class PayoutController extends Controller
         }
 
         $storeId = $payout->store_id;
-        $digitalAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '1102')->first();
-        $retainedEarningsAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '3102')->first();
-        $equityAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '3101')->first();
-        $expenseAccount = Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5102')->first();
+        // Kunci akun wajib dalam urutan id ASC deterministik untuk mencegah race condition & deadlock AB-BA
+        $lockedAccounts = Account::withoutGlobalScopes()
+            ->where('store_id', $storeId)
+            ->whereIn('code', ['1102', '3101', '3102', '5102'])
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('code');
+
+        $digitalAccount = $lockedAccounts->get('1102');
+        $retainedEarningsAccount = $lockedAccounts->get('3102');
+        $equityAccount = $lockedAccounts->get('3101');
+        $expenseAccount = $lockedAccounts->get('5102');
 
         if (!$digitalAccount) {
             throw new \RuntimeException("Akun Saldo Digital / Bank (1102) tidak ditemukan untuk toko #{$storeId}.");
@@ -955,25 +1064,58 @@ class PayoutController extends Controller
             return response()->json(['message' => 'Toko tidak ditemukan.'], Response::HTTP_NOT_FOUND);
         }
 
-        if (empty($store->payout_bank_name) || empty($store->payout_account_number) || empty($store->payout_account_holder)) {
+        $bankValidation = $this->validateStorePayoutBank($store);
+        if (!$bankValidation['valid']) {
             return response()->json([
-                'message' => 'Rekening pencairan bank belum lengkap. Mohon lengkapi di Pengaturan Toko terlebih dahulu.'
+                'message' => $bankValidation['message']
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         $validated = $request->validate([
-            'amount' => 'required|numeric|min:10000',
+            'amount' => 'required|numeric|min:10000|max:999999999999',
         ], [
             'amount.required' => 'Nominal pencairan wajib diisi.',
             'amount.numeric' => 'Nominal pencairan harus berupa angka.',
             'amount.min' => 'Batas minimal pencairan dana adalah Rp 10.000',
+            'amount.max' => 'Nominal pencairan melebihi batas maksimal yang diizinkan.',
         ]);
 
-        $requestedAmount = (float) $validated['amount'];
+        $rawAmount = (float) $validated['amount'];
+        if (abs($rawAmount - round($rawAmount, 0)) > 0.0001) {
+            return response()->json([
+                'message' => 'Nominal pencairan harus berupa bilangan bulat rupiah tanpa pecahan desimal.',
+                'errors' => ['amount' => ['Nominal pencairan harus berupa bilangan bulat rupiah.']],
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $requestedAmount = (float) round($rawAmount, 0);
 
         return DB::transaction(function () use ($store, $user, $requestedAmount) {
             // Kunci baris store agar 2 request pencairan mandiri paralel tidak double-withdraw
             $lockedStore = Store::lockForUpdate()->findOrFail($store->id);
+
+            $lockedBank = $this->validateStorePayoutBank($lockedStore);
+            if (!$lockedBank['valid']) {
+                return response()->json([
+                    'message' => $lockedBank['message']
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            // Kunci akun akuntansi terkait dalam urutan id ASC deterministik & pastikan saldo Bank (1102) di Buku Besar mencukupi
+            $lockedAccounts = Account::withoutGlobalScopes()
+                ->where('store_id', $lockedStore->id)
+                ->whereIn('code', ['1102', '3101', '3102', '5102'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('code');
+
+            $digitalAccount = $lockedAccounts->get('1102');
+            if (!$digitalAccount) {
+                return response()->json([
+                    'message' => 'Akun Saldo Digital / Bank (1102) tidak ditemukan untuk toko ini.',
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
 
             // Hitung Saldo Midtrans Mandiri Toko yang Tersedia (wajib via gateway + midtrans_transaction_id)
             $storeCustomSalesQuery = $this->applyGatewaySaleFilter(
@@ -1010,6 +1152,18 @@ class PayoutController extends Controller
                 ], Response::HTTP_UNPROCESSABLE_ENTITY);
             }
 
+            $bankLedgerBalance = (float) (JournalEntry::withoutGlobalScopes()
+                ->where('store_id', $lockedStore->id)
+                ->where('account_id', $digitalAccount->id)
+                ->selectRaw('COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0) as bal')
+                ->value('bal') ?? 0);
+
+            if ($bankLedgerBalance + 0.001 < $requestedAmount) {
+                return response()->json([
+                    'message' => 'Saldo akun Bank / Digital (1102) di Buku Besar tidak mencukupi untuk pencairan mandiri sebesar Rp ' . number_format($requestedAmount, 0, ',', '.') . ' (Saldo 1102 tersedia: Rp ' . number_format(max(0, $bankLedgerBalance), 0, ',', '.') . ').',
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
             $referenceNo = 'IRIS-STORE-' . time() . '-' . random_int(100, 999);
 
             // Buat PayoutRequest bertipe 'completed' (pencairan mandiri langsung cair) dengan payout_type eksplisit
@@ -1019,9 +1173,9 @@ class PayoutController extends Controller
                 'amount' => $requestedAmount,
                 'fee_amount' => 0,
                 'net_amount' => $requestedAmount,
-                'bank_name' => $lockedStore->payout_bank_name,
-                'account_number' => $lockedStore->payout_account_number,
-                'account_holder' => $lockedStore->payout_account_holder,
+                'bank_name' => $lockedBank['bank_name'],
+                'account_number' => $lockedBank['account_number'],
+                'account_holder' => $lockedBank['account_holder'],
                 'status' => 'completed',
                 'payout_type' => PayoutRequest::TYPE_STORE_CUSTOM,
                 'reference_note' => "Pencairan Mandiri via Midtrans Toko (Ref: {$referenceNo})",

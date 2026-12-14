@@ -11,7 +11,8 @@ class AllocateProfitRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return Auth::user()->hasAnyRole(['Superadmin', 'Developer']);
+        return (Auth::user()?->hasAnyRole(['Superadmin', 'Developer']) ?? false)
+            && !empty(Auth::user()?->store_id);
     }
 
     public function rules(): array
@@ -22,9 +23,11 @@ class AllocateProfitRequest extends FormRequest
         $bankAccountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId, $actionType) {
             if (!empty($storeId)) {
                 $q->where('store_id', $storeId);
+            } else {
+                $q->whereRaw('1 = 0');
             }
             (new Account())->scopeLiquidCashOrBank($q);
-            if ($actionType === 'tabung_bank') {
+            if (in_array($actionType, ['tabung_bank', 'tarik_bank'], true)) {
                 $q->where('code', '!=', '1101');
             }
         });
@@ -32,6 +35,8 @@ class AllocateProfitRequest extends FormRequest
         $allocationAccountExists = Rule::exists('accounts', 'id')->where(function ($q) use ($storeId) {
             if (!empty($storeId)) {
                 $q->where('store_id', $storeId);
+            } else {
+                $q->whereRaw('1 = 0');
             }
             $q->where(function ($sub) {
                 $sub->where('code', '3101')

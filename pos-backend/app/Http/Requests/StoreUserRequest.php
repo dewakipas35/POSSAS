@@ -22,9 +22,10 @@ class StoreUserRequest extends FormRequest
         $isDeveloper = Auth::user()?->hasRole('Developer') ?? false;
         $incomingRoles = is_array($this->input('roles')) ? $this->input('roles') : [];
         $isTargetDeveloper = collect($incomingRoles)
-            ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+            ->contains(fn ($role) => is_scalar($role) && strtolower((string) $role) === 'developer');
+        $rawStoreId = $this->input('store_id');
         $targetStoreId = $isDeveloper
-            ? ($isTargetDeveloper ? null : ($this->filled('store_id') ? (int) $this->input('store_id') : null))
+            ? ($isTargetDeveloper ? null : ($this->filled('store_id') && is_scalar($rawStoreId) ? (int) $rawStoreId : null))
             : Auth::user()?->store_id;
 
         $minPasswordLength = PasswordPolicy::minLengthFor($incomingRoles);
@@ -42,12 +43,15 @@ class StoreUserRequest extends FormRequest
             ],
             'email' => ['nullable', 'string', 'email', 'max:255', Rule::unique('users', 'email')],
             'phone' => [
+                'bail',
                 'nullable',
                 'string',
                 'max:25',
-                Rule::unique('users', 'phone'),
                 function ($attribute, $value, $fail) {
-                    $raw = trim((string) ($value ?? ''));
+                    if (!is_string($value)) {
+                        return;
+                    }
+                    $raw = trim($value);
                     if ($raw === '') {
                         return;
                     }
@@ -60,6 +64,7 @@ class StoreUserRequest extends FormRequest
                     $local = str_starts_with($formatted, '62') ? ('0' . substr($formatted, 2)) : $formatted;
 
                     $exists = \App\Models\User::query()
+                        ->whereNull('deleted_at')
                         ->where(function ($q) use ($raw, $cleaned, $formatted, $local) {
                             $q->where('phone', $raw)
                               ->orWhere('phone', $cleaned)
@@ -73,12 +78,16 @@ class StoreUserRequest extends FormRequest
                     }
                 },
             ],
-            'password' => ['required', 'string', "min:{$minPasswordLength}"],
+            'password' => ['required', 'string', "min:{$minPasswordLength}", 'max:128'],
             'roles' => 'required|array|min:1',
             'roles.*' => [
+                'bail',
                 'string',
                 'exists:roles,name',
                 function ($attribute, $value, $fail) {
+                    if (!is_string($value)) {
+                        return;
+                    }
                     if (strtolower($value) === 'developer' && !Auth::user()?->hasRole('Developer')) {
                         $fail('Hanya Platform Developer yang dapat menetapkan role Developer.');
                     }
@@ -97,9 +106,13 @@ class StoreUserRequest extends FormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
-            $username = trim((string) ($this->input('username') ?? ''));
-            $email = trim((string) ($this->input('email') ?? ''));
-            $phone = trim((string) ($this->input('phone') ?? ''));
+            $rawUsername = $this->input('username');
+            $rawEmail = $this->input('email');
+            $rawPhone = $this->input('phone');
+
+            $username = is_scalar($rawUsername) ? trim((string) $rawUsername) : '';
+            $email = is_scalar($rawEmail) ? trim((string) $rawEmail) : '';
+            $phone = is_scalar($rawPhone) ? trim((string) $rawPhone) : '';
 
             if ($username === '' && $email === '' && $phone === '') {
                 $validator->errors()->add(
@@ -111,7 +124,7 @@ class StoreUserRequest extends FormRequest
             if (Auth::user()?->hasRole('Developer')) {
                 $roles = is_array($this->input('roles')) ? $this->input('roles') : [];
                 $isTargetDeveloper = collect($roles)
-                    ->contains(fn ($role) => strtolower((string) $role) === 'developer');
+                    ->contains(fn ($role) => is_scalar($role) && strtolower((string) $role) === 'developer');
 
                 if (!$isTargetDeveloper && !$this->filled('store_id')) {
                     $validator->errors()->add(

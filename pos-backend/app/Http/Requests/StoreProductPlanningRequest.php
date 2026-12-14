@@ -12,7 +12,8 @@ class StoreProductPlanningRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return Auth::user()?->hasAnyRole(['Superadmin', 'Developer']) ?? false;
+        return (Auth::user()?->hasAnyRole(['Superadmin', 'Developer']) ?? false)
+            && !empty(Auth::user()?->store_id);
     }
 
     public function rules(): array
@@ -23,24 +24,36 @@ class StoreProductPlanningRequest extends FormRequest
             'supplier_id' => [
                 'required',
                 'integer',
-                Rule::exists('suppliers', 'id')->where(fn($q) => !empty($storeId) ? $q->where('store_id', $storeId) : $q),
+                Rule::exists('suppliers', 'id')->where(function ($q) use ($storeId) {
+                    $q->whereNull('deleted_at');
+                    if (!empty($storeId)) {
+                        $q->where('store_id', $storeId);
+                    } else {
+                        $q->whereRaw('1 = 0');
+                    }
+                }),
             ],
-            'notes' => 'nullable|string',
+            'notes' => 'nullable|string|max:1000',
             'details' => 'required|array|min:1',
-            'details.*.quantity' => 'required|integer|min:1',
+            'details.*.quantity' => 'required|integer|min:1|max:1000000',
             'details.*.price_per_unit' => 'required|numeric|min:0|max:999999999999',
             'details.*.item_type' => ['required', Rule::in(['material', 'product'])],
-            'details.*.item_id' => ['required', 'integer', function ($attribute, $value, $fail) {
-                // Cek apakah item_id ada di tabel yang benar (materials atau products)
+            'details.*.item_id' => ['required', 'integer', function ($attribute, $value, $fail) use ($storeId) {
+                if (empty($storeId)) {
+                    $fail('Konteks toko tidak valid.');
+                    return;
+                }
+
+                // Cek apakah item_id ada di tabel yang benar (materials atau products) milik toko aktif
                 $index = explode('.', $attribute)[1];
                 $type = $this->input("details.{$index}.item_type");
 
                 if ($type === 'material') {
-                    if (!Material::find($value)) {
+                    if (!Material::where('store_id', $storeId)->where('id', $value)->exists()) {
                         $fail('The selected material is invalid.');
                     }
                 } elseif ($type === 'product') {
-                    if (!Product::find($value)) {
+                    if (!Product::where('store_id', $storeId)->whereNull('deleted_at')->where('id', $value)->exists()) {
                         $fail('The selected product is invalid.');
                     }
                 }
@@ -57,9 +70,16 @@ class StoreProductPlanningRequest extends FormRequest
             }
 
             $seen = [];
+            $calculatedTotal = 0.0;
             foreach ($details as $index => $detail) {
                 if (!is_array($detail)) {
                     continue;
+                }
+
+                $qty = is_numeric($detail['quantity'] ?? null) ? (float) $detail['quantity'] : 0.0;
+                $price = is_numeric($detail['price_per_unit'] ?? null) ? (float) $detail['price_per_unit'] : 0.0;
+                if ($qty > 0 && $price >= 0) {
+                    $calculatedTotal = round($calculatedTotal + round($qty * $price, 2), 2);
                 }
 
                 $itemType = $detail['item_type'] ?? null;
@@ -85,6 +105,13 @@ class StoreProductPlanningRequest extends FormRequest
                 } else {
                     $seen[$key] = $index;
                 }
+            }
+
+            if ($calculatedTotal > 9999999999999.99) {
+                $validator->errors()->add(
+                    'details',
+                    'Total nilai pembelian melebihi batas maksimum yang didukung sistem.'
+                );
             }
         });
     }

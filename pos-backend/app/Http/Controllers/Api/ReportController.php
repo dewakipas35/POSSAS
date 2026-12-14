@@ -13,8 +13,10 @@ use App\Models\Sale;
 use Illuminate\Support\Facades\DB;
 use App\Models\Account;
 use App\Models\Production;
+use App\Models\ProductPlanning;
 use App\Models\ProductPlanningDetail;
 use App\Models\CashierSession;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
 
 
@@ -22,6 +24,10 @@ class ReportController extends Controller
 {
     public function profitLoss(Request $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint laporan hanya tersedia untuk akun toko.');
+        }
+
         $validated = $request->validate([
             'start_date' => 'nullable|date',
             'end_date' => array_filter([
@@ -113,6 +119,10 @@ class ReportController extends Controller
     }
     public function stockSummary(Request $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint laporan hanya tersedia untuk akun toko.');
+        }
+
         $materials = Material::select('id', 'name', 'stock', 'cost', 'unit')->get()->map(function ($item) {
             return [
                 'id' => $item->id,
@@ -141,14 +151,19 @@ class ReportController extends Controller
     }
     public function stockHistory(Request $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint laporan hanya tersedia untuk akun toko.');
+        }
+
         $validated = $request->validate([
             'item_type' => ['required', Rule::in(['product', 'material'])],
             'item_id'   => ['required', 'integer'],
+            'per_page'  => 'nullable|integer|min:1|max:100',
         ]);
         $modelClass = $validated['item_type'] === 'product' ? Product::class : Material::class;
         // Wajib verifikasi kepemilikan item lewat model yang memiliki StoreScope (cegah IDOR lintas toko)
         $item = $modelClass::findOrFail($validated['item_id']);
-        $perPage = min(max((int) $request->input('per_page', 50), 1), 100);
+        $perPage = (int) ($validated['per_page'] ?? 50);
         $movements = StockMovement::where('store_id', $item->store_id)
             ->where('stockable_type', $modelClass)
             ->where('stockable_id', $item->id)
@@ -160,10 +175,11 @@ class ReportController extends Controller
     public function salesReport(Request $request)
     {
         $storeId = $request->user()?->store_id;
-        $userExists = Rule::exists('users', 'id');
-        if (!empty($storeId)) {
-            $userExists->where(fn ($q) => $q->where('store_id', $storeId));
+        if (empty($storeId)) {
+            abort(403, 'Endpoint laporan hanya tersedia untuk akun toko.');
         }
+
+        $userExists = Rule::exists('users', 'id')->where(fn ($q) => $q->where('store_id', $storeId));
 
         $validated = $request->validate([
             'start_date' => 'nullable|date',
@@ -173,18 +189,23 @@ class ReportController extends Controller
                 $request->filled('start_date') ? 'after_or_equal:start_date' : null,
             ]),
             'user_id'    => ['nullable', 'integer', $userExists],
+            'per_page'   => 'nullable|integer|min:1|max:100',
         ]);
 
-        $query = Sale::with('details.product', 'user', 'paymentMethod');
+        $query = Sale::with([
+            'details.product' => fn ($q) => $q->withTrashed(),
+            'user' => fn ($q) => $q->withTrashed(),
+            'paymentMethod',
+        ]);
 
         if ($request->filled('user_id')) {
             $query->where('user_id', $validated['user_id']);
         }
         if ($request->filled('start_date')) {
-            $query->where('created_at', '>=', $validated['start_date'] . ' 00:00:00');
+            $query->where('created_at', '>=', Carbon::parse($validated['start_date'])->toDateString() . ' 00:00:00');
         }
         if ($request->filled('end_date')) {
-            $query->where('created_at', '<=', $validated['end_date'] . ' 23:59:59');
+            $query->where('created_at', '<=', Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59');
         }
 
         // Ringkasan omzet & jumlah transaksi sukses HANYA menghitung transaksi paid/completed
@@ -202,7 +223,7 @@ class ReportController extends Controller
         $netTotalRevenue = max(0.0, round((float) ($summaryRow->net_gateway_revenue ?? 0) - $manualReturnsTotal, 2));
 
         // Perbaikan: Menggunakan paginate dengan batas maksimum 100 untuk konsistensi dan performa
-        $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
+        $perPage = (int) ($validated['per_page'] ?? 20);
         $sales = $query->latest()->paginate($perPage);
         Sale::attachReconciliationMetadata($sales->getCollection());
 
@@ -218,9 +239,13 @@ class ReportController extends Controller
     }
     public function dashboard(Request $request)
     {
+        $storeId = $request->user()?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Endpoint laporan hanya tersedia untuk akun toko.');
+        }
+
         $todayStart = today()->startOfDay();
         $todayEnd = today()->endOfDay();
-        $storeId = $request->user()?->store_id;
 
         // 1. Data Transaksi Hari Ini (hanya transaksi sukses paid/completed)
         $transactionToday = Sale::whereBetween('created_at', [$todayStart, $todayEnd])
@@ -271,7 +296,7 @@ class ReportController extends Controller
             ->whereIn('sales.payment_status', ['paid', 'completed'])
             ->whereBetween('sales.created_at', [$todayStart, $todayEnd])
             ->select('products.name', DB::raw('SUM(sale_details.quantity) as total_quantity'))
-            ->groupBy('products.name')
+            ->groupBy('products.id', 'products.name')
             ->orderBy('total_quantity', 'desc')
             ->limit(5)
             ->get();
@@ -302,16 +327,24 @@ class ReportController extends Controller
                 ->pluck('total_amount', 'cashier_session_id');
 
         $minOpenedAt = $openSessions->min('opened_at');
-        $cashReturns = (empty($sessionIds) || !$minOpenedAt)
+        $cashReturns = empty($sessionIds)
             ? collect()
-            : \App\Models\SaleReturn::where('created_at', '>=', $minOpenedAt)
-                ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
-                ->where(function ($q) use ($userIds, $sessionIds) {
-                    $q->whereIn('user_id', $userIds)
-                      ->orWhereHas('sale', fn($sq) => $sq->whereIn('cashier_session_id', $sessionIds));
+            : \App\Models\SaleReturn::whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
+                ->where(function ($q) use ($sessionIds, $userIds, $minOpenedAt) {
+                    $q->whereIn('cashier_session_id', $sessionIds)
+                      ->orWhere(function ($legacy) use ($sessionIds, $userIds, $minOpenedAt) {
+                          $legacy->whereNull('cashier_session_id');
+                          if ($minOpenedAt) {
+                              $legacy->where('created_at', '>=', $minOpenedAt);
+                          }
+                          $legacy->where(function ($sub) use ($userIds, $sessionIds) {
+                              $sub->whereIn('user_id', $userIds)
+                                  ->orWhereHas('sale', fn($sq) => $sq->whereIn('cashier_session_id', $sessionIds));
+                          });
+                      });
                 })
                 ->with('sale:id,cashier_session_id')
-                ->get(['id', 'sale_id', 'user_id', 'total_refund_amount', 'created_at']);
+                ->get(['id', 'sale_id', 'user_id', 'cashier_session_id', 'total_refund_amount', 'created_at']);
 
         $activeCashiers = $openSessions->map(function ($session) use ($salesBySession, $expensesBySession, $cashReturns) {
             $sales = $salesBySession->get($session->id, collect());
@@ -322,6 +355,9 @@ class ReportController extends Controller
             $totalExpenses = (float) ($expensesBySession->get($session->id, 0));
             $totalReturns = (float) $cashReturns
                 ->filter(function ($ret) use ($session) {
+                    if ($ret->cashier_session_id !== null) {
+                        return (int) $ret->cashier_session_id === (int) $session->id;
+                    }
                     $belongsToSession = ((int) $ret->user_id === (int) $session->user_id)
                         || ((int) ($ret->sale?->cashier_session_id ?? 0) === (int) $session->id);
                     return $belongsToSession && (!$session->opened_at || $ret->created_at >= $session->opened_at);
@@ -355,6 +391,10 @@ class ReportController extends Controller
     }
     public function cashFlow(Request $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint laporan hanya tersedia untuk akun toko.');
+        }
+
         $validated = $request->validate([
             'start_date' => 'nullable|date',
             'end_date'   => array_filter([
@@ -385,6 +425,11 @@ class ReportController extends Controller
     }
     public function finishedGoodsInflow(Request $request)
     {
+        $storeId = $request->user()?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Endpoint laporan hanya tersedia untuk akun toko.');
+        }
+
         $validated = $request->validate([
             'start_date' => 'nullable|date',
             'end_date'   => array_filter([
@@ -394,18 +439,20 @@ class ReportController extends Controller
             ]),
         ]);
 
-        $startDate = $request->filled('start_date') ? $validated['start_date'] : null;
-        $endDate = $request->filled('end_date') ? $validated['end_date'] : null;
+        $startDate = $request->filled('start_date') ? Carbon::parse($validated['start_date'])->toDateString() : null;
+        $endDate = $request->filled('end_date') ? Carbon::parse($validated['end_date'])->toDateString() : null;
+        $startDateTime = $startDate !== null ? $startDate . ' 00:00:00' : null;
+        $endDateTime = $endDate !== null ? $endDate . ' 23:59:59' : null;
 
         // 1. Ambil data dari Produksi Internal
         $productionQuery = Production::where('status', 'completed')
-            ->with('product:id,name');
+            ->with(['product' => fn ($q) => $q->withTrashed()->select('id', 'name')]);
 
-        if ($startDate !== null) {
-            $productionQuery->where('updated_at', '>=', $startDate . ' 00:00:00');
+        if ($startDateTime !== null) {
+            $productionQuery->where('updated_at', '>=', $startDateTime);
         }
-        if ($endDate !== null) {
-            $productionQuery->where('updated_at', '<=', $endDate . ' 23:59:59');
+        if ($endDateTime !== null) {
+            $productionQuery->where('updated_at', '<=', $endDateTime);
         }
 
         $fromProduction = $productionQuery
@@ -422,31 +469,82 @@ class ReportController extends Controller
                 ];
             });
 
-        // 2. Ambil data dari Pembelian Produk Jadi
-        $fromPurchase = ProductPlanningDetail::where('purchasable_type', Product::class)
-            ->whereHas('productPlanning', function ($query) use ($startDate, $endDate) {
-                $query->where('status', 'completed');
-                if ($startDate !== null) {
-                    $query->where('updated_at', '>=', $startDate . ' 00:00:00');
-                }
-                if ($endDate !== null) {
-                    $query->where('updated_at', '<=', $endDate . ' 23:59:59');
-                }
-            })
-            ->with(['purchasable:id,name', 'productPlanning:id,planning_number,notes,updated_at'])
-            ->get()
-            ->map(function ($item) {
-                $receivedAt = ($item->productPlanning?->updated_at ?? $item->updated_at)?->toIso8601String();
-                return [
-                    'date' => $receivedAt,
-                    'created_at' => $receivedAt,
-                    'product_name' => $item->purchasable?->name ?? 'Produk Dihapus',
-                    'quantity' => (int) $item->quantity,
-                    'source' => 'Pembelian Langsung',
-                    'reference_id' => $item->productPlanning?->planning_number ?? '',
-                    'notes' => $item->productPlanning?->notes ?: ($item->productPlanning?->planning_number ?? '-'),
-                ];
+        // 2. Ambil data dari Pembelian Produk Jadi (gunakan timestamp immutable StockMovement IN agar pelunasan/retur tidak menggeser tanggal barang masuk)
+        $purchaseQuery = ProductPlanningDetail::where('purchasable_type', Product::class)
+            ->whereHas('productPlanning', fn ($query) => $query->where('status', 'completed'))
+            ->with([
+                'purchasable' => fn (MorphTo $morphTo) => $morphTo->constrain([
+                    Product::class => fn ($q) => $q->withTrashed()->select('id', 'name'),
+                ]),
+                'productPlanning:id,planning_number,notes,updated_at',
+            ]);
+
+        if ($startDateTime !== null || $endDateTime !== null) {
+            $purchaseQuery->where(function ($q) use ($storeId, $startDateTime, $endDateTime) {
+                $q->whereExists(function ($sub) use ($storeId, $startDateTime, $endDateTime) {
+                    $sub->select(DB::raw(1))
+                        ->from('stock_movements')
+                        ->where('stock_movements.store_id', $storeId)
+                        ->whereColumn('stock_movements.sourceable_id', 'product_planning_details.product_planning_id')
+                        ->where('stock_movements.sourceable_type', ProductPlanning::class)
+                        ->whereColumn('stock_movements.stockable_id', 'product_planning_details.purchasable_id')
+                        ->where('stock_movements.stockable_type', Product::class)
+                        ->where('stock_movements.movement_type', 'IN');
+                    if ($startDateTime !== null) {
+                        $sub->where('stock_movements.created_at', '>=', $startDateTime);
+                    }
+                    if ($endDateTime !== null) {
+                        $sub->where('stock_movements.created_at', '<=', $endDateTime);
+                    }
+                })->orWhere(function ($fallback) use ($storeId, $startDateTime, $endDateTime) {
+                    $fallback->whereNotExists(function ($sub) use ($storeId) {
+                        $sub->select(DB::raw(1))
+                            ->from('stock_movements')
+                            ->where('stock_movements.store_id', $storeId)
+                            ->whereColumn('stock_movements.sourceable_id', 'product_planning_details.product_planning_id')
+                            ->where('stock_movements.sourceable_type', ProductPlanning::class)
+                            ->whereColumn('stock_movements.stockable_id', 'product_planning_details.purchasable_id')
+                            ->where('stock_movements.stockable_type', Product::class)
+                            ->where('stock_movements.movement_type', 'IN');
+                    })->whereHas('productPlanning', function ($pq) use ($startDateTime, $endDateTime) {
+                        if ($startDateTime !== null) {
+                            $pq->where('updated_at', '>=', $startDateTime);
+                        }
+                        if ($endDateTime !== null) {
+                            $pq->where('updated_at', '<=', $endDateTime);
+                        }
+                    });
+                });
             });
+        }
+
+        $purchaseDetails = $purchaseQuery->get();
+        $planIds = $purchaseDetails->pluck('product_planning_id')->unique()->values()->all();
+        $inMovementsByKey = empty($planIds)
+            ? collect()
+            : StockMovement::where('sourceable_type', ProductPlanning::class)
+                ->whereIn('sourceable_id', $planIds)
+                ->where('stockable_type', Product::class)
+                ->where('movement_type', 'IN')
+                ->orderBy('created_at', 'asc')
+                ->get(['sourceable_id', 'stockable_id', 'created_at'])
+                ->groupBy(fn ($m) => $m->sourceable_id . ':' . $m->stockable_id)
+                ->map(fn ($group) => $group->first()->created_at);
+
+        $fromPurchase = $purchaseDetails->map(function ($item) use ($inMovementsByKey) {
+            $key = $item->product_planning_id . ':' . $item->purchasable_id;
+            $receivedAtCarbon = $inMovementsByKey->get($key) ?? $item->productPlanning?->updated_at ?? $item->updated_at;
+            $receivedAt = $receivedAtCarbon?->toIso8601String();
+            return [
+                'date' => $receivedAt,
+                'created_at' => $receivedAt,
+                'product_name' => $item->purchasable?->name ?? 'Produk Dihapus',
+                'quantity' => (int) $item->quantity,
+                'source' => 'Pembelian Langsung',
+                'reference_id' => $item->productPlanning?->planning_number ?? '',
+                'notes' => $item->productPlanning?->notes ?: ($item->productPlanning?->planning_number ?? '-'),
+            ];
+        });
 
         // 3. Gabungkan kedua hasil dan urutkan berdasarkan tanggal
         $reportData = collect($fromProduction)->concat($fromPurchase)->sortByDesc('date')->values();
@@ -455,6 +553,10 @@ class ReportController extends Controller
     }
     public function productionsReport(Request $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Endpoint laporan hanya tersedia untuk akun toko.');
+        }
+
         $validated = $request->validate([
             'start_date' => 'nullable|date',
             'end_date'   => array_filter([
@@ -462,16 +564,17 @@ class ReportController extends Controller
                 'date',
                 $request->filled('start_date') ? 'after_or_equal:start_date' : null,
             ]),
+            'per_page'   => 'nullable|integer|min:1|max:100',
         ]);
 
-        $perPage = min(max((int) $request->input('per_page', 20), 1), 100);
+        $perPage = (int) ($validated['per_page'] ?? 20);
         $query = Production::with(['product:id,name', 'materials.material:id,name']);
 
         if ($request->filled('start_date')) {
-            $query->where('created_at', '>=', $validated['start_date'] . ' 00:00:00');
+            $query->where('created_at', '>=', Carbon::parse($validated['start_date'])->toDateString() . ' 00:00:00');
         }
         if ($request->filled('end_date')) {
-            $query->where('created_at', '<=', $validated['end_date'] . ' 23:59:59');
+            $query->where('created_at', '<=', Carbon::parse($validated['end_date'])->toDateString() . ' 23:59:59');
         }
 
         $productions = $query->latest()->paginate($perPage);
@@ -488,7 +591,7 @@ class ReportController extends Controller
             'date' => 'required|date', // Neraca dihitung per tanggal tertentu
         ]);
 
-        $dateEnd = $validated['date'] . ' 23:59:59';
+        $dateEnd = Carbon::parse($validated['date'])->toDateString() . ' 23:59:59';
 
         $accounts = Account::select(
             'id',
@@ -555,10 +658,11 @@ class ReportController extends Controller
     public function generalLedger(Request $request)
     {
         $storeId = $request->user()?->store_id;
-        $accountExists = Rule::exists('accounts', 'id');
-        if (!empty($storeId)) {
-            $accountExists->where(fn ($q) => $q->where('store_id', $storeId));
+        if (empty($storeId)) {
+            abort(403, 'Endpoint laporan hanya tersedia untuk akun toko.');
         }
+
+        $accountExists = Rule::exists('accounts', 'id')->where(fn ($q) => $q->where('store_id', $storeId));
 
         $validated = $request->validate([
             'start_date' => 'nullable|date',
@@ -568,10 +672,13 @@ class ReportController extends Controller
                 $request->filled('start_date') ? 'after_or_equal:start_date' : null,
             ]),
             'account_id' => ['nullable', 'integer', $accountExists], // Filter opsional
+            'per_page'   => 'nullable|integer|min:1|max:100',
         ]);
 
         $query = JournalEntry::with('account:id,name,type,code') // Ambil kode, nama, dan tipe akun
-            ->latest();
+            ->orderBy('date', 'desc')
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc');
 
         if ($request->filled('start_date')) {
             $query->where('date', '>=', Carbon::parse($validated['start_date'])->toDateString());
@@ -590,12 +697,12 @@ class ReportController extends Controller
             ->selectRaw('COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit')
             ->first();
 
-        $perPage = min(max((int) $request->input('per_page', 50), 1), 100);
+        $perPage = (int) ($validated['per_page'] ?? 50);
         $ledger = $query->paginate($perPage);
         
         $response = $ledger->toArray();
-        $response['total_debit'] = $totals->total_debit ?? 0;
-        $response['total_credit'] = $totals->total_credit ?? 0;
+        $response['total_debit'] = (float) ($totals->total_debit ?? 0);
+        $response['total_credit'] = (float) ($totals->total_credit ?? 0);
 
         return response()->json($response);
     }

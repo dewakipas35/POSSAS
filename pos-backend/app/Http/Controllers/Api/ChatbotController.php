@@ -15,7 +15,10 @@ class ChatbotController extends Controller
     {
         $validated = $request->validate([
             'message' => 'required|string|max:1000',
-            'history' => 'nullable|array'
+            'history' => 'nullable|array|max:20',
+            'history.*' => 'required|array',
+            'history.*.role' => 'required|string|in:user,model',
+            'history.*.text' => 'required|string|max:2000',
         ]);
 
         $user = Auth::user();
@@ -23,8 +26,6 @@ class ChatbotController extends Controller
         if (empty($storeId)) {
             abort(403, 'Asisten AI hanya tersedia untuk akun toko.');
         }
-
-        $question = strtolower($validated['message']);
 
         // ==========================================
         // 1. INFORMASI & PENGATURAN TOKO
@@ -36,7 +37,7 @@ class ChatbotController extends Controller
         $storePhone = $settings['store_phone'] ?? $store?->phone ?? '-';
         $taxRate = ($store && $store->tax_rate_percent !== null)
             ? (float) $store->tax_rate_percent
-            : (float) ($settings['tax_rate'] ?? 0);
+            : (float) ($settings['tax_rate_percent'] ?? $settings['ppn_percentage'] ?? $settings['tax_rate'] ?? 0);
 
         // ==========================================
         // 2. BUKU BESAR & LAPORAN LABA RUGI OPERASIONAL
@@ -430,7 +431,7 @@ PEDOMAN ANALISIS & KONSULTASI BISNIS EKSEKUTIF (EXECUTIVE INTELLIGENCE):
    - Dilarang membocorkan detail teknis kodingan (seperti PHP, Laravel, database queries, API key, port).";
 
                 // Susun riwayat chat
-                $history = $request->input('history', []);
+                $history = $validated['history'] ?? [];
                 $contents = [];
                 
                 foreach ($history as $msg) {
@@ -442,25 +443,23 @@ PEDOMAN ANALISIS & KONSULTASI BISNIS EKSEKUTIF (EXECUTIVE INTELLIGENCE):
                     }
                 }
                 
-                // Masukkan pertanyaan saat ini
+                // Masukkan pertanyaan asli saat ini (tanpa lowercase)
                 $contents[] = [
                     'role' => 'user',
-                    'parts' => [['text' => $question]]
+                    'parts' => [['text' => $validated['message']]]
                 ];
-
-                // Sisipkan Sistem Prompt di pesan pertama agar konteks terbawa kuat
-                if (count($contents) > 0) {
-                    $contents[0]['parts'][0]['text'] = "INFORMASI SISTEM & DATABASE TOKO LENGKAP:\n" . $systemPrompt . "\n\nPESAN USER:\n" . $contents[0]['parts'][0]['text'];
-                }
 
                 $modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.7-flash'];
                 $aiText = null;
 
                 foreach ($modelsToTry as $modelName) {
-                    $response = Http::timeout(60)
+                    $response = Http::timeout(15)
                         ->withHeaders(['x-goog-api-key' => $apiKey])
                         ->post("https://generativelanguage.googleapis.com/v1beta/models/{$modelName}:generateContent", [
-                            'contents' => $contents
+                            'system_instruction' => [
+                                'parts' => [['text' => $systemPrompt]],
+                            ],
+                            'contents' => $contents,
                         ]);
 
                     if ($response->successful()) {
@@ -476,7 +475,7 @@ PEDOMAN ANALISIS & KONSULTASI BISNIS EKSEKUTIF (EXECUTIVE INTELLIGENCE):
                 return response()->json([
                     'reply' => 'Mohon maaf, layanan AI sedang tidak tersedia saat ini. Silakan coba beberapa saat lagi.'
                 ]);
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 Log::error('Gemini API Exception: ' . $e->getMessage());
                 return response()->json([
                     'reply' => 'Mohon maaf, layanan AI sedang tidak tersedia saat ini. Silakan coba beberapa saat lagi.'
