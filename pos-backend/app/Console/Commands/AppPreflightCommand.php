@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Setting;
+use App\Support\DatabaseVersionChecker;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Schema;
 
@@ -12,7 +13,7 @@ class AppPreflightCommand extends Command
 
     protected $description = 'Periksa kesiapan konfigurasi keamanan sebelum deploy ke staging/production.';
 
-    public function handle(): int
+    public function handle(DatabaseVersionChecker $dbVersionChecker): int
     {
         $failures = [];
         $warnings = [];
@@ -144,6 +145,37 @@ class AppPreflightCommand extends Command
                 } else {
                     $warnings[] = 'REVERB_APP_SECRET masih kosong atau menggunakan nilai default; ganti sebelum production.';
                 }
+            }
+        }
+
+        // 12. Versi server database via SELECT VERSION() (hanya mysql/mariadb; lewati sqlite/testing)
+        $dbDriver = $dbVersionChecker->getDriverName();
+        if (!$isTesting && in_array($dbDriver, ['mysql', 'mariadb'], true)) {
+            $allowOldDb = (bool) config('app.preflight_allow_old_db', false);
+
+            try {
+                $rawVersion = $dbVersionChecker->getServerVersion();
+            } catch (\Throwable $e) {
+                $rawVersion = null;
+                $failures[] = 'Gagal memeriksa versi server database melalui SELECT VERSION(): ' . $e->getMessage();
+            }
+
+            if ($rawVersion !== null) {
+                $eval = $dbVersionChecker->evaluate($rawVersion);
+                if (!$eval['supported']) {
+                    $detectedDisplay = $eval['detected_version'] !== null
+                        ? "{$eval['engine']} {$eval['detected_version']} (raw: {$eval['raw_version']})"
+                        : $eval['raw_version'];
+                    $versionMsg = "Versi server database terlalu lama: terdeteksi {$detectedDisplay}, minimum yang didukung adalah {$eval['engine']} {$eval['minimum_version']} (MySQL >= 8.0 atau MariaDB >= 10.6).";
+
+                    if ($allowOldDb) {
+                        $warnings[] = "PREFLIGHT_ALLOW_OLD_DB=true aktif (khusus dev) — {$versionMsg}";
+                    } else {
+                        $failures[] = "{$versionMsg} Upgrade server database atau set PREFLIGHT_ALLOW_OLD_DB=true khusus lingkungan dev.";
+                    }
+                }
+            } elseif (empty($failures) || !str_contains((string) end($failures), 'SELECT VERSION()')) {
+                $failures[] = 'Gagal membaca versi server database dari SELECT VERSION() (hasil kosong).';
             }
         }
 

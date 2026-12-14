@@ -69,6 +69,8 @@ return [
 
     'db_query_logging' => filter_var(env('DB_QUERY_LOGGING', false), FILTER_VALIDATE_BOOLEAN),
 
+    'preflight_allow_old_db' => filter_var(env('PREFLIGHT_ALLOW_OLD_DB', false), FILTER_VALIDATE_BOOLEAN),
+
     /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration

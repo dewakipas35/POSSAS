@@ -58,6 +58,8 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 
 ## Deployment & Data Migration Guide (POSSAS)
 
+> **Peluncuran baru (database kosong)?** Ikuti panduan lengkap pada **[docs/LAUNCH-CHECKLIST.md](../docs/LAUNCH-CHECKLIST.md)** (prasyarat `.env`, urutan deploy, pembuatan akun Developer via `php artisan app:create-developer`, `app:preflight`, smoke test 15 menit pertama, dan prosedur pasca-transaksi).
+
 Urutan wajib saat deploy ke server staging/production yang sudah memiliki data lama (sebelum `APP_TIMEZONE=Asia/Jakarta` dan snapshot biaya platform):
 
 1. **Backup penuh database** sebelum melakukan perubahan apa pun.
