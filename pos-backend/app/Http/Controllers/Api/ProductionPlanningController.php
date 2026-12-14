@@ -129,9 +129,10 @@ class ProductionPlanningController extends Controller
                 abort(422, 'Produk hasil produksi sudah dihapus atau tidak ditemukan pada toko ini.');
             }
 
-            // 1. Validasi & kurangi stok bahan baku, sekaligus hitung ulang biaya produksi aktual berdasarkan harga bahan baku terkini
+            // 1. Validasi & kurangi stok bahan baku dalam urutan material_id deterministik (cegah deadlock AB-BA)
             $actualTotalCost = 0.0;
-            foreach ($prod->materials as $materialRelation) {
+            $sortedMaterials = $prod->materials->sortBy('material_id');
+            foreach ($sortedMaterials as $materialRelation) {
                 $materialQuery = Material::withoutGlobalScopes()->lockForUpdate();
                 if (!empty($storeId)) {
                     $materialQuery->where('store_id', $storeId);
@@ -232,7 +233,7 @@ class ProductionPlanningController extends Controller
             }
 
             return $prod;
-        });
+        }, 3);
 
         StoreBroadcaster::dispatchMany($production->store_id, [
             [StoreBroadcaster::EVENT_STOCK_UPDATED, 'productions', 'completed', $production->id],

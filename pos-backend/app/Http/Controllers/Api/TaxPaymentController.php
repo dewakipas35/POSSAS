@@ -87,9 +87,24 @@ class TaxPaymentController extends Controller
                 ->get()
                 ->groupBy('description');
 
-        $history = $debitEntries->map(function ($entry) use ($pairEntries) {
-            $pairEntry = $pairEntries->get($entry->description, collect())
-                ->first(fn ($candidate) => $candidate->id !== $entry->id && (float) $candidate->credit == (float) $entry->debit);
+        $usedPairIds = [];
+        $history = $debitEntries->map(function ($entry) use ($pairEntries, &$usedPairIds) {
+            $candidates = $pairEntries->get($entry->description, collect())
+                ->filter(fn ($candidate) => $candidate->id !== $entry->id
+                    && !isset($usedPairIds[$candidate->id])
+                    && abs((float) $candidate->credit - (float) $entry->debit) < 0.01);
+
+            // Prioritaskan pasangan yang dibuat tepat setelah debit dalam transaksi yang sama (id terdekat)
+            $pairEntry = $candidates
+                ->sortBy(fn ($candidate) => [
+                    ((string) $candidate->date === (string) $entry->date) ? 0 : 1,
+                    abs((int) $candidate->id - (int) $entry->id),
+                ])
+                ->first();
+
+            if ($pairEntry) {
+                $usedPairIds[$pairEntry->id] = true;
+            }
 
             return [
                 'id' => $entry->id,

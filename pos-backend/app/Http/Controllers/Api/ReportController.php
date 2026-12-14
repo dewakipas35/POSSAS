@@ -302,23 +302,30 @@ class ReportController extends Controller
                 ->pluck('total_amount', 'cashier_session_id');
 
         $minOpenedAt = $openSessions->min('opened_at');
-        $returnsByUser = (empty($userIds) || !$minOpenedAt)
+        $cashReturns = (empty($sessionIds) || !$minOpenedAt)
             ? collect()
-            : \App\Models\SaleReturn::whereIn('user_id', $userIds)
-                ->where('created_at', '>=', $minOpenedAt)
+            : \App\Models\SaleReturn::where('created_at', '>=', $minOpenedAt)
                 ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
-                ->get(['id', 'user_id', 'total_refund_amount', 'created_at'])
-                ->groupBy('user_id');
+                ->where(function ($q) use ($userIds, $sessionIds) {
+                    $q->whereIn('user_id', $userIds)
+                      ->orWhereHas('sale', fn($sq) => $sq->whereIn('cashier_session_id', $sessionIds));
+                })
+                ->with('sale:id,cashier_session_id')
+                ->get(['id', 'sale_id', 'user_id', 'total_refund_amount', 'created_at']);
 
-        $activeCashiers = $openSessions->map(function ($session) use ($salesBySession, $expensesBySession, $returnsByUser) {
+        $activeCashiers = $openSessions->map(function ($session) use ($salesBySession, $expensesBySession, $cashReturns) {
             $sales = $salesBySession->get($session->id, collect());
             $totalSales = (float) $sales->sum(fn($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
             $totalTransactions = $sales->count();
             $totalCashSales = (float) $sales->filter(fn($sale) => $sale->paymentMethod?->isCash() ?? false)
                 ->sum(fn($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
             $totalExpenses = (float) ($expensesBySession->get($session->id, 0));
-            $totalReturns = (float) $returnsByUser->get($session->user_id, collect())
-                ->filter(fn($ret) => !$session->opened_at || $ret->created_at >= $session->opened_at)
+            $totalReturns = (float) $cashReturns
+                ->filter(function ($ret) use ($session) {
+                    $belongsToSession = ((int) $ret->user_id === (int) $session->user_id)
+                        || ((int) ($ret->sale?->cashier_session_id ?? 0) === (int) $session->id);
+                    return $belongsToSession && (!$session->opened_at || $ret->created_at >= $session->opened_at);
+                })
                 ->sum('total_refund_amount');
             $expectedCash = (float) ($session->opening_balance + $totalCashSales - $totalExpenses - $totalReturns);
 
@@ -426,12 +433,13 @@ class ReportController extends Controller
                     $query->where('updated_at', '<=', $endDate . ' 23:59:59');
                 }
             })
-            ->with(['purchasable:id,name', 'productPlanning:id,planning_number,notes'])
+            ->with(['purchasable:id,name', 'productPlanning:id,planning_number,notes,updated_at'])
             ->get()
             ->map(function ($item) {
+                $receivedAt = ($item->productPlanning?->updated_at ?? $item->updated_at)?->toIso8601String();
                 return [
-                    'date' => $item->updated_at?->toIso8601String(),
-                    'created_at' => $item->updated_at?->toIso8601String(),
+                    'date' => $receivedAt,
+                    'created_at' => $receivedAt,
                     'product_name' => $item->purchasable?->name ?? 'Produk Dihapus',
                     'quantity' => (int) $item->quantity,
                     'source' => 'Pembelian Langsung',
@@ -472,6 +480,10 @@ class ReportController extends Controller
     }
     public function balanceSheet(Request $request)
     {
+        if (empty($request->user()?->store_id)) {
+            abort(403, 'Laporan neraca hanya tersedia dalam konteks toko yang aktif.');
+        }
+
         $validated = $request->validate([
             'date' => 'required|date', // Neraca dihitung per tanggal tertentu
         ]);

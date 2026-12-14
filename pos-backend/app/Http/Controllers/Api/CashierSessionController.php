@@ -104,15 +104,18 @@ class CashierSessionController extends Controller
                 ->pluck('total_amount', 'cashier_session_id');
 
         $minOpenedAt = $collection->min('opened_at');
-        $returnsByUser = (empty($userIds) || !$minOpenedAt)
+        $cashReturns = (empty($sessionIds) || !$minOpenedAt)
             ? collect()
-            : SaleReturn::whereIn('user_id', $userIds)
-                ->where('created_at', '>=', $minOpenedAt)
+            : SaleReturn::where('created_at', '>=', $minOpenedAt)
                 ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
-                ->get(['id', 'user_id', 'total_refund_amount', 'created_at'])
-                ->groupBy('user_id');
+                ->where(function ($q) use ($userIds, $sessionIds) {
+                    $q->whereIn('user_id', $userIds)
+                      ->orWhereHas('sale', fn($sq) => $sq->whereIn('cashier_session_id', $sessionIds));
+                })
+                ->with('sale:id,cashier_session_id')
+                ->get(['id', 'sale_id', 'user_id', 'total_refund_amount', 'created_at']);
 
-        $collection->transform(function ($session) use ($salesBySession, $expensesBySession, $returnsByUser) {
+        $collection->transform(function ($session) use ($salesBySession, $expensesBySession, $cashReturns) {
             $sales = $salesBySession->get($session->id, collect());
             $totalSales = (float) $sales->sum(fn ($sale) => max(0.0, (float) $sale->final_amount - (float) ($sale->gateway_refunded_amount ?? 0)));
             $totalTransactions = $sales->count();
@@ -125,8 +128,13 @@ class CashierSessionController extends Controller
             
             $totalExpenses = (float) ($expensesBySession->get($session->id, 0));
             
-            $totalReturns = (float) $returnsByUser->get($session->user_id, collect())
+            $totalReturns = (float) $cashReturns
                 ->filter(function ($ret) use ($session) {
+                    $belongsToSession = ((int) $ret->user_id === (int) $session->user_id)
+                        || ((int) ($ret->sale?->cashier_session_id ?? 0) === (int) $session->id);
+                    if (!$belongsToSession) {
+                        return false;
+                    }
                     if ($session->opened_at && $ret->created_at < $session->opened_at) {
                         return false;
                     }
@@ -247,12 +255,15 @@ class CashierSessionController extends Controller
         })->sum('amount');
         
         // Fix: Kurangi uang laci HANYA jika kasir memberikan Refund/Retur dari penjualan tunai selama sesi ini
-        $totalReturns = \App\Models\SaleReturn::where('user_id', $session->user_id)
-            ->where('created_at', '>=', $session->opened_at)
+        $totalReturns = \App\Models\SaleReturn::where('created_at', '>=', $session->opened_at)
             ->where(function($query) use ($session) {
                 if ($session->closed_at) {
                     $query->where('created_at', '<=', $session->closed_at);
                 }
+            })
+            ->where(function ($query) use ($session) {
+                $query->where('user_id', $session->user_id)
+                      ->orWhereHas('sale', fn($sq) => $sq->where('cashier_session_id', $session->id));
             })
             ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
             ->sum('total_refund_amount');
@@ -330,13 +341,16 @@ class CashierSessionController extends Controller
                 $q->where('code', '1101');
             })->sum('amount');
 
-            // Hanya kurangi dengan total retur dari transaksi tunai (cash)
-            $totalReturns = (float) \App\Models\SaleReturn::where('user_id', $lockedSession->user_id)
-                ->where('created_at', '>=', $lockedSession->opened_at)
+            // Hanya kurangi dengan total retur dari transaksi tunai (cash) milik kasir atau sesi kasir ini
+            $totalReturns = (float) \App\Models\SaleReturn::where('created_at', '>=', $lockedSession->opened_at)
                 ->where(function ($query) use ($lockedSession) {
                     if ($lockedSession->closed_at) {
                         $query->where('created_at', '<=', $lockedSession->closed_at);
                     }
+                })
+                ->where(function ($query) use ($lockedSession) {
+                    $query->where('user_id', $lockedSession->user_id)
+                          ->orWhereHas('sale', fn($sq) => $sq->where('cashier_session_id', $lockedSession->id));
                 })
                 ->whereHas('sale.paymentMethod', fn($q) => $q->where('type', 'cash'))
                 ->sum('total_refund_amount');

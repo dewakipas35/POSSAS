@@ -63,50 +63,88 @@ class PurchaseReturnController extends Controller
                 abort(422, 'Retur hanya bisa dilakukan untuk PO yang sudah diterima (completed).');
             }
 
-            $totalReturnAmount = 0;
-            $itemsToReturn = [];
-
+            // Validasi eksistensi detail & urutkan berdasarkan (purchasable_type, purchasable_id) sebelum lockForUpdate (cegah deadlock AB-BA)
+            $resolvedItems = [];
             foreach ($request->items as $item) {
-                // Cari detail PO berdasarkan ID
                 $detail = $plan->details->firstWhere('id', $item['detail_id']);
                 if (!$detail) {
                     abort(422, "Detail PO dengan ID {$item['detail_id']} tidak ditemukan dalam PO ini.");
                 }
+                $resolvedItems[] = [
+                    'detail' => $detail,
+                    'quantity' => (float) $item['quantity'],
+                ];
+            }
+            usort($resolvedItems, function (array $a, array $b) {
+                $keyA = $a['detail']->purchasable_type . ':' . str_pad((string) $a['detail']->purchasable_id, 12, '0', STR_PAD_LEFT);
+                $keyB = $b['detail']->purchasable_type . ':' . str_pad((string) $b['detail']->purchasable_id, 12, '0', STR_PAD_LEFT);
+                return $keyA <=> $keyB;
+            });
 
-                // Hitung total yang sudah pernah diretur untuk item ini
-                $alreadyReturned = \App\Models\PurchaseReturnDetail::whereHas('purchaseReturn', function ($q) use ($plan) {
+            $priorReturnedAmount = round((float) PurchaseReturn::where('product_planning_id', $plan->id)->sum('total_amount'), 2);
+            $totalReturnAmount = 0.0;
+            $itemsToReturn = [];
+            $pendingQtyByItem = [];
+
+            foreach ($resolvedItems as $resolved) {
+                $detail = $resolved['detail'];
+                $qty = $resolved['quantity'];
+                $itemKey = $detail->purchasable_type . ':' . $detail->purchasable_id;
+
+                // Hitung total yang sudah pernah diretur + total kuantitas pembelian untuk item ini dalam PO
+                $alreadyReturned = (float) \App\Models\PurchaseReturnDetail::whereHas('purchaseReturn', function ($q) use ($plan) {
                     $q->where('product_planning_id', $plan->id)->whereNull('deleted_at');
                 })
                 ->where('returnable_id', $detail->purchasable_id)
                 ->where('returnable_type', $detail->purchasable_type)
                 ->sum('quantity');
 
-                $maxReturnable = $detail->quantity - $alreadyReturned;
+                $totalPurchasedForItem = (float) $plan->details
+                    ->where('purchasable_id', $detail->purchasable_id)
+                    ->where('purchasable_type', $detail->purchasable_type)
+                    ->sum('quantity');
 
-                if ($item['quantity'] > $maxReturnable) {
+                $pendingForItem = (float) ($pendingQtyByItem[$itemKey] ?? 0.0);
+                $maxReturnable = round(max(0.0, $totalPurchasedForItem - $alreadyReturned - $pendingForItem), 4);
+                $lineCap = round((float) $detail->quantity, 4);
+
+                if ($qty > $maxReturnable + 0.00001 || $qty > $lineCap + 0.00001) {
                     $itemName = $detail->purchasable->name ?? 'Item';
-                    abort(422, "Jumlah retur untuk '{$itemName}' melebihi batas pembelian. Maksimal: {$maxReturnable}.");
+                    $effectiveMax = min($maxReturnable, $lineCap);
+                    abort(422, "Jumlah retur untuk '{$itemName}' melebihi batas pembelian. Maksimal: {$effectiveMax}.");
                 }
 
                 // Verifikasi stok fisik saat ini mencukupi (barang belum terjual habis ke pelanggan)
                 $modelClass = $detail->purchasable_type;
                 $stockItem = $modelClass::lockForUpdate()->find($detail->purchasable_id);
-                if (!$stockItem || $stockItem->stock < $item['quantity']) {
+                if (!$stockItem || (float) $stockItem->stock + 0.00001 < ($qty + $pendingForItem)) {
                     $available = $stockItem ? $stockItem->stock : 0;
                     $itemName = $detail->purchasable->name ?? 'Item';
-                    abort(422, "Stok fisik '{$itemName}' tidak mencukupi untuk diretur ke supplier (Sisa stok di toko/gudang: {$available}, Ingin diretur: {$item['quantity']}).");
+                    abort(422, "Stok fisik '{$itemName}' tidak mencukupi untuk diretur ke supplier (Sisa stok di toko/gudang: {$available}, Ingin diretur: {$qty}).");
                 }
 
-                $subtotal = $item['quantity'] * $detail->price_per_unit;
-                $totalReturnAmount += $subtotal;
+                $pendingQtyByItem[$itemKey] = round($pendingForItem + $qty, 4);
+                $subtotal = round($qty * (float) $detail->price_per_unit, 2);
+                $totalReturnAmount = round($totalReturnAmount + $subtotal, 2);
 
                 $itemsToReturn[] = [
                     'purchasable_id'   => $detail->purchasable_id,
                     'purchasable_type' => $detail->purchasable_type,
-                    'quantity'         => $item['quantity'],
+                    'quantity'         => $qty,
                     'price_per_unit'   => $detail->price_per_unit,
                     'subtotal'         => $subtotal,
                 ];
+            }
+
+            // Clamp selisih pembulatan kecil (<= Rp 1) saat seluruh kuantitas PO telah diretur habis agar hutang 2101 tepat Rp 0
+            $totalPurchasedQty = (float) $plan->details->sum('quantity');
+            $totalPreviouslyReturnedQty = (float) \App\Models\PurchaseReturnDetail::whereHas('purchaseReturn', function ($q) use ($plan) {
+                $q->where('product_planning_id', $plan->id)->whereNull('deleted_at');
+            })->sum('quantity');
+            $thisReturnQty = (float) collect($itemsToReturn)->sum('quantity');
+            $remainingPoAmount = round(max(0.0, (float) $plan->total_amount - $priorReturnedAmount), 2);
+            if (($totalPreviouslyReturnedQty + $thisReturnQty) >= ($totalPurchasedQty - 0.0001) && abs($totalReturnAmount - $remainingPoAmount) <= 1.0) {
+                $totalReturnAmount = $remainingPoAmount;
             }
 
             // Buat record PurchaseReturn
@@ -129,11 +167,11 @@ class PurchaseReturnController extends Controller
                     'subtotal'        => $itemData['subtotal'],
                 ]);
 
-                // Kurangi stok (dengan lock untuk cegah race condition)
+                // Kurangi stok (baris sudah dikunci dengan lockForUpdate dalam urutan deterministik)
                 $modelClass = $itemData['purchasable_type'];
                 $stockItem = $modelClass::lockForUpdate()->find($itemData['purchasable_id']);
                 if ($stockItem) {
-                    $stockItem->stock -= $itemData['quantity'];
+                    $stockItem->stock = round((float) $stockItem->stock - $itemData['quantity'], 4);
                     $stockItem->save();
 
                     // Catat stock movement keluar
@@ -149,83 +187,87 @@ class PurchaseReturnController extends Controller
                 }
             }
 
-            // ─── Jurnal Akuntansi ───────────────────────────────────────────────────
-            // Kredit Persediaan (1103) — stok berkurang (wajib berasal dari toko PO)
-            $stockAccount = Account::withoutGlobalScopes()
-                ->where('store_id', $plan->store_id)
-                ->where('code', '1103')
-                ->firstOrFail();
-
-            JournalEntry::create([
-                'store_id'        => $plan->store_id,
-                'account_id'      => $stockAccount->id,
-                'date'            => now(),
-                'debit'           => 0,
-                'credit'          => $totalReturnAmount,
-                'description'     => "Retur Pembelian #{$purchaseReturn->return_number} (PO: {$plan->planning_number})",
-                'journalable_id'  => $purchaseReturn->id,
-                'journalable_type'=> PurchaseReturn::class,
-            ]);
-
-            if ($plan->payment_status === 'paid') {
-                // Sudah dibayar → kas masuk kembali (Debit Kas 1101 atau akun penerima yang dipilih)
-                $cashAccount = null;
-                if ($request->filled('account_id')) {
-                    $cashAccount = Account::withoutGlobalScopes()
-                        ->where('store_id', $plan->store_id)
-                        ->find($request->account_id);
-
-                    if (!$cashAccount || !$cashAccount->isLiquidCashOrBank()) {
-                        throw ValidationException::withMessages([
-                            'account_id' => ['Akun pengembalian kas harus berupa akun Kas atau Bank likuid yang valid milik toko aktif.'],
-                        ]);
-                    }
-                }
-                if (!$cashAccount) {
-                    $cashAccount = Account::withoutGlobalScopes()
-                        ->where('store_id', $plan->store_id)
-                        ->where('code', '1101')
-                        ->firstOrFail();
-                }
-
-                JournalEntry::create([
-                    'store_id'        => $plan->store_id,
-                    'account_id'      => $cashAccount->id,
-                    'date'            => now(),
-                    'debit'           => $totalReturnAmount,
-                    'credit'          => 0,
-                    'description'     => "Pengembalian Kas Retur Pembelian #{$purchaseReturn->return_number} (PO: {$plan->planning_number}) ke {$cashAccount->name}",
-                    'journalable_id'  => $purchaseReturn->id,
-                    'journalable_type'=> PurchaseReturn::class,
-                ]);
-            } else {
-                // Belum dibayar → kurangi hutang (Debit Hutang 2101)
-                $payableAccount = Account::withoutGlobalScopes()
+            // ─── Jurnal Akuntansi (lewati bila totalReturnAmount == 0) ───────────────────
+            if ($totalReturnAmount > 0) {
+                // Kredit Persediaan (1103) — stok berkurang (wajib berasal dari toko PO)
+                $stockAccount = Account::withoutGlobalScopes()
                     ->where('store_id', $plan->store_id)
-                    ->where('code', '2101')
+                    ->where('code', '1103')
                     ->firstOrFail();
 
                 JournalEntry::create([
                     'store_id'        => $plan->store_id,
-                    'account_id'      => $payableAccount->id,
+                    'account_id'      => $stockAccount->id,
                     'date'            => now(),
-                    'debit'           => $totalReturnAmount,
-                    'credit'          => 0,
-                    'description'     => "Pengurangan Hutang Retur Pembelian #{$purchaseReturn->return_number}",
+                    'debit'           => 0,
+                    'credit'          => $totalReturnAmount,
+                    'description'     => "Retur Pembelian #{$purchaseReturn->return_number} (PO: {$plan->planning_number})",
                     'journalable_id'  => $purchaseReturn->id,
                     'journalable_type'=> PurchaseReturn::class,
                 ]);
 
+                if ($plan->payment_status === 'paid') {
+                    // Sudah dibayar → kas masuk kembali (Debit Kas 1101 atau akun penerima yang dipilih)
+                    $cashAccount = null;
+                    if ($request->filled('account_id')) {
+                        $cashAccount = Account::withoutGlobalScopes()
+                            ->where('store_id', $plan->store_id)
+                            ->find($request->account_id);
+
+                        if (!$cashAccount || !$cashAccount->isLiquidCashOrBank()) {
+                            throw ValidationException::withMessages([
+                                'account_id' => ['Akun pengembalian kas harus berupa akun Kas atau Bank likuid yang valid milik toko aktif.'],
+                            ]);
+                        }
+                    }
+                    if (!$cashAccount) {
+                        $cashAccount = Account::withoutGlobalScopes()
+                            ->where('store_id', $plan->store_id)
+                            ->where('code', '1101')
+                            ->firstOrFail();
+                    }
+
+                    JournalEntry::create([
+                        'store_id'        => $plan->store_id,
+                        'account_id'      => $cashAccount->id,
+                        'date'            => now(),
+                        'debit'           => $totalReturnAmount,
+                        'credit'          => 0,
+                        'description'     => "Pengembalian Kas Retur Pembelian #{$purchaseReturn->return_number} (PO: {$plan->planning_number}) ke {$cashAccount->name}",
+                        'journalable_id'  => $purchaseReturn->id,
+                        'journalable_type'=> PurchaseReturn::class,
+                    ]);
+                } else {
+                    // Belum dibayar → kurangi hutang (Debit Hutang 2101)
+                    $payableAccount = Account::withoutGlobalScopes()
+                        ->where('store_id', $plan->store_id)
+                        ->where('code', '2101')
+                        ->firstOrFail();
+
+                    JournalEntry::create([
+                        'store_id'        => $plan->store_id,
+                        'account_id'      => $payableAccount->id,
+                        'date'            => now(),
+                        'debit'           => $totalReturnAmount,
+                        'credit'          => 0,
+                        'description'     => "Pengurangan Hutang Retur Pembelian #{$purchaseReturn->return_number}",
+                        'journalable_id'  => $purchaseReturn->id,
+                        'journalable_type'=> PurchaseReturn::class,
+                    ]);
+                }
+            }
+
+            if ($plan->payment_status !== 'paid') {
                 // Jika seluruh barang dalam PO ini telah diretur, tandai PO otomatis sebagai 'paid' (tidak ada tagihan tersisa)
-                $totalAllReturned = PurchaseReturn::where('product_planning_id', $plan->id)->sum('total_amount');
-                if ($totalAllReturned >= $plan->total_amount) {
+                $totalAllReturned = round((float) PurchaseReturn::where('product_planning_id', $plan->id)->sum('total_amount'), 2);
+                if ($totalAllReturned >= ((float) $plan->total_amount - 0.01)) {
                     $plan->payment_status = 'paid';
                     $plan->save();
                 }
             }
 
             return $purchaseReturn;
-        });
+        }, 3);
 
         StoreBroadcaster::dispatchMany($result->store_id, [
             [StoreBroadcaster::EVENT_STOCK_UPDATED, 'purchase_returns', 'created', $result->id],

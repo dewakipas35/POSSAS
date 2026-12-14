@@ -363,10 +363,7 @@ class AccountController extends Controller
             $baseQuery->whereDate('date', '<=', $endDate);
         }
 
-        if ($search) {
-            $baseQuery->where('description', 'LIKE', "%{$search}%");
-        }
-
+        // Hitung saldo & ringkasan total SEBELUM filter kata pencarian (search) agar kartu "Saldo Akun Saat Ini" tetap akurat (selaras 3102)
         $totalDebits = (float) (clone $baseQuery)->sum('debit');
         $totalCredits = (float) (clone $baseQuery)->sum('credit');
 
@@ -374,7 +371,12 @@ class AccountController extends Controller
             ? ($totalDebits - $totalCredits)
             : ($totalCredits - $totalDebits);
 
-        $entries = (clone $baseQuery)->orderBy('date', 'desc')->orderBy('created_at', 'desc')->orderBy('id', 'desc')->paginate(50);
+        $entriesQuery = clone $baseQuery;
+        if ($search) {
+            $entriesQuery->where('description', 'LIKE', "%{$search}%");
+        }
+
+        $entries = $entriesQuery->orderBy('date', 'desc')->orderBy('created_at', 'desc')->orderBy('id', 'desc')->paginate(50);
 
         $transformedCollection = $entries->getCollection()->map(function ($item) use ($isDebitNormal) {
             $impact = $isDebitNormal

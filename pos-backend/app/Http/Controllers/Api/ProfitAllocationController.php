@@ -15,10 +15,14 @@ class ProfitAllocationController extends Controller
 {
     public function allocate(AllocateProfitRequest $request)
     {
+        $storeId = $request->user()?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Endpoint alokasi keuntungan hanya tersedia untuk akun toko.');
+        }
+
         $validated = $request->validated();
 
-        DB::transaction(function () use ($validated, $request) {
-            $storeId = $request->user()->store_id;
+        DB::transaction(function () use ($validated, $request, $storeId) {
             $retainedEarningsAccount = Account::where('code', '3102')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
             $kasFisik = Account::where('code', '1101')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
             $equityAccount = Account::where('code', '3101')->where('store_id', $storeId)->lockForUpdate()->firstOrFail();
@@ -63,7 +67,9 @@ class ProfitAllocationController extends Controller
                         ]);
                     }
 
-                    $finalDesc = $desc ?: 'Ambil Laba Tunai dari Kasir (Dividen Pemilik)';
+                    $finalDesc = $desc === ''
+                        ? 'Ambil Laba Tunai dari Kasir (Dividen Pemilik)'
+                        : (str_starts_with(strtolower($desc), 'ambil laba tunai') ? $desc : "Ambil Laba Tunai: {$desc}");
 
                     // Debit Laba Ditahan (Laba berkurang)
                     JournalEntry::create([
@@ -112,7 +118,9 @@ class ProfitAllocationController extends Controller
                         ]);
                     }
 
-                    $finalDesc = $desc ?: "Cairkan Uang dari {$bankAccount->name} ke Rekening Pribadi";
+                    $finalDesc = $desc === ''
+                        ? "Cairkan Uang dari {$bankAccount->name} ke Rekening Pribadi"
+                        : (str_starts_with(strtolower($desc), 'cairkan') ? $desc : "Cairkan Laba Bank ({$bankAccount->name}): {$desc}");
 
                     // 1. Porsi dari Laba Ditahan (jika ada sisa laba)
                     if ($fromRetained > 0) {
@@ -173,7 +181,11 @@ class ProfitAllocationController extends Controller
                         ]);
                     }
 
-                    $finalDesc = $desc ?: "Penyetoran Tabungan Laba Kasir ke {$bankAccount->name} (Modal Usaha)";
+                    $finalDesc = $desc === ''
+                        ? "Penyetoran Tabungan Laba Kasir ke {$bankAccount->name} (Modal Usaha)"
+                        : ((str_starts_with(strtolower($desc), 'penyetoran tabungan') || str_starts_with(strtolower($desc), 'tabung'))
+                            ? $desc
+                            : "Penyetoran Tabungan Laba ({$bankAccount->name}): {$desc}");
 
                     // 1. Pindahkan Fisik Uang: Kas Laci (Kredit) -> Bank Toko (Debit)
                     JournalEntry::create([
@@ -223,7 +235,9 @@ class ProfitAllocationController extends Controller
 
                 } elseif ($actionType === 'reinvestasi') {
                     // REINVESTASI LABA JADI MODAL RESMI USAHA TOKO
-                    $finalDesc = $desc ?: 'Reinvestasi Laba menjadi Modal Usaha Toko';
+                    $finalDesc = $desc === ''
+                        ? 'Reinvestasi Laba menjadi Modal Usaha Toko'
+                        : (str_starts_with(strtolower($desc), 'reinvestasi') ? $desc : "Reinvestasi Laba: {$desc}");
 
                     // Debit Laba Ditahan (Laba berkurang)
                     JournalEntry::create([
@@ -388,7 +402,11 @@ class ProfitAllocationController extends Controller
 
     public function history(Request $request)
     {
-        $storeId = $request->user()->store_id;
+        $storeId = $request->user()?->store_id;
+        if (empty($storeId)) {
+            abort(403, 'Endpoint riwayat alokasi keuntungan hanya tersedia untuk akun toko.');
+        }
+
         $retainedEarningsAccount = Account::where('code', '3102')->where('store_id', $storeId)->first();
 
         if (!$retainedEarningsAccount) {
@@ -406,11 +424,17 @@ class ProfitAllocationController extends Controller
                 $q->where(function ($sub) use ($retainedEarningsAccount) {
                     $sub->where('account_id', $retainedEarningsAccount->id)
                         ->where('debit', '>', 0)
-                        ->where('description', 'not like', '%Tabung%')
-                        ->where('description', 'not like', '%Penyetoran%')
-                        ->where('description', 'not like', '%Transfer%')
-                        ->where('description', 'not like', '%Cairkan%')
-                        ->where('description', 'not like', '%Potong%');
+                        ->where(function ($descFilter) {
+                            $descFilter->where('description', 'like', 'Ambil Laba Tunai%')
+                                ->orWhere('description', 'like', 'Reinvestasi%')
+                                ->orWhere(function ($legacy) {
+                                    $legacy->where('description', 'not like', '%Tabung%')
+                                        ->where('description', 'not like', '%Penyetoran%')
+                                        ->where('description', 'not like', '%Transfer%')
+                                        ->where('description', 'not like', '%Cairkan%')
+                                        ->where('description', 'not like', '%Potong%');
+                                });
+                        });
                 })
                 // 2. Tabung ke Bank Toko (Debit akun Bank Aset likuid, bukan 1101/1103/2102/3102)
                 ->orWhere(function ($sub) {
@@ -440,14 +464,23 @@ class ProfitAllocationController extends Controller
             ->get();
 
         $formatted = $entries->map(function ($item) {
-            $descLower = strtolower($item->description);
-            $type = 'Ambil Tunai';
-            if (str_contains($descLower, 'reinvestasi')) {
+            $descLower = strtolower((string) $item->description);
+            if (str_starts_with($descLower, 'ambil laba tunai')) {
+                $type = 'Ambil Tunai';
+            } elseif (str_starts_with($descLower, 'reinvestasi')) {
+                $type = 'Reinvestasi Modal';
+            } elseif (str_starts_with($descLower, 'penyetoran tabungan') || str_starts_with($descLower, 'tabung')) {
+                $type = 'Tabung ke Bank';
+            } elseif (str_starts_with($descLower, 'cairkan')) {
+                $type = 'Cairkan dari Bank';
+            } elseif (str_contains($descLower, 'reinvestasi')) {
                 $type = 'Reinvestasi Modal';
             } elseif (str_contains($descLower, 'tabung') || str_contains($descLower, 'penyetoran') || str_contains($descLower, 'setor')) {
                 $type = 'Tabung ke Bank';
             } elseif (str_contains($descLower, 'cairkan') || str_contains($descLower, 'transfer') || (str_contains($descLower, 'bank') && (str_contains($descLower, 'ambil') || str_contains($descLower, 'cairkan')))) {
                 $type = 'Cairkan dari Bank';
+            } else {
+                $type = 'Ambil Tunai';
             }
 
             return [

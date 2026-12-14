@@ -46,13 +46,14 @@ class ProductPlanningController extends Controller
             ];
 
             foreach ($validated['details'] as $detail) {
-                $totalAmount += $detail['quantity'] * $detail['price_per_unit'];
+                $subtotal = round((float) $detail['quantity'] * (float) $detail['price_per_unit'], 2);
+                $totalAmount = round($totalAmount + $subtotal, 2);
                 $detailsToCreate[] = [
                     'purchasable_id' => $detail['item_id'],
                     'purchasable_type' => $typeMap[$detail['item_type']],
                     'quantity' => $detail['quantity'],
                     'price_per_unit' => $detail['price_per_unit'],
-                    'subtotal' => $detail['quantity'] * $detail['price_per_unit'],
+                    'subtotal' => $subtotal,
                 ];
             }
 
@@ -129,7 +130,12 @@ class ProductPlanningController extends Controller
             $plan->status = 'completed';
             $plan->save();
 
-            foreach ($plan->details as $detail) {
+            // Urutkan detail berdasarkan (purchasable_type, purchasable_id) sebelum lockForUpdate agar bebas deadlock AB-BA
+            $sortedDetails = $plan->details->sortBy(
+                fn ($d) => $d->purchasable_type . ':' . str_pad((string) $d->purchasable_id, 12, '0', STR_PAD_LEFT)
+            );
+
+            foreach ($sortedDetails as $detail) {
                 // Laravel otomatis mengambil model yang benar (Material atau Product)
                 $item = $detail->purchasable;
                 if (!$item) {
@@ -173,16 +179,17 @@ class ProductPlanningController extends Controller
                 ]);
             }
 
-            // Jurnal Akuntansi: Debit Persediaan, Kredit Hutang Usaha (wajib dari toko PO)
-            $stockAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '1103')->firstOrFail();
-            $payableAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '2101')->firstOrFail();
-            
-            if ($stockAccount && $payableAccount) {
+            // Jurnal Akuntansi: Debit Persediaan, Kredit Hutang Usaha (wajib dari toko PO; lewati bila total Rp 0)
+            $totalAmount = round((float) $plan->total_amount, 2);
+            if ($totalAmount > 0) {
+                $stockAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '1103')->firstOrFail();
+                $payableAccount = Account::withoutGlobalScopes()->where('store_id', $plan->store_id)->where('code', '2101')->firstOrFail();
+
                 JournalEntry::create([
                     'store_id' => $plan->store_id,
                     'account_id' => $stockAccount->id,
                     'date' => now(),
-                    'debit' => $plan->total_amount,
+                    'debit' => $totalAmount,
                     'credit' => 0,
                     'description' => "Penerimaan Barang #{$plan->planning_number}",
                     'journalable_id' => $plan->id,
@@ -193,7 +200,7 @@ class ProductPlanningController extends Controller
                     'account_id' => $payableAccount->id,
                     'date' => now(),
                     'debit' => 0,
-                    'credit' => $plan->total_amount,
+                    'credit' => $totalAmount,
                     'description' => "Hutang Pembelian #{$plan->planning_number}",
                     'journalable_id' => $plan->id,
                     'journalable_type' => ProductPlanning::class,
@@ -201,7 +208,7 @@ class ProductPlanningController extends Controller
             }
 
             return $plan;
-        });
+        }, 3);
 
         StoreBroadcaster::dispatchMany($productPlanning->store_id, [
             [StoreBroadcaster::EVENT_STOCK_UPDATED, 'product_plannings', 'received', $productPlanning->id],
