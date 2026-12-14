@@ -246,6 +246,7 @@ class CashierSessionController extends Controller
     public function availableCash(Request $request)
     {
         $storeId = $this->requireStoreId($request);
+        $canViewCashBalance = (bool) $request->user()?->hasAnyRole(['Superadmin', 'Developer']);
 
         $cashAccount = Account::withoutGlobalScopes()
             ->where('store_id', $storeId)
@@ -262,7 +263,16 @@ class CashierSessionController extends Controller
         $openSessionsOpeningTotal = round((float) $openSessions->sum('opening_balance'), 2);
         $maxOpeningBalance = round(max(0.0, $cashBalance - $openSessionsOpeningTotal), 2);
 
+        if (!$canViewCashBalance) {
+            return response()->json([
+                'can_view_cash_balance' => false,
+                'has_available_cash' => $maxOpeningBalance > 0,
+            ]);
+        }
+
         return response()->json([
+            'can_view_cash_balance' => true,
+            'has_available_cash' => $maxOpeningBalance > 0,
             'cash_1101_balance' => $cashBalance,
             'open_sessions_count' => $openSessions->count(),
             'open_sessions_opening_total' => $openSessionsOpeningTotal,
@@ -304,9 +314,16 @@ class CashierSessionController extends Controller
                 $maxAllowedOpening = round(max(0.0, $cashBalance - $allocatedOpenSum), 2);
 
                 if ($openingBalance > ($maxAllowedOpening + 0.001)) {
-                    $maxFmt = number_format($maxAllowedOpening, 0, ',', '.');
+                    $canViewCashBalance = (bool) $request->user()?->hasAnyRole(['Superadmin', 'Developer']);
+                    if ($canViewCashBalance) {
+                        $maxFmt = number_format($maxAllowedOpening, 0, ',', '.');
+                        $message = "Saldo awal laci melebihi saldo Kas Fisik (1101) yang tersedia (Maksimal: Rp {$maxFmt}). Isi Rp 0 jika tidak ada uang kembalian di laci, atau lakukan Suntik Modal ke Kas 1101 terlebih dahulu.";
+                    } else {
+                        $message = 'Saldo awal laci melebihi kas tunai yang tersedia di toko. Isi Rp 0 jika tanpa uang kembalian, atau hubungi Admin toko.';
+                    }
+
                     throw ValidationException::withMessages([
-                        'opening_balance' => "Saldo awal laci melebihi saldo Kas Fisik (1101) yang tersedia (Maksimal: Rp {$maxFmt}). Isi Rp 0 jika tidak ada uang kembalian di laci, atau minta Admin Suntik Modal ke Kas 1101 terlebih dahulu.",
+                        'opening_balance' => $message,
                     ]);
                 }
             }

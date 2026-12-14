@@ -285,20 +285,34 @@ class CashDrawerGuardTest extends TestCase
     }
 
     #[Test]
-    public function opening_balance_cannot_exceed_available_cash_1101_and_supports_zero_cashless_shifts(): void
+    public function opening_balance_cannot_exceed_available_cash_1101_and_hides_store_balance_from_cashier(): void
     {
+        $adminB = User::factory()->create([
+            'store_id' => $this->storeB->id,
+            'email' => 'admin.guard.b@example.com',
+        ]);
+        $adminB->assignRole('Superadmin');
+
         // Store B starts with Rp 0 in Kas 1101
+        // 1. Kasir MUST NOT see exact store cash balance in /available-cash OR /accounts OR 422 message!
         Sanctum::actingAs($this->kasirB);
 
         $this->getJson('/api/v1/cashier-sessions/available-cash')
             ->assertOk()
-            ->assertJsonPath('cash_1101_balance', 0)
-            ->assertJsonPath('max_opening_balance', 0);
+            ->assertJsonPath('can_view_cash_balance', false)
+            ->assertJsonPath('has_available_cash', false)
+            ->assertJsonMissingPath('cash_1101_balance')
+            ->assertJsonMissingPath('max_opening_balance');
 
-        // Opening with > 0 when Kas 1101 = Rp 0 MUST be rejected 422!
-        $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 100000])
+        $kasirAccounts = $this->getJson('/api/v1/accounts')->assertOk()->json('data');
+        $this->assertNotEmpty($kasirAccounts);
+        $this->assertArrayNotHasKey('balance', $kasirAccounts[0]);
+
+        // Opening with > 0 when Kas 1101 = Rp 0 MUST be rejected 422 without leaking numeric balance to Kasir!
+        $kasirErrRes = $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 100000])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['opening_balance']);
+        $this->assertStringNotContainsString('Maksimal: Rp', (string) $kasirErrRes->json('message'));
 
         // Opening with Rp 0 (cashless) when Kas 1101 = Rp 0 MUST succeed 201!
         $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 0])
@@ -306,19 +320,26 @@ class CashDrawerGuardTest extends TestCase
         $this->postJson('/api/v1/cashier-sessions/close', ['closing_balance' => 0])
             ->assertOk();
 
-        // Seed Store B Kas 1101 = Rp 200,000 -> Kasir B opens with 150,000 (leaves 50,000 unallocated)
+        // Seed Store B Kas 1101 = Rp 200,000 -> Superadmin CAN see exact balances in /available-cash & /accounts
         $this->seedJournal($this->storeB, '1101', 200000, 0, 'Modal awal B');
         $this->seedJournal($this->storeB, '3101', 0, 200000, 'Modal awal B');
 
+        Sanctum::actingAs($adminB);
         $this->getJson('/api/v1/cashier-sessions/available-cash')
             ->assertOk()
+            ->assertJsonPath('can_view_cash_balance', true)
             ->assertJsonPath('cash_1101_balance', 200000)
             ->assertJsonPath('max_opening_balance', 200000);
 
+        $adminAccounts = $this->getJson('/api/v1/accounts')->assertOk()->json('data');
+        $this->assertArrayHasKey('balance', $adminAccounts[0]);
+
+        // Kasir B opens with 150,000 (leaves 50,000 unallocated)
+        Sanctum::actingAs($this->kasirB);
         $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 150000])
             ->assertCreated();
 
-        // Second cashier in Store B can take at most remaining Rp 50,000
+        // Second cashier in Store B can take at most remaining Rp 50,000 (still without leaking exact balance)
         $kasirB2 = User::factory()->create([
             'store_id' => $this->storeB->id,
             'email' => 'kasir.guard.b2@example.com',
@@ -328,12 +349,14 @@ class CashDrawerGuardTest extends TestCase
 
         $this->getJson('/api/v1/cashier-sessions/available-cash')
             ->assertOk()
-            ->assertJsonPath('open_sessions_opening_total', 150000)
-            ->assertJsonPath('max_opening_balance', 50000);
+            ->assertJsonPath('can_view_cash_balance', false)
+            ->assertJsonPath('has_available_cash', true)
+            ->assertJsonMissingPath('max_opening_balance');
 
-        $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 60000])
+        $kasir2Err = $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 60000])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['opening_balance']);
+        $this->assertStringNotContainsString('50.000', (string) $kasir2Err->json('message'));
 
         $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 50000])
             ->assertCreated();

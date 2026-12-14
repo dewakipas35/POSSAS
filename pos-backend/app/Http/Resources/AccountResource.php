@@ -15,7 +15,10 @@ class AccountResource extends JsonResource
             'code' => $this->code,
             'type' => $this->type,
             'account_number' => $this->account_number,
-            'balance' => $this->calculated_balance ?? $this->balance,
+            'balance' => $this->when(
+                $request->user()?->hasAnyRole(['Superadmin', 'Developer']),
+                $this->calculated_balance ?? $this->balance
+            ),
             'is_cash_account' => (bool) $this->is_cash_account,
             'is_system' => (bool) $this->is_system,
         ];

@@ -2,19 +2,32 @@ import toast from 'react-hot-toast';
 import React, { useState, useEffect } from 'react';
 import { Play, Wallet, Loader2, AlertTriangle, Info } from 'lucide-react';
 import api from '../../api';
+import { useAuth } from '../../AuthContext';
 
 const MAX_BALANCE = 999999999999;
 
 const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
+  const { user } = useAuth();
   const [openingBalance, setOpeningBalance] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [cashInfo, setCashInfo] = useState(null);
   const [loadingCashInfo, setLoadingCashInfo] = useState(false);
 
+  const isPrivilegedViewer = Boolean(
+    user?.roles?.includes('Superadmin') || user?.roles?.includes('Developer')
+  );
+
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
     setOpeningBalance('');
+    if (!isPrivilegedViewer) {
+      setCashInfo(null);
+      setLoadingCashInfo(false);
+      return () => {
+        active = false;
+      };
+    }
     setLoadingCashInfo(true);
     api.get('/cashier-sessions/available-cash', { skipDedup: true })
       .then((res) => {
@@ -31,11 +44,12 @@ const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
     return () => {
       active = false;
     };
-  }, [isOpen]);
+  }, [isOpen, isPrivilegedViewer]);
 
   if (!isOpen) return null;
 
-  const maxAllowedOpening = cashInfo ? Math.max(0, Number(cashInfo.max_opening_balance ?? 0)) : null;
+  const canViewCashBalance = isPrivilegedViewer && Boolean(cashInfo?.can_view_cash_balance);
+  const maxAllowedOpening = canViewCashBalance ? Math.max(0, Number(cashInfo?.max_opening_balance ?? 0)) : null;
   const parsedOpening = openingBalance !== '' ? Number(openingBalance) : 0;
   const exceedsAvailableCash =
     openingBalance !== '' &&
@@ -153,53 +167,55 @@ const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
 
         <form onSubmit={handleOpenSession}>
           <div style={{ padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-            <div
-              className="tabular-nums"
-              style={{
-                background: 'var(--bg-subtle)',
-                border: '1px solid var(--border)',
-                borderRadius: '10px',
-                padding: '0.75rem 0.9rem',
-                fontSize: '0.82rem',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.35rem',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                  <Info size={14} /> Saldo Kas Fisik (1101) Toko
-                </span>
-                <strong style={{ color: 'var(--text-main)' }}>
-                  {loadingCashInfo ? 'Memuat...' : `Rp ${Number(cashInfo?.cash_1101_balance ?? 0).toLocaleString('id-ID')}`}
-                </strong>
-              </div>
-              {Number(cashInfo?.open_sessions_opening_total ?? 0) > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>
-                    Terpakai di {cashInfo.open_sessions_count} shift aktif lain
-                  </span>
-                  <strong style={{ color: 'var(--warning)' }}>
-                    - Rp {Number(cashInfo.open_sessions_opening_total).toLocaleString('id-ID')}
-                  </strong>
-                </div>
-              )}
+            {isPrivilegedViewer && (
               <div
+                className="tabular-nums"
                 style={{
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '10px',
+                  padding: '0.75rem 0.9rem',
+                  fontSize: '0.82rem',
                   display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  borderTop: '1px dashed var(--border-hover)',
-                  paddingTop: '0.4rem',
-                  marginTop: '0.15rem',
+                  flexDirection: 'column',
+                  gap: '0.35rem',
                 }}
               >
-                <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>Maks. Saldo Awal Laci</span>
-                <strong style={{ color: (maxAllowedOpening ?? 0) > 0 ? 'var(--accent)' : 'var(--text-muted)' }}>
-                  {loadingCashInfo ? '...' : `Rp ${Number(maxAllowedOpening ?? 0).toLocaleString('id-ID')}`}
-                </strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                    <Info size={14} /> Saldo Kas Fisik (1101) Toko
+                  </span>
+                  <strong style={{ color: 'var(--text-main)' }}>
+                    {loadingCashInfo ? 'Memuat...' : `Rp ${Number(cashInfo?.cash_1101_balance ?? 0).toLocaleString('id-ID')}`}
+                  </strong>
+                </div>
+                {Number(cashInfo?.open_sessions_opening_total ?? 0) > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      Terpakai di {cashInfo.open_sessions_count} shift aktif lain
+                    </span>
+                    <strong style={{ color: 'var(--warning)' }}>
+                      - Rp {Number(cashInfo.open_sessions_opening_total).toLocaleString('id-ID')}
+                    </strong>
+                  </div>
+                )}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    borderTop: '1px dashed var(--border-hover)',
+                    paddingTop: '0.4rem',
+                    marginTop: '0.15rem',
+                  }}
+                >
+                  <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>Maks. Saldo Awal Laci</span>
+                  <strong style={{ color: (maxAllowedOpening ?? 0) > 0 ? 'var(--accent)' : 'var(--text-muted)' }}>
+                    {loadingCashInfo ? '...' : `Rp ${Number(maxAllowedOpening ?? 0).toLocaleString('id-ID')}`}
+                  </strong>
+                </div>
               </div>
-            </div>
+            )}
 
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem', gap: '0.5rem' }}>
