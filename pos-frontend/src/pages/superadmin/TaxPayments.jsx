@@ -10,6 +10,8 @@ import {
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import useOpenCashierSessions from '../../hooks/useOpenCashierSessions';
+import Cash1101LockBanner from '../../components/Cash1101LockBanner';
 import { getLocalToday } from '../../utils/date';
 import { useSettings } from '../../SettingsContext';
 
@@ -62,6 +64,9 @@ const TaxPayments = () => {
 
     useAutoRefresh(fetchData, 15000);
 
+    const { openSessionsCount, hasOpenSession, refreshOpenSessions } = useOpenCashierSessions();
+    const cash1101LockMessage = `🔒 Ada ${openSessionsCount} sesi kasir sedang aktif — penyetoran pajak dari Kas Fisik (1101) dikunci sampai seluruh sesi kasir ditutup (atau pilih rekening Bank).`;
+
     const formatCurrency = (amount) => {
         return new Intl.NumberFormat('id-ID', {
             style: 'currency',
@@ -96,6 +101,7 @@ const TaxPayments = () => {
             reference_no: '',
             notes: 'Penyetoran PPN ke Kas Negara'
         });
+        refreshOpenSessions();
         setIsModalOpen(true);
     };
 
@@ -126,6 +132,9 @@ const TaxPayments = () => {
         }
 
         const selectedAccount = cashAccounts.find(a => String(a.id) === String(formData.account_id));
+        if (hasOpenSession && String(selectedAccount?.code) === '1101') {
+            return toast.error(cash1101LockMessage);
+        }
         if (selectedAccount && numAmount > (Number(selectedAccount.balance) || 0)) {
             return toast.error(`Saldo ${selectedAccount.name} (${formatCurrency(selectedAccount.balance)}) tidak mencukupi`);
         }
@@ -181,6 +190,7 @@ const TaxPayments = () => {
     );
 
     const selectedAccount = cashAccounts.find(a => String(a.id) === String(formData.account_id));
+    const isCash1101OutflowLocked = hasOpenSession && String(selectedAccount?.code) === '1101';
     const selectedAccountBalance = selectedAccount ? Number(selectedAccount.balance) || 0 : 0;
     const inputAmountNum = Number(formData.amount) || 0;
     const isBalanceInsufficient = selectedAccount && inputAmountNum > selectedAccountBalance;
@@ -610,6 +620,9 @@ const TaxPayments = () => {
                                                 <span>Saldo akun {selectedAccount?.name} ({formatCurrency(selectedAccountBalance)}) tidak mencukupi untuk setor {formatCurrency(inputAmountNum)}</span>
                                             </div>
                                         )}
+                                        {isCash1101OutflowLocked && (
+                                            <Cash1101LockBanner message={cash1101LockMessage} style={{ marginTop: '10px' }} />
+                                        )}
                                     </div>
 
                                     {/* Simulasi Dampak Penyetoran Real-time */}
@@ -719,7 +732,7 @@ const TaxPayments = () => {
                                     </button>
                                     <button
                                         type="submit"
-                                        disabled={isSubmitting || isBalanceInsufficient || isOverTax || isOverMaxAmount || inputAmountNum < 1}
+                                        disabled={isSubmitting || isBalanceInsufficient || isOverTax || isOverMaxAmount || inputAmountNum < 1 || isCash1101OutflowLocked}
                                         style={{
                                             padding: '9px 22px',
                                             borderRadius: '10px',
@@ -730,8 +743,8 @@ const TaxPayments = () => {
                                             display: 'flex',
                                             alignItems: 'center',
                                             gap: '8px',
-                                            cursor: (isSubmitting || isBalanceInsufficient || isOverTax || isOverMaxAmount || inputAmountNum < 1) ? 'not-allowed' : 'pointer',
-                                            opacity: (isSubmitting || isBalanceInsufficient || isOverTax || isOverMaxAmount || inputAmountNum < 1) ? 0.6 : 1,
+                                            cursor: (isSubmitting || isBalanceInsufficient || isOverTax || isOverMaxAmount || inputAmountNum < 1 || isCash1101OutflowLocked) ? 'not-allowed' : 'pointer',
+                                            opacity: (isSubmitting || isBalanceInsufficient || isOverTax || isOverMaxAmount || inputAmountNum < 1 || isCash1101OutflowLocked) ? 0.6 : 1,
                                             boxShadow: '0 2px 8px -1px rgba(16, 185, 129, 0.4)'
                                         }}
                                     >

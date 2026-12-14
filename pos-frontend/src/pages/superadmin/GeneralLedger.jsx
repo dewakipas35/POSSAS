@@ -204,6 +204,73 @@ const GeneralLedger = () => {
   const isDateModified = dateRange.start_date !== defaultStartDate || dateRange.end_date !== defaultEndDate;
   const hasActiveFilters = Boolean(searchQuery || selectedAccountId || isDateModified);
 
+  const getSourceMeta = (item) => {
+    const rawType = String(item?.journalable_type || '');
+    const modelName = rawType.split('\\').pop() || '';
+    const desc = String(item?.description || '').toLowerCase();
+    const accCode = String(item?.account?.code || '');
+
+    if (modelName === 'CashierSession' || desc.includes('selisih kurang') || desc.includes('selisih lebih')) {
+      const isShortage = desc.includes('kurang');
+      return {
+        badge: 'Tutup Sesi Kasir',
+        tone: isShortage ? 'danger' : 'info',
+        hint: isShortage
+          ? 'Uang fisik yang diinput saat tutup shift lebih kecil dari ekspektasi laci (otomatis potong Kas 1101 & catat Biaya 5102).'
+          : 'Uang fisik yang diinput saat tutup shift melebihi ekspektasi laci (otomatis tambah Kas 1101 & catat Pemasukan 4102).',
+      };
+    }
+    if (modelName === 'Sale') {
+      if (accCode === '5101' || accCode === '1103' || desc.includes('hpp')) {
+        return { badge: 'Penjualan POS (HPP)', tone: 'neutral', hint: 'Harga Pokok Penjualan (modal barang keluar dari gudang saat terjual).' };
+      }
+      if (accCode === '2102' || desc.includes('ppn')) {
+        return { badge: 'Penjualan POS (PPN)', tone: 'warning', hint: 'Titipan pajak PPN dari pelanggan yang wajib disetor ke negara.' };
+      }
+      if (desc.includes('refund') || desc.includes('chargeback') || desc.includes('pembalikan')) {
+        return { badge: 'Refund / Rekonsiliasi', tone: 'danger', hint: 'Pembalikan jurnal pembayaran non-tunai / gateway.' };
+      }
+      return { badge: 'Penjualan POS', tone: 'success', hint: '' };
+    }
+    if (modelName === 'SaleReturn') {
+      return { badge: 'Retur Penjualan', tone: 'danger', hint: 'Pembalikan penjualan, kas/bank, PPN, dan HPP akibat retur pelanggan.' };
+    }
+    if (modelName === 'Expense') {
+      return { badge: 'Pengeluaran', tone: 'warning', hint: '' };
+    }
+    if (modelName === 'PayoutRequest') {
+      if (accCode === '3101' || desc.includes('modal')) {
+        return { badge: 'Pencairan QRIS', tone: 'warning', hint: 'Porsi pencairan QRIS yang melebihi laba bersih sehingga memotong Modal Awal (3101).' };
+      }
+      if (desc.includes('admin') || desc.includes('biaya')) {
+        return { badge: 'Biaya Pencairan QRIS', tone: 'neutral', hint: 'Biaya admin transfer pencairan saldo QRIS ke rekening pemilik.' };
+      }
+      return { badge: 'Pencairan QRIS', tone: 'info', hint: 'Pencairan dana penjualan QRIS dari sistem ke rekening pemilik.' };
+    }
+    if (modelName === 'CapitalDeposit') {
+      return { badge: 'Modal & Mutasi Kas', tone: 'info', hint: '' };
+    }
+    if (modelName === 'ProductPlanning') {
+      return { badge: 'Pembelian (PO)', tone: 'neutral', hint: '' };
+    }
+    if (modelName === 'PurchaseReturn') {
+      return { badge: 'Retur Pembelian', tone: 'warning', hint: 'Pembalikan stok & hutang/kas dari retur PO ke supplier.' };
+    }
+    if (modelName === 'Production') {
+      return { badge: 'Produksi', tone: 'neutral', hint: 'Konversi bahan baku menjadi nilai stok produk jadi.' };
+    }
+    if (modelName === 'StockAdjustment') {
+      return { badge: 'Stok Opname', tone: 'warning', hint: 'Penyesuaian nilai persediaan gudang dari ubah stok manual.' };
+    }
+    if (desc.includes('penyetoran ppn') || desc.includes('ppn ke kas negara')) {
+      return { badge: 'Setor Pajak PPN', tone: 'info', hint: 'Pembayaran kewajiban titipan pajak PPN ke kas negara.' };
+    }
+    if (modelName === 'Account') {
+      return { badge: 'Alokasi Laba', tone: 'info', hint: '' };
+    }
+    return { badge: '', tone: 'neutral', hint: '' };
+  };
+
   return (
     <div className="animate-fade-in" style={{ paddingBottom: '2rem', color: 'var(--text-main)' }}>
       {/* Header */}
@@ -439,6 +506,7 @@ const GeneralLedger = () => {
                 filteredData.map((item, index) => {
                   const isDebitActive = item.debit > 0;
                   const impactInfo = getImpact(item, isDebitActive);
+                  const sourceMeta = getSourceMeta(item);
                   const accName = item.account?.name || item.account_name || '-';
                   const accCode = item.account?.code || '';
                   const accType = item.account?.type || '';
@@ -449,8 +517,22 @@ const GeneralLedger = () => {
                         {formatEntryDate(item)}
                       </td>
                       <td>
-                        <div className="dt-cell-title" style={{ fontWeight: 500 }}>
-                          {item.description || item.reference || '-'}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            {sourceMeta.badge && (
+                              <StatusBadge variant={sourceMeta.tone} style={{ fontSize: '10.5px', padding: '1px 7px' }}>
+                                {sourceMeta.badge}
+                              </StatusBadge>
+                            )}
+                            <span className="dt-cell-title" style={{ fontWeight: 600 }}>
+                              {item.description || item.reference || '-'}
+                            </span>
+                          </div>
+                          {sourceMeta.hint && (
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                              {sourceMeta.hint}
+                            </div>
+                          )}
                         </div>
                       </td>
                       <td>

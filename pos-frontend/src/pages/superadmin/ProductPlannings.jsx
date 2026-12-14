@@ -5,8 +5,10 @@ import CustomSelect from '../../components/CustomSelect';
 import { PageHeader, StatusBadge, EmptyState, TableSkeleton } from '../../components/ui/DataTableUI';
 import api from '../../api';
 import toast from 'react-hot-toast';
-import { ShoppingCart, Plus, CheckCircle, X, Trash2, CreditCard, Search, Calendar, Wallet, Check, AlertCircle, Package, RotateCcw, Clock, Info, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
+import { ShoppingCart, Plus, CheckCircle, X, Trash2, CreditCard, Search, Calendar, Wallet, Check, AlertCircle, Package, RotateCcw, Clock, Info, AlertTriangle, ChevronDown, ChevronUp, Lock } from 'lucide-react';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import useOpenCashierSessions from '../../hooks/useOpenCashierSessions';
+import Cash1101LockBanner from '../../components/Cash1101LockBanner';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
@@ -122,6 +124,11 @@ const ProductPlannings = () => {
   }, [startDate, endDate]);
 
   useAutoRefresh(fetchPlannings, 15000);
+
+  const { openSessionsCount, hasOpenSession, refreshOpenSessions } = useOpenCashierSessions();
+  const selectedPayAccount = accounts.find(a => String(a.id) === String(payAccountId));
+  const isPayCash1101OutflowLocked = hasOpenSession && String(selectedPayAccount?.code) === '1101';
+  const payCash1101LockMessage = `🔒 Ada ${openSessionsCount} sesi kasir sedang aktif — pelunasan PO dari Kas Fisik (1101) dikunci sampai seluruh sesi kasir ditutup (atau pilih rekening Bank).`;
 
   const handleReceive = (id) => {
     const po = plannings.find(p => p.id === id);
@@ -314,6 +321,7 @@ const ProductPlannings = () => {
 
   const handleOpenPayModal = async (po) => {
     setSelectedPo(po);
+    refreshOpenSessions();
     setShowPayModal(true);
     try {
       const accRes = await api.get('/accounts');
@@ -356,6 +364,9 @@ const ProductPlannings = () => {
     if (!payAccountId) return toast.error('Pilih akun pembayaran');
 
     const selectedAccount = accounts.find(a => String(a.id) === String(payAccountId));
+    if (hasOpenSession && String(selectedAccount?.code) === '1101') {
+      return toast.error(payCash1101LockMessage);
+    }
     const poOriginalAmount = parseFloat(selectedPo?.total_amount || 0);
     const poReturnedAmount = parseFloat(selectedPo?.total_returned_amount || (selectedPo?.returns || []).reduce((sum, r) => sum + (parseFloat(r.total_amount) || 0), 0) || 0);
     const poAmount = Math.max(0, poOriginalAmount - poReturnedAmount);
@@ -1293,6 +1304,10 @@ const ProductPlannings = () => {
                   )}
                 </div>
 
+                {isPayCash1101OutflowLocked && (
+                  <Cash1101LockBanner message={payCash1101LockMessage} />
+                )}
+
                 {/* 3. Kartu Simulasi & Dampak Saldo Real-Time */}
                 {selectedAccount && (
                   <div style={{
@@ -1359,7 +1374,7 @@ const ProductPlannings = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={submitting || !payAccountId || !isSufficient}
+                    disabled={submitting || !payAccountId || !isSufficient || isPayCash1101OutflowLocked}
                     className="btn-primary"
                     style={{ flex: 2 }}
                   >
@@ -1367,6 +1382,11 @@ const ProductPlannings = () => {
                       'Memproses...'
                     ) : !payAccountId ? (
                       'Pilih Rekening / Sumber Dana'
+                    ) : isPayCash1101OutflowLocked ? (
+                      <>
+                        <Lock size={15} />
+                        <span>Kas Fisik (1101) Dikunci</span>
+                      </>
                     ) : !isSufficient ? (
                       <>
                         <AlertTriangle size={15} />

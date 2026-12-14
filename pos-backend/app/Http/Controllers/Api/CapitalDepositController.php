@@ -8,6 +8,7 @@ use App\Http\Resources\CapitalDepositResource;
 use App\Models\Account;
 use App\Models\CapitalDeposit;
 use App\Models\JournalEntry;
+use App\Support\CashDrawerGuard;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -39,6 +40,24 @@ class CapitalDepositController extends Controller
             $description = $validated['description'] ?? $validated['notes'] ?? null;
             $type = $validated['type'] ?? null;
             $selectedAccountId = (int) $validated['account_id'];
+            $rawAmountPreCheck = (float) $validated['amount'];
+            $isWithdrawalPreCheck = ($type === 'tarik') || ($rawAmountPreCheck < 0);
+            $selectedAccountCodePreCheck = Account::where('store_id', $storeId)
+                ->where('id', $selectedAccountId)
+                ->value('code');
+            $isTransferPreCheck = in_array($type, ['mutasi', 'transfer'], true)
+                || (!$type && $selectedAccountCodePreCheck !== null && $selectedAccountCodePreCheck !== '1101');
+
+            // Blokir penarikan modal (Prive) dari 1101 atau mutasi keluar dari Kas Fisik (1101 -> Bank) saat ada sesi kasir aktif
+            if ($isWithdrawalPreCheck && ($isTransferPreCheck || $selectedAccountCodePreCheck === '1101')) {
+                CashDrawerGuard::ensureNoOpenSessionForCashOutflow(
+                    (int) $storeId,
+                    $isTransferPreCheck
+                        ? 'pemindahan dana keluar dari Kas Fisik (1101) ke Bank'
+                        : 'penarikan modal (Prive) dari Kas Fisik (1101)',
+                    'account_id'
+                );
+            }
 
             // Kunci seluruh akun yang diperlukan dalam urutan id ASC agar bebas deadlock AB-BA
             $codesToLock = match (true) {

@@ -14,6 +14,8 @@ import {
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import useOpenCashierSessions from '../../hooks/useOpenCashierSessions';
+import Cash1101LockBanner from '../../components/Cash1101LockBanner';
 import ConfirmModal from '../../components/ConfirmModal';
 import { formatLocalDate, parseLocalDate } from '../../utils/date';
 
@@ -99,6 +101,11 @@ const Expenses = () => {
 
   useAutoRefresh(() => fetchData(true), 15000);
 
+  const { openSessionsCount, hasOpenSession, currentUserHasOpenSession, refreshOpenSessions } = useOpenCashierSessions();
+  const selectedExpenseAccount = accounts.find(acc => String(acc.id) === String(formData.account_id));
+  const isCash1101OutflowLocked = hasOpenSession && !currentUserHasOpenSession && String(selectedExpenseAccount?.code) === '1101';
+  const cash1101LockMessage = `🔒 Ada ${openSessionsCount} sesi kasir sedang aktif — pengeluaran dari Kas Fisik (1101) dikunci sampai seluruh sesi kasir ditutup (atau pilih rekening Bank / gunakan shift kasir Anda sendiri).`;
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting) return;
@@ -108,6 +115,10 @@ const Expenses = () => {
     }
     if (!formData.account_id) {
       toast.error('Pilih akun sumber dana terlebih dahulu');
+      return;
+    }
+    if (isCash1101OutflowLocked) {
+      toast.error(cash1101LockMessage);
       return;
     }
     const numAmount = Number(formData.amount);
@@ -256,7 +267,10 @@ const Expenses = () => {
         actions={
           <button
             type="button"
-            onClick={() => setShowModal(true)}
+            onClick={() => {
+              refreshOpenSessions();
+              setShowModal(true);
+            }}
             className="btn-primary"
           >
             <Plus size={15} />
@@ -589,6 +603,9 @@ const Expenses = () => {
                     placeholder="Pilih Akun Sumber Dana..."
                     required
                   />
+                  {isCash1101OutflowLocked && (
+                    <Cash1101LockBanner message={cash1101LockMessage} style={{ marginTop: '10px' }} />
+                  )}
                 </div>
                 
                 <div>
@@ -645,9 +662,9 @@ const Expenses = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || isCash1101OutflowLocked}
                   className="btn-primary"
-                  style={{ opacity: submitting ? 0.7 : 1, cursor: submitting ? 'not-allowed' : 'pointer' }}
+                  style={{ opacity: (submitting || isCash1101OutflowLocked) ? 0.6 : 1, cursor: (submitting || isCash1101OutflowLocked) ? 'not-allowed' : 'pointer' }}
                 >
                   {submitting ? 'Menyimpan...' : 'Simpan Pengeluaran'}
                 </button>

@@ -404,6 +404,9 @@ class CashierSessionController extends Controller
 
             if (abs($difference) >= 0.01) {
                 $storeId = $lockedSession->store_id;
+                $cashierName = trim((string) ($request->user()?->name ?: $lockedSession->user?->name ?: 'Kasir'));
+                $expectedFmt = number_format($expectedCash, 0, ',', '.');
+                $actualFmt = number_format($closingBalance, 0, ',', '.');
                 $cashAccount = \App\Models\Account::withoutGlobalScopes()
                     ->where('store_id', $storeId)
                     ->where('code', '1101')
@@ -412,13 +415,18 @@ class CashierSessionController extends Controller
                 if ($difference < 0) {
                     $expenseAccount = \App\Models\Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '5102')->firstOrFail();
                     $amount = abs($difference);
+                    $shortageDesc = mb_substr(
+                        "Tutup Sesi Kasir #{$lockedSession->id} ({$cashierName}) — Selisih Kurang Laci (Ekspektasi Rp {$expectedFmt}, Fisik Rp {$actualFmt})",
+                        0,
+                        255
+                    );
                     \App\Models\JournalEntry::create([
                         'store_id' => $storeId,
                         'account_id' => $expenseAccount->id,
                         'date' => now(),
                         'debit' => $amount,
                         'credit' => 0,
-                        'description' => "Selisih Kurang Kasir Sesi #{$lockedSession->id}",
+                        'description' => $shortageDesc,
                         'journalable_id' => $lockedSession->id,
                         'journalable_type' => \App\Models\CashierSession::class,
                     ]);
@@ -428,20 +436,25 @@ class CashierSessionController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $amount,
-                        'description' => "Selisih Kurang Kasir Sesi #{$lockedSession->id}",
+                        'description' => $shortageDesc,
                         'journalable_id' => $lockedSession->id,
                         'journalable_type' => \App\Models\CashierSession::class,
                     ]);
                 } else {
                     $incomeAccount = \App\Models\Account::withoutGlobalScopes()->where('store_id', $storeId)->where('code', '4102')->firstOrFail();
                     $amount = $difference;
+                    $surplusDesc = mb_substr(
+                        "Tutup Sesi Kasir #{$lockedSession->id} ({$cashierName}) — Selisih Lebih Laci (Ekspektasi Rp {$expectedFmt}, Fisik Rp {$actualFmt})",
+                        0,
+                        255
+                    );
                     \App\Models\JournalEntry::create([
                         'store_id' => $storeId,
                         'account_id' => $cashAccount->id,
                         'date' => now(),
                         'debit' => $amount,
                         'credit' => 0,
-                        'description' => "Selisih Lebih Kasir Sesi #{$lockedSession->id}",
+                        'description' => $surplusDesc,
                         'journalable_id' => $lockedSession->id,
                         'journalable_type' => \App\Models\CashierSession::class,
                     ]);
@@ -451,7 +464,7 @@ class CashierSessionController extends Controller
                         'date' => now(),
                         'debit' => 0,
                         'credit' => $amount,
-                        'description' => "Selisih Lebih Kasir Sesi #{$lockedSession->id}",
+                        'description' => $surplusDesc,
                         'journalable_id' => $lockedSession->id,
                         'journalable_type' => \App\Models\CashierSession::class,
                     ]);

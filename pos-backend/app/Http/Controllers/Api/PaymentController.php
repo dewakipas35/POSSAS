@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Account;
 use App\Models\JournalEntry;
 use App\Models\ProductPlanning;
+use App\Support\CashDrawerGuard;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -75,6 +76,19 @@ class PaymentController extends Controller
                     'paid_amount' => 0,
                     'returned_amount' => $totalReturned
                 ]);
+            }
+
+            $paymentAccountCodePreCheck = Account::withoutGlobalScopes()
+                ->where('store_id', $plan->store_id)
+                ->where('id', $validated['account_id'])
+                ->value('code');
+
+            if ($paymentAccountCodePreCheck === '1101') {
+                CashDrawerGuard::ensureNoOpenSessionForCashOutflow(
+                    (int) $plan->store_id,
+                    'pembayaran PO supplier dari Kas Fisik (1101)',
+                    'account_id'
+                );
             }
 
             // 1. Ambil dan kunci akun kas/bank milik toko yang sama dengan PO untuk mencegah jurnal lintas toko & race saldo

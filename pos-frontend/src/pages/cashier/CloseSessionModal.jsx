@@ -223,9 +223,14 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
                 <span style={{ color: 'var(--text-muted)' }}>Penjualan (Tunai)</span>
                 <strong style={{ color: 'var(--success)' }}>+ Rp {cashSalesVal.toLocaleString('id-ID')}</strong>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Penjualan (Non-Tunai)</span>
-                <strong style={{ color: 'var(--text-main)' }}>Rp {nonCashSalesVal.toLocaleString('id-ID')}</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
+                <div>
+                  <span style={{ color: 'var(--text-muted)', display: 'block' }}>Penjualan (Non-Tunai)</span>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', opacity: 0.85, display: 'block', marginTop: '1px' }}>
+                    Masuk Bank/QRIS, tidak dihitung di laci
+                  </span>
+                </div>
+                <strong style={{ color: 'var(--text-main)', whiteSpace: 'nowrap' }}>Rp {nonCashSalesVal.toLocaleString('id-ID')}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: 'var(--text-muted)' }}>Pengeluaran (Biaya Laci)</span>
@@ -264,9 +269,28 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
             </div>
 
             <div>
-              <label style={{ display: 'block', marginBottom: '0.45rem', fontWeight: 600, color: 'var(--text-main)', fontSize: '0.85rem' }}>
-                Uang Fisik Aktual di Laci (Rp)
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem', gap: '0.5rem' }}>
+                <label style={{ fontWeight: 600, color: 'var(--text-main)', fontSize: '0.85rem' }}>
+                  Uang Fisik Aktual di Laci (Rp)
+                </label>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => setClosingBalance(String(Math.max(0, Math.round(expectedCashVal))))}
+                  style={{
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                    border: '1px solid var(--accent-border)',
+                    borderRadius: '6px',
+                    padding: '2px 8px',
+                    fontSize: '0.73rem',
+                    fontWeight: 600,
+                    cursor: loading ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  Isi Sesuai Ekspektasi
+                </button>
+              </div>
               <div style={{ position: 'relative' }}>
                 <span
                   style={{
@@ -300,7 +324,7 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
                     fontSize: '0.84rem',
                     color: diff === 0 ? 'var(--success)' : diff < 0 ? 'var(--danger)' : 'var(--accent)',
                     display: 'flex',
-                    alignItems: 'center',
+                    alignItems: 'flex-start',
                     gap: '0.5rem',
                     background:
                       diff === 0 ? 'var(--success-soft)' : diff < 0 ? 'var(--danger-bg)' : 'var(--accent-soft)',
@@ -312,11 +336,25 @@ const CloseSessionModal = ({ isOpen, onClose, onSessionClosed }) => {
                     fontWeight: 600,
                   }}
                 >
-                  {diff !== 0 ? <AlertTriangle size={16} /> : <ShieldCheck size={16} />}
-                  <span>
-                    Selisih: Rp {diff.toLocaleString('id-ID')}{' '}
-                    {diff < 0 ? '(Uang Kurang)' : diff > 0 ? '(Uang Lebih)' : '(Sesuai)'}
-                  </span>
+                  <div style={{ flexShrink: 0, marginTop: '2px' }}>
+                    {diff !== 0 ? <AlertTriangle size={16} /> : <ShieldCheck size={16} />}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                    <span>
+                      Selisih: Rp {diff.toLocaleString('id-ID')}{' '}
+                      {diff < 0 ? '(Uang Kurang)' : diff > 0 ? '(Uang Lebih)' : '(Sesuai)'}
+                    </span>
+                    {diff < 0 && (
+                      <span style={{ fontSize: '0.74rem', fontWeight: 500, opacity: 0.9, lineHeight: 1.4 }}>
+                        Selisih kurang akan otomatis mengurangi saldo Kas Fisik (1101) dan dicatat sebagai Biaya Operasional (5102) di Buku Besar.
+                      </span>
+                    )}
+                    {diff > 0 && (
+                      <span style={{ fontSize: '0.74rem', fontWeight: 500, opacity: 0.9, lineHeight: 1.4 }}>
+                        Selisih lebih akan otomatis menambah saldo Kas Fisik (1101) dan dicatat sebagai Pemasukan Lainnya (4102) di Buku Besar.
+                      </span>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

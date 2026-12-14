@@ -373,6 +373,11 @@ const CashierSessions = () => {
                       <td className="dt-num">
                         <div>{formatCurrency(s.total_sales)}</div>
                         <div style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: 500 }}>{s.total_transactions || 0} trx</div>
+                        {Number(s.total_sales || 0) > 0 && (
+                          <div style={{ fontSize: "10.5px", color: "var(--text-muted)", marginTop: "2px", fontWeight: 500, whiteSpace: "nowrap" }}>
+                            Tunai: {formatCurrency(s.total_cash_sales || 0)} • Non-Tunai: {formatCurrency(s.total_non_cash_sales || 0)}
+                          </div>
+                        )}
                         {s.total_returns > 0 && (
                           <div style={{ fontSize: "11px", color: "var(--danger)", marginTop: "2px", fontWeight: 500 }}>
                             Retur: -{formatCurrency(s.total_returns)}

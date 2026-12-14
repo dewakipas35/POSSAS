@@ -17,6 +17,8 @@ import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
 import { id } from 'date-fns/locale';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import useOpenCashierSessions from '../../hooks/useOpenCashierSessions';
+import Cash1101LockBanner from '../../components/Cash1101LockBanner';
 import { getLocalDateString } from '../../utils/date';
 import { useSettings } from '../../SettingsContext';
 
@@ -84,6 +86,13 @@ const Accounts = () => {
     const [taxReferenceNo, setTaxReferenceNo] = useState('');
     const [taxNotes, setTaxNotes] = useState('');
     const [isTaxSubmitting, setIsTaxSubmitting] = useState(false);
+    const { openSessionsCount, hasOpenSession, refreshOpenSessions } = useOpenCashierSessions();
+    const availableTaxCashAccounts = taxCashAccounts.length > 0
+        ? taxCashAccounts
+        : accounts.filter(acc => Boolean(acc.is_cash_account));
+    const selectedTaxCashAccount = availableTaxCashAccounts.find(acc => String(acc.id) === String(taxAccountId));
+    const isTaxCash1101OutflowLocked = hasOpenSession && String(selectedTaxCashAccount?.code) === '1101';
+    const taxCash1101LockMessage = `🔒 Ada ${openSessionsCount} sesi kasir sedang aktif — penyetoran pajak dari Kas Fisik (1101) dikunci sampai seluruh sesi kasir ditutup (atau pilih rekening Bank).`;
     
     const [formData, setFormData] = useState({
         id: null,
@@ -214,6 +223,7 @@ const Accounts = () => {
         setTaxCashAccounts(fallbackCashAccounts);
         const firstCash = fallbackCashAccounts.find(acc => String(acc.code) === '1101') || fallbackCashAccounts[0];
         setTaxAccountId(firstCash ? firstCash.id : '');
+        refreshOpenSessions();
         setIsTaxModalOpen(true);
 
         try {
@@ -259,6 +269,9 @@ const Accounts = () => {
             ? taxCashAccounts
             : accounts.filter(acc => Boolean(acc.is_cash_account));
         const selectedCashAccount = availableCashAccounts.find(acc => String(acc.id) === String(taxAccountId));
+        if (hasOpenSession && String(selectedCashAccount?.code) === '1101') {
+            return toast.error(taxCash1101LockMessage);
+        }
         if (selectedCashAccount && numAmount > (Number(selectedCashAccount.balance) || 0)) {
             return toast.error(`Saldo ${selectedCashAccount.name} (${formatCurrency(selectedCashAccount.balance)}) tidak mencukupi`);
         }
@@ -2030,6 +2043,9 @@ const Accounts = () => {
                                             ))
                                         }
                                     </select>
+                                    {isTaxCash1101OutflowLocked && (
+                                        <Cash1101LockBanner message={taxCash1101LockMessage} style={{ marginTop: '10px' }} />
+                                    )}
                                 </div>
 
                                 {/* Tanggal Setor */}
@@ -2096,7 +2112,7 @@ const Accounts = () => {
                                 </button>
                                 <button
                                     type="submit"
-                                    disabled={isTaxSubmitting}
+                                    disabled={isTaxSubmitting || isTaxCash1101OutflowLocked}
                                     style={{
                                         padding: '10px 24px',
                                         borderRadius: '12px',
@@ -2107,7 +2123,8 @@ const Accounts = () => {
                                         display: 'flex',
                                         alignItems: 'center',
                                         gap: '8px',
-                                        cursor: isTaxSubmitting ? 'not-allowed' : 'pointer',
+                                        cursor: (isTaxSubmitting || isTaxCash1101OutflowLocked) ? 'not-allowed' : 'pointer',
+                                        opacity: (isTaxSubmitting || isTaxCash1101OutflowLocked) ? 0.6 : 1,
                                         boxShadow: '0 2px 8px -1px rgba(16, 185, 129, 0.4)'
                                     }}
                                 >

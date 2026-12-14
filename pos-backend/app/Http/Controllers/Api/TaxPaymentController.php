@@ -7,6 +7,7 @@ use App\Models\Account;
 use App\Models\JournalEntry;
 use App\Models\Sale;
 use App\Models\SaleReturn;
+use App\Support\CashDrawerGuard;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -180,6 +181,19 @@ class TaxPaymentController extends Controller
         $result = DB::transaction(function () use ($validated, $storeId) {
             $amount = round((float) $validated['amount'], 2);
             $cashAccountId = (int) $validated['account_id'];
+
+            $cashAccountCodePreCheck = Account::withoutGlobalScopes()
+                ->where('store_id', $storeId)
+                ->where('id', $cashAccountId)
+                ->value('code');
+
+            if ($cashAccountCodePreCheck === '1101') {
+                CashDrawerGuard::ensureNoOpenSessionForCashOutflow(
+                    (int) $storeId,
+                    'penyetoran pajak PPN dari Kas Fisik (1101)',
+                    'account_id'
+                );
+            }
 
             // 1. Kunci akun Titipan Pajak (2102) dan akun sumber kas/bank dalam urutan id ASC untuk cegah deadlock AB-BA
             $lockedAccounts = Account::withoutGlobalScopes()

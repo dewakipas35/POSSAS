@@ -11,6 +11,8 @@ import {
 import toast from 'react-hot-toast';
 import api from '../../api';
 import useAutoRefresh from '../../hooks/useAutoRefresh';
+import useOpenCashierSessions from '../../hooks/useOpenCashierSessions';
+import Cash1101LockBanner from '../../components/Cash1101LockBanner';
 
 const CapitalDeposits = () => {
     const [deposits, setDeposits] = useState([]);
@@ -56,11 +58,18 @@ const CapitalDeposits = () => {
 
     useAutoRefresh(fetchData, 15000);
 
+    const { openSessionsCount, hasOpenSession, refreshOpenSessions } = useOpenCashierSessions();
+
     // Helpers untuk akun
     const kasFisikAccount = accounts.find(a => String(a.code) === '1101');
     const bankAccounts = accounts.filter(acc => Boolean(acc.is_cash_account) && String(acc.code) !== '1101');
     const activeBank = bankAccounts.find(b => String(b.id) === String(selectedBankId)) || bankAccounts[0];
     const capitalTargetAccount = accounts.find(a => String(a.id) === String(capitalTargetAccountId)) || kasFisikAccount;
+    const isCash1101OutflowLocked = hasOpenSession && (
+        (actionType === 'tarik' && String(capitalTargetAccount?.code) === '1101') ||
+        (actionType === 'mutasi' && mutasiDirection === 'kas_to_bank')
+    );
+    const cash1101LockMessage = `🔒 Ada ${openSessionsCount} sesi kasir sedang aktif — penarikan/penyetoran dari Kas Fisik (1101) dikunci sampai seluruh sesi kasir ditutup (atau pilih rekening Bank).`;
     const amountNumber = parseFloat(amount) || 0;
     const totalBankBalance = bankAccounts.reduce((sum, b) => sum + (parseFloat(b.balance) || 0), 0);
     const kasBalance = parseFloat(kasFisikAccount?.balance) || 0;
@@ -80,6 +89,7 @@ const CapitalDeposits = () => {
         }
         setAmount('');
         setDescription('');
+        refreshOpenSessions();
         setIsModalOpen(true);
     };
 
@@ -104,6 +114,11 @@ const CapitalDeposits = () => {
         e.preventDefault();
         
         if (isSubmitting) return;
+
+        if (isCash1101OutflowLocked) {
+            toast.error(cash1101LockMessage);
+            return;
+        }
 
         if (!Number.isFinite(amountNumber) || amountNumber <= 0) {
             toast.error('Masukkan nominal yang valid');
@@ -495,7 +510,7 @@ const CapitalDeposits = () => {
                 const isOverSource = (actionType === 'mutasi' || actionType === 'tarik') && amountNumber > sourceBalance;
                 const isOverEquity = actionType === 'tarik' && Boolean(equityAccount) && amountNumber > modalBalance;
                 const isOverMaxAmount = amountNumber > 999999999999;
-                const isSubmitDisabled = isSubmitting || amountNumber <= 0 || isOverSource || isOverEquity || isOverMaxAmount;
+                const isSubmitDisabled = isSubmitting || amountNumber <= 0 || isOverSource || isOverEquity || isOverMaxAmount || isCash1101OutflowLocked;
 
                 return (
                     <div
@@ -943,6 +958,10 @@ const CapitalDeposits = () => {
                                             )}
 
                                         </div>
+                                    )}
+
+                                    {isCash1101OutflowLocked && (
+                                        <Cash1101LockBanner message={cash1101LockMessage} />
                                     )}
 
                                     {/* 3. Input Nominal Transaksi & Quick Chips */}

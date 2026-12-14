@@ -8,6 +8,7 @@ use App\Models\Account;
 use App\Models\CashierSession;
 use App\Models\Expense;
 use App\Models\JournalEntry;
+use App\Support\CashDrawerGuard;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -88,6 +89,23 @@ class ExpenseController extends Controller
 
             if ($user->hasRole('Kasir') && !$activeSession) {
                 abort(403, 'Anda belum membuka sesi kasir.');
+            }
+
+            // Jika Admin (tanpa sesi kasir milik sendiri) mencoba mencatat pengeluaran dari Kas Fisik (1101)
+            // sementara masih ada sesi kasir aktif milik kasir lain, blokir agar tidak terjadi selisih & dobel potong laci.
+            if (!$user->hasRole('Kasir') && !$activeSession) {
+                $targetAccountCode = Account::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('id', $validated['account_id'])
+                    ->value('code');
+
+                if ($targetAccountCode === '1101') {
+                    CashDrawerGuard::ensureNoOpenSessionForCashOutflow(
+                        (int) $storeId,
+                        'pencatatan pengeluaran dari Kas Fisik (1101) melalui menu Admin',
+                        'account_id'
+                    );
+                }
             }
 
             // Kunci akun sumber dana milik toko aktif di dalam transaksi untuk mencegah race condition saldo negatif

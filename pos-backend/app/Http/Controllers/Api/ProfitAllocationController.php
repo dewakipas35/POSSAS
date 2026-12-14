@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\AllocateProfitRequest;
 use App\Models\Account;
 use App\Models\JournalEntry;
+use App\Support\CashDrawerGuard;
 use App\Support\StoreBroadcaster;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +25,17 @@ class ProfitAllocationController extends Controller
 
         DB::transaction(function () use ($validated, $request, $storeId) {
             $actionType = $validated['action_type'] ?? null;
+
+            // Blokir penarikan / penyetoran dari Kas Fisik (1101) selama masih ada sesi kasir aktif
+            if (in_array($actionType, ['tarik_tunai', 'tabung_bank'], true)) {
+                CashDrawerGuard::ensureNoOpenSessionForCashOutflow(
+                    (int) $storeId,
+                    $actionType === 'tarik_tunai'
+                        ? 'penarikan laba tunai dari Kas Fisik (1101)'
+                        : 'penyetoran tabungan laba dari Kas Fisik (1101)',
+                    'amount'
+                );
+            }
 
             // Kumpulkan seluruh akun yang dibutuhkan dan kunci dalam urutan id ASC agar bebas deadlock AB-BA
             $targetAccountIds = [];

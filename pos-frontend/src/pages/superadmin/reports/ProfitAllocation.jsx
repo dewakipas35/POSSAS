@@ -21,6 +21,8 @@ import {
 import toast from 'react-hot-toast';
 import api from '../../../api';
 import useAutoRefresh from '../../../hooks/useAutoRefresh';
+import useOpenCashierSessions from '../../../hooks/useOpenCashierSessions';
+import Cash1101LockBanner from '../../../components/Cash1101LockBanner';
 
 const ProfitAllocation = () => {
     // Data State
@@ -66,6 +68,10 @@ const ProfitAllocation = () => {
     }, []);
 
     useAutoRefresh(fetchData, 15000);
+
+    const { openSessionsCount, hasOpenSession, refreshOpenSessions } = useOpenCashierSessions();
+    const isCash1101OutflowLocked = hasOpenSession && (actionType === 'tarik_tunai' || actionType === 'tabung_bank');
+    const cash1101LockMessage = `🔒 Ada ${openSessionsCount} sesi kasir sedang aktif — penarikan/penyetoran dari Kas Fisik (1101) dikunci sampai seluruh sesi kasir ditutup (atau pilih mode Cairkan dari Bank / Reinvestasi).`;
 
     // Accounts helper
     const profitAccount = accounts.find(a => String(a.code) === '3102');
@@ -154,6 +160,11 @@ const ProfitAllocation = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (submitting) return;
+
+        if (isCash1101OutflowLocked) {
+            toast.error(cash1101LockMessage);
+            return;
+        }
 
         if (!Number.isFinite(numericAmount) || numericAmount < 1 || numericAmount > 999999999999) {
             toast.error('Nominal alokasi harus antara Rp 1 hingga Rp 999.999.999.999');
@@ -267,7 +278,10 @@ const ProfitAllocation = () => {
                 actions={
                     <button
                         type="button"
-                        onClick={() => fetchData()}
+                        onClick={() => {
+                            fetchData();
+                            refreshOpenSessions();
+                        }}
                         className="btn-outline"
                         disabled={loading}
                     >
@@ -468,6 +482,9 @@ const ProfitAllocation = () => {
 
                     {/* Form Controls */}
                     <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                        {isCash1101OutflowLocked && (
+                            <Cash1101LockBanner message={cash1101LockMessage} />
+                        )}
                         {/* If Bank Involved: Show Bank Selector */}
                         {['tarik_bank', 'tabung_bank'].includes(actionType) && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -774,7 +791,7 @@ const ProfitAllocation = () => {
                         {/* Submit Button */}
                         <button
                             type="submit"
-                            disabled={submitting || !!validationError || amountNum < 1}
+                            disabled={submitting || !!validationError || amountNum < 1 || isCash1101OutflowLocked}
                             className="btn-primary"
                             style={{ minHeight: '42px', width: '100%' }}
                         >
