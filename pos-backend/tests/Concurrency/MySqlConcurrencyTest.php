@@ -668,6 +668,12 @@ class MySqlConcurrencyTest extends TestCase
         for ($round = 1; $round <= self::ROUNDS; $round++) {
             $ctx = $this->resetState();
 
+            // Seed modal awal Kas Fisik (1101) Rp 300.000 agar validasi buka sesi 150.000 terpenuhi
+            $kas1101 = Account::withoutGlobalScopes()->where('store_id', $ctx['store']->id)->where('code', '1101')->firstOrFail();
+            $eq3101 = Account::withoutGlobalScopes()->where('store_id', $ctx['store']->id)->where('code', '3101')->firstOrFail();
+            JournalEntry::withoutGlobalScopes()->create(['store_id' => $ctx['store']->id, 'account_id' => $kas1101->id, 'journalable_type' => Account::class, 'journalable_id' => $kas1101->id, 'date' => now()->toDateString(), 'debit' => 300000, 'credit' => 0, 'description' => 'Seed modal laci S7']);
+            JournalEntry::withoutGlobalScopes()->create(['store_id' => $ctx['store']->id, 'account_id' => $eq3101->id, 'journalable_type' => Account::class, 'journalable_id' => $eq3101->id, 'date' => now()->toDateString(), 'debit' => 0, 'credit' => 300000, 'description' => 'Seed modal laci S7']);
+
             $token1 = $ctx['cashier1']->createToken('s7-1')->plainTextToken;
             $token2 = $ctx['cashier1']->createToken('s7-2')->plainTextToken;
 

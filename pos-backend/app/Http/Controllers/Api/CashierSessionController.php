@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\OpenCashierSessionRequest;
 use App\Http\Resources\CashierSessionResource;
+use App\Models\Account;
 use App\Models\CashierSession;
 use App\Models\Expense;
 use App\Models\Sale;
@@ -15,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use App\Http\Requests\CloseCashierSessionRequest;
 use OpenApi\Annotations as OA;
 
@@ -241,27 +243,78 @@ class CashierSessionController extends Controller
      * @OA\Response(response=409, description="Session already active")
      * )
      */
+    public function availableCash(Request $request)
+    {
+        $storeId = $this->requireStoreId($request);
+
+        $cashAccount = Account::withoutGlobalScopes()
+            ->where('store_id', $storeId)
+            ->where('code', '1101')
+            ->first();
+
+        $cashBalance = $cashAccount ? round((float) $cashAccount->balance, 2) : 0.0;
+
+        $openSessions = CashierSession::withoutGlobalScopes()
+            ->where('store_id', $storeId)
+            ->where('status', 'open')
+            ->get(['id', 'opening_balance']);
+
+        $openSessionsOpeningTotal = round((float) $openSessions->sum('opening_balance'), 2);
+        $maxOpeningBalance = round(max(0.0, $cashBalance - $openSessionsOpeningTotal), 2);
+
+        return response()->json([
+            'cash_1101_balance' => $cashBalance,
+            'open_sessions_count' => $openSessions->count(),
+            'open_sessions_opening_total' => $openSessionsOpeningTotal,
+            'max_opening_balance' => $maxOpeningBalance,
+        ]);
+    }
+
     public function open(OpenCashierSessionRequest $request)
     {
-        $this->requireStoreId($request);
+        $storeId = $this->requireStoreId($request);
+        $openingBalance = round((float) $request->validated('opening_balance'), 2);
 
-        $session = DB::transaction(function () use ($request) {
+        $session = DB::transaction(function () use ($request, $storeId, $openingBalance) {
             // Kunci baris user terlebih dahulu untuk mencegah race condition (double-click buka sesi)
             User::where('id', $request->user()->id)->lockForUpdate()->firstOrFail();
 
-            $existingSession = CashierSession::where('user_id', $request->user()->id)
+            // Kunci seluruh sesi kasir aktif toko (urutan lock: User -> CashierSession -> Account, bebas deadlock AB-BA)
+            $openStoreSessions = CashierSession::withoutGlobalScopes()
+                ->where('store_id', $storeId)
                 ->where('status', 'open')
+                ->orderBy('id')
                 ->lockForUpdate()
-                ->first();
+                ->get(['id', 'user_id', 'opening_balance']);
 
-            if ($existingSession) {
+            if ($openStoreSessions->contains('user_id', $request->user()->id)) {
                 abort(409, 'Anda sudah memiliki sesi yang aktif.');
+            }
+
+            // Validasi ketat anti-minus: Saldo Awal laci (> 0) tidak boleh melebihi sisa saldo Kas Fisik (1101) yang belum terpakai shift lain
+            if ($openingBalance > 0) {
+                $cashAccount = Account::withoutGlobalScopes()
+                    ->where('store_id', $storeId)
+                    ->where('code', '1101')
+                    ->lockForUpdate()
+                    ->first();
+
+                $cashBalance = $cashAccount ? round((float) $cashAccount->balance, 2) : 0.0;
+                $allocatedOpenSum = round((float) $openStoreSessions->sum('opening_balance'), 2);
+                $maxAllowedOpening = round(max(0.0, $cashBalance - $allocatedOpenSum), 2);
+
+                if ($openingBalance > ($maxAllowedOpening + 0.001)) {
+                    $maxFmt = number_format($maxAllowedOpening, 0, ',', '.');
+                    throw ValidationException::withMessages([
+                        'opening_balance' => "Saldo awal laci melebihi saldo Kas Fisik (1101) yang tersedia (Maksimal: Rp {$maxFmt}). Isi Rp 0 jika tidak ada uang kembalian di laci, atau minta Admin Suntik Modal ke Kas 1101 terlebih dahulu.",
+                    ]);
+                }
             }
 
             // Buat sesi baru
             return CashierSession::create([
                 'user_id' => $request->user()->id,
-                'opening_balance' => $request->validated('opening_balance'),
+                'opening_balance' => $openingBalance,
                 'opened_at' => now(),
                 'status' => 'open',
             ]);

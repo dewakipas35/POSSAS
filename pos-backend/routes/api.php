@@ -141,6 +141,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
         // --- RUTE OPERASIONAL KASIR (Kasir, Superadmin) ---
         Route::middleware('role:Kasir|Superadmin')->group(function () {
+            Route::get('/cashier-sessions/available-cash', [CashierSessionController::class, 'availableCash']);
             Route::get('/cashier-sessions/current', [CashierSessionController::class, 'current']);
             Route::post('/cashier-sessions/open', [CashierSessionController::class, 'open']);
             Route::post('/cashier-sessions/close', [CashierSessionController::class, 'close']);

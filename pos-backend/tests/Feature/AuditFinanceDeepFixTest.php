@@ -262,6 +262,12 @@ class AuditFinanceDeepFixTest extends TestCase
             ->where('type', 'cash')
             ->firstOrFail();
 
+        // Seed modal awal Kas Fisik 1101 (Rp 200.000) agar validasi buka sesi ketat terpenuhi
+        $kas1101 = Account::withoutGlobalScopes()->where('store_id', $store->id)->where('code', '1101')->firstOrFail();
+        $eq3101 = Account::withoutGlobalScopes()->where('store_id', $store->id)->where('code', '3101')->firstOrFail();
+        JournalEntry::withoutGlobalScopes()->create(['store_id' => $store->id, 'account_id' => $kas1101->id, 'journalable_type' => Account::class, 'journalable_id' => $kas1101->id, 'date' => now()->toDateString(), 'debit' => 200000, 'credit' => 0, 'description' => 'Seed modal laci']);
+        JournalEntry::withoutGlobalScopes()->create(['store_id' => $store->id, 'account_id' => $eq3101->id, 'journalable_type' => Account::class, 'journalable_id' => $eq3101->id, 'date' => now()->toDateString(), 'debit' => 0, 'credit' => 200000, 'description' => 'Seed modal laci']);
+
         // 1. Kasir buka shift dengan saldo awal 200.000 dan jual 2 Latte tunai (100.000) -> expected 300.000
         Sanctum::actingAs($kasir);
         $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 200000])->assertCreated();

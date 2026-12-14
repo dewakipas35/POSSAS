@@ -3,6 +3,7 @@
 namespace Tests\Concurrency;
 
 use App\Mail\RegistrationOtpMail;
+use App\Models\Account;
 use App\Models\JournalEntry;
 use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
@@ -92,6 +93,18 @@ class FreshInstallSmokeTest extends TestCase
         $loginRes->assertOk();
         $token = (string) ($loginRes->json('access_token') ?? $loginRes->json('token'));
         $this->assertNotEmpty($token);
+
+        // 3b. Suntik modal awal Kas Fisik (1101) Rp 200.000 lewat HTTP agar laci punya uang kembalian sah
+        $kas1101Id = (int) Account::withoutGlobalScopes()
+            ->where('store_id', $storeId)
+            ->where('code', '1101')
+            ->value('id');
+        $this->withToken($token)->postJson('/api/v1/capital-deposits', [
+            'account_id' => $kas1101Id,
+            'type' => 'suntik',
+            'amount' => 200000,
+            'description' => 'Modal awal laci kasir smoke',
+        ])->assertCreated();
 
         // 4. Buka sesi kasir lewat HTTP
         $openSessionRes = $this->withToken($token)->postJson('/api/v1/cashier-sessions/open', [

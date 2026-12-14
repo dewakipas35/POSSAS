@@ -234,6 +234,8 @@ class CashDrawerGuardTest extends TestCase
         $this->postJson('/api/v1/cashier-sessions/close', ['closing_balance' => 90000])->assertOk();
 
         // Open a session in Store B to prove multi-tenant isolation (Store B's open shift MUST NOT block Store A!)
+        $this->seedJournal($this->storeB, '1101', 50000, 0, 'Seed Kas Store B');
+        $this->seedJournal($this->storeB, '3101', 0, 50000, 'Seed Modal Store B');
         Sanctum::actingAs($this->kasirB);
         $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 50000])->assertCreated();
 
@@ -280,5 +282,60 @@ class CashDrawerGuardTest extends TestCase
         $this->postJson("/api/v1/payments/purchase/{$po2->id}", [
             'account_id' => $kas1101->id,
         ])->assertOk();
+    }
+
+    #[Test]
+    public function opening_balance_cannot_exceed_available_cash_1101_and_supports_zero_cashless_shifts(): void
+    {
+        // Store B starts with Rp 0 in Kas 1101
+        Sanctum::actingAs($this->kasirB);
+
+        $this->getJson('/api/v1/cashier-sessions/available-cash')
+            ->assertOk()
+            ->assertJsonPath('cash_1101_balance', 0)
+            ->assertJsonPath('max_opening_balance', 0);
+
+        // Opening with > 0 when Kas 1101 = Rp 0 MUST be rejected 422!
+        $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 100000])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['opening_balance']);
+
+        // Opening with Rp 0 (cashless) when Kas 1101 = Rp 0 MUST succeed 201!
+        $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 0])
+            ->assertCreated();
+        $this->postJson('/api/v1/cashier-sessions/close', ['closing_balance' => 0])
+            ->assertOk();
+
+        // Seed Store B Kas 1101 = Rp 200,000 -> Kasir B opens with 150,000 (leaves 50,000 unallocated)
+        $this->seedJournal($this->storeB, '1101', 200000, 0, 'Modal awal B');
+        $this->seedJournal($this->storeB, '3101', 0, 200000, 'Modal awal B');
+
+        $this->getJson('/api/v1/cashier-sessions/available-cash')
+            ->assertOk()
+            ->assertJsonPath('cash_1101_balance', 200000)
+            ->assertJsonPath('max_opening_balance', 200000);
+
+        $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 150000])
+            ->assertCreated();
+
+        // Second cashier in Store B can take at most remaining Rp 50,000
+        $kasirB2 = User::factory()->create([
+            'store_id' => $this->storeB->id,
+            'email' => 'kasir.guard.b2@example.com',
+        ]);
+        $kasirB2->assignRole('Kasir');
+        Sanctum::actingAs($kasirB2);
+
+        $this->getJson('/api/v1/cashier-sessions/available-cash')
+            ->assertOk()
+            ->assertJsonPath('open_sessions_opening_total', 150000)
+            ->assertJsonPath('max_opening_balance', 50000);
+
+        $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 60000])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['opening_balance']);
+
+        $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 50000])
+            ->assertCreated();
     }
 }

@@ -448,6 +448,11 @@ class ComprehensiveAuditHardeningTest extends TestCase
             ->where('system_code', PaymentMethod::SYSTEM_CODE_QRIS_MIDTRANS)
             ->firstOrFail();
 
+        $kas1101 = Account::withoutGlobalScopes()->where('store_id', $this->storeA->id)->where('code', '1101')->firstOrFail();
+        $eq3101 = Account::withoutGlobalScopes()->where('store_id', $this->storeA->id)->where('code', '3101')->firstOrFail();
+        JournalEntry::withoutGlobalScopes()->create(['store_id' => $this->storeA->id, 'account_id' => $kas1101->id, 'journalable_type' => Account::class, 'journalable_id' => $kas1101->id, 'date' => now()->toDateString(), 'debit' => 200000, 'credit' => 0, 'description' => 'Seed kas laci']);
+        JournalEntry::withoutGlobalScopes()->create(['store_id' => $this->storeA->id, 'account_id' => $eq3101->id, 'journalable_type' => Account::class, 'journalable_id' => $eq3101->id, 'date' => now()->toDateString(), 'debit' => 0, 'credit' => 200000, 'description' => 'Seed kas laci']);
+
         // Buka sesi kasir pertama -> 201
         $openResp = $this->actingAs($this->cashierA, 'sanctum')
             ->postJson('/api/v1/cashier-sessions/open', [

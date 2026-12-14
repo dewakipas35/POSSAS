@@ -295,6 +295,12 @@ class RealtimeAndEtagTest extends TestCase
 
         Event::assertDispatched(StoreDataUpdated::class, fn (StoreDataUpdated $e) => $e->broadcastAs() === 'product.updated');
 
+        // Seed modal awal Kas 1101 agar buka sesi 100.000 memenuhi validasi ketat anti-minus
+        $kas1101 = \App\Models\Account::withoutGlobalScopes()->where('store_id', $this->storeA->id)->where('code', '1101')->firstOrFail();
+        $eq3101 = \App\Models\Account::withoutGlobalScopes()->where('store_id', $this->storeA->id)->where('code', '3101')->firstOrFail();
+        \App\Models\JournalEntry::withoutGlobalScopes()->create(['store_id' => $this->storeA->id, 'account_id' => $kas1101->id, 'journalable_type' => \App\Models\Account::class, 'journalable_id' => $kas1101->id, 'date' => now()->toDateString(), 'debit' => 100000, 'credit' => 0, 'description' => 'Seed modal laci']);
+        \App\Models\JournalEntry::withoutGlobalScopes()->create(['store_id' => $this->storeA->id, 'account_id' => $eq3101->id, 'journalable_type' => \App\Models\Account::class, 'journalable_id' => $eq3101->id, 'date' => now()->toDateString(), 'debit' => 0, 'credit' => 100000, 'description' => 'Seed modal laci']);
+
         // 2. Open cashier session -> session.updated
         $openRes = $this->actingAs($this->cashierA, 'sanctum')->postJson('/api/v1/cashier-sessions/open', [
             'opening_balance' => 100000,

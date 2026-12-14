@@ -529,6 +529,12 @@ class AuditFullStackWave1And2Test extends TestCase
             'stock' => 10,
         ]);
 
+        // Seed modal awal Kas Fisik 1101 (Rp 500.000) untuk 2 shift paralel (300k + 200k)
+        $kas1101 = $this->account('1101');
+        $eq3101 = $this->account('3101');
+        JournalEntry::withoutGlobalScopes()->create(['store_id' => $this->store->id, 'account_id' => $kas1101->id, 'journalable_type' => Account::class, 'journalable_id' => $kas1101->id, 'date' => now()->toDateString(), 'debit' => 500000, 'credit' => 0, 'description' => 'Seed kas 2 shift']);
+        JournalEntry::withoutGlobalScopes()->create(['store_id' => $this->store->id, 'account_id' => $eq3101->id, 'journalable_type' => Account::class, 'journalable_id' => $eq3101->id, 'date' => now()->toDateString(), 'debit' => 0, 'credit' => 500000, 'description' => 'Seed kas 2 shift']);
+
         // Open Session 1 (Kasir A) and Session 2 (Kasir B) concurrently
         Sanctum::actingAs($this->kasirA);
         $sessA = $this->postJson('/api/v1/cashier-sessions/open', ['opening_balance' => 300000])->assertCreated()->json('session.id');

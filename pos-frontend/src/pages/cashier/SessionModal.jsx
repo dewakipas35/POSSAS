@@ -1,6 +1,6 @@
 import toast from 'react-hot-toast';
 import React, { useState, useEffect } from 'react';
-import { Play, Wallet, Loader2 } from 'lucide-react';
+import { Play, Wallet, Loader2, AlertTriangle, Info } from 'lucide-react';
 import api from '../../api';
 
 const MAX_BALANCE = 999999999999;
@@ -8,14 +8,40 @@ const MAX_BALANCE = 999999999999;
 const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
   const [openingBalance, setOpeningBalance] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [cashInfo, setCashInfo] = useState(null);
+  const [loadingCashInfo, setLoadingCashInfo] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      setOpeningBalance('');
-    }
+    if (!isOpen) return;
+    let active = true;
+    setOpeningBalance('');
+    setLoadingCashInfo(true);
+    api.get('/cashier-sessions/available-cash', { skipDedup: true })
+      .then((res) => {
+        if (!active) return;
+        setCashInfo(res.data || null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setCashInfo(null);
+      })
+      .finally(() => {
+        if (active) setLoadingCashInfo(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const maxAllowedOpening = cashInfo ? Math.max(0, Number(cashInfo.max_opening_balance ?? 0)) : null;
+  const parsedOpening = openingBalance !== '' ? Number(openingBalance) : 0;
+  const exceedsAvailableCash =
+    openingBalance !== '' &&
+    maxAllowedOpening !== null &&
+    parsedOpening > 0 &&
+    parsedOpening > maxAllowedOpening;
 
   const handleOpenSession = (e) => {
     e.preventDefault();
@@ -30,6 +56,11 @@ const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
     }
     if (balance > MAX_BALANCE) {
       return toast.error('Nominal saldo awal maksimal Rp 999.999.999.999');
+    }
+    if (maxAllowedOpening !== null && balance > 0 && balance > maxAllowedOpening) {
+      return toast.error(
+        `Saldo awal melebihi saldo Kas Fisik (1101) yang tersedia (Rp ${maxAllowedOpening.toLocaleString('id-ID')}). Isi Rp 0 atau minta Admin Suntik Modal terlebih dahulu.`
+      );
     }
 
     executeOpenSession(balance);
@@ -121,41 +152,152 @@ const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
         </div>
 
         <form onSubmit={handleOpenSession}>
-          <div style={{ padding: '1.25rem 1.5rem' }}>
-            <label
+          <div style={{ padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div
+              className="tabular-nums"
               style={{
-                display: 'block',
-                marginBottom: '0.45rem',
-                fontWeight: 600,
-                color: 'var(--text-main)',
-                fontSize: '0.85rem',
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border)',
+                borderRadius: '10px',
+                padding: '0.75rem 0.9rem',
+                fontSize: '0.82rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.35rem',
               }}
             >
-              Uang Fisik di Laci Sekarang (Rp)
-            </label>
-            <div style={{ position: 'relative' }}>
-              <span
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                  <Info size={14} /> Saldo Kas Fisik (1101) Toko
+                </span>
+                <strong style={{ color: 'var(--text-main)' }}>
+                  {loadingCashInfo ? 'Memuat...' : `Rp ${Number(cashInfo?.cash_1101_balance ?? 0).toLocaleString('id-ID')}`}
+                </strong>
+              </div>
+              {Number(cashInfo?.open_sessions_opening_total ?? 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    Terpakai di {cashInfo.open_sessions_count} shift aktif lain
+                  </span>
+                  <strong style={{ color: 'var(--warning)' }}>
+                    - Rp {Number(cashInfo.open_sessions_opening_total).toLocaleString('id-ID')}
+                  </strong>
+                </div>
+              )}
+              <div
                 style={{
-                  position: 'absolute',
-                  left: '12px',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: 'var(--text-muted)',
-                  fontWeight: 700,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  borderTop: '1px dashed var(--border-hover)',
+                  paddingTop: '0.4rem',
+                  marginTop: '0.15rem',
                 }}
               >
-                Rp
-              </span>
-              <input
-                type="text"
-                className="premium-input tabular-nums"
-                value={openingBalance !== '' ? Number(openingBalance).toLocaleString('id-ID') : ''}
-                onChange={(e) => setOpeningBalance(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                placeholder="0"
-                autoFocus
-                required
-                style={{ paddingLeft: '38px', fontSize: '1.05rem', fontWeight: 700, height: '44px' }}
-              />
+                <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>Maks. Saldo Awal Laci</span>
+                <strong style={{ color: (maxAllowedOpening ?? 0) > 0 ? 'var(--accent)' : 'var(--text-muted)' }}>
+                  {loadingCashInfo ? '...' : `Rp ${Number(maxAllowedOpening ?? 0).toLocaleString('id-ID')}`}
+                </strong>
+              </div>
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem', gap: '0.5rem' }}>
+                <label
+                  style={{
+                    fontWeight: 600,
+                    color: 'var(--text-main)',
+                    fontSize: '0.85rem',
+                  }}
+                >
+                  Uang Fisik di Laci Sekarang (Rp)
+                </label>
+                <div style={{ display: 'flex', gap: '0.35rem' }}>
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => setOpeningBalance('0')}
+                    style={{
+                      background: 'var(--bg-subtle)',
+                      color: 'var(--text-muted)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '6px',
+                      padding: '2px 8px',
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      cursor: isLoading ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    Isi Rp 0
+                  </button>
+                  {maxAllowedOpening !== null && maxAllowedOpening > 0 && (
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => setOpeningBalance(String(Math.floor(maxAllowedOpening)))}
+                      style={{
+                        background: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                        border: '1px solid var(--accent-border)',
+                        borderRadius: '6px',
+                        padding: '2px 8px',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        cursor: isLoading ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      Isi Maks
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div style={{ position: 'relative' }}>
+                <span
+                  style={{
+                    position: 'absolute',
+                    left: '12px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--text-muted)',
+                    fontWeight: 700,
+                  }}
+                >
+                  Rp
+                </span>
+                <input
+                  type="text"
+                  className="premium-input tabular-nums"
+                  value={openingBalance !== '' ? Number(openingBalance).toLocaleString('id-ID') : ''}
+                  onChange={(e) => setOpeningBalance(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                  placeholder="0"
+                  autoFocus
+                  required
+                  style={{ paddingLeft: '38px', fontSize: '1.05rem', fontWeight: 700, height: '44px' }}
+                />
+              </div>
+
+              {exceedsAvailableCash && (
+                <div
+                  style={{
+                    marginTop: '0.6rem',
+                    fontSize: '0.78rem',
+                    color: 'var(--danger)',
+                    background: 'var(--danger-bg)',
+                    border: '1px solid var(--danger-border)',
+                    borderRadius: '8px',
+                    padding: '0.55rem 0.7rem',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '0.45rem',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>
+                    Saldo awal melebihi saldo Kas Fisik (1101) tersedia (<strong>Rp {maxAllowedOpening.toLocaleString('id-ID')}</strong>). Isi <strong>Rp 0</strong> jika laci tanpa uang kembalian, atau minta Admin <strong>Suntik Modal ke Kas 1101</strong> terlebih dahulu.
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -166,7 +308,7 @@ const SessionModal = ({ isOpen, onClose, onSessionOpened }) => {
               background: 'var(--bg-subtle)',
             }}
           >
-            <button type="submit" disabled={isLoading} className="checkout-btn" style={{ height: '42px' }}>
+            <button type="submit" disabled={isLoading || loadingCashInfo || exceedsAvailableCash} className="checkout-btn" style={{ height: '42px' }}>
               {isLoading ? (
                 <>
                   <Loader2 size={17} className="animate-spin" />
